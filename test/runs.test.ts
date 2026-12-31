@@ -16,7 +16,7 @@ for (const [name, make] of kinds) test(`the cache ${name}: requests sent togethe
   await c.put('b', { x: [1] }, 60); assert.deepEqual(await c.get('b'), { x: [1] }); await c.put('b', 2, 60); assert.equal(await c.get('b'), 2); assert.equal(await c.get('nothing'), undefined); assert.equal(await c.add('short', 0), 1); assert.equal(await c.add('short', 60), 1);
 });
 test('guesses at a code run out, however they are sent', async () => {
-  const b = site.browser(); await b.go('/sign-in/email', { form: { email: 'g@example.org' } }); const link = /(\/sign-in\/email\/\S+)/.exec(site.sent.at(-1)!.text)![1]!; await b.go(link, { form: { handle: 'guesser' } });
+  const b = site.browser(); await b.go('/sign-in/email', { form: { email: 'g@example.org' } }); const link = /(\/sign-in\/email\/\S+)/.exec(site.sent.at(-1)!.text)![1]!; await b.go(link, { form: { handle: 'guesser', agree: '1' } });
   const tries = await Promise.all(Array.from({ length: 30 }, () => b.go('/confirm', { form: { code: '123456' } }))); assert.equal(tries.filter((r) => r.status === 429).length, 20);
 });
 test('the hourly work runs, and removes what is old', async () => {

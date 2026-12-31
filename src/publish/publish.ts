@@ -34,7 +34,7 @@ export const proofCode = async (user: number, id: string): Promise<string> => `v
 export async function ownershipOf(s: Services, me: Me, id: string): Promise<Ownership> {
   const m = await s.db.one("select m.state::text, m.project_id, p.owner_id, exists (select 1 from project_members x where x.project_id = m.project_id and x.user_id = $2 and x.role = 'maintainer' and x.accepted_at is not null) as team from mod_ids m left join projects p using (project_id) where identifier = $1", [id, me.user_id]);
   if (m?.project_id) return { state: Number(m.owner_id) === me.user_id || m.team ? 'yours' : 'taken' };
-  if (m?.state === 'disputed') return { state: 'taken' };
+  if (m?.state === 'disputed' || m?.state === 'retired') return { state: 'taken' };
   const o = await officialMod(s, id), code = await proofCode(me.user_id, id);
   if (o === null) return { state: 'unknown' };
   if (o === 'none') return m ? { state: 'taken' } : { state: 'free' };  // once held there, and removed: not free for anybody

@@ -42,6 +42,7 @@ It opens at <http://localhost:8787> with an empty database in `.data/`. Mail is 
 | --- | --- |
 | `ORIGIN` | The site's address, `https://vsmods.download` |
 | `SEAL_KEY`, `SIGNING_KEY` | Made by `npm run keys`. Keep a copy: without `SEAL_KEY`, nobody's authenticator app works |
+| `OPERATOR`, `OPERATOR_COUNTRY`, `CONTACT_EMAIL` | Who is responsible for the site by law, and where to write. The policies show them. A live site does not start without all three; a test site, or one with `DEV=1`, shows "Not set" |
 | `MAIL_FROM` | The sender's address |
 | `MAIL_KEY` | A [Resend](https://resend.com) key. Not needed on Cloudflare, which sends mail itself |
 | `TEST_SITE`, `TEST_PASSWORD` | `TEST_SITE=1` asks every visitor for the password and keeps search engines out |
@@ -70,8 +71,24 @@ Setting one up, once for each site:
 2. `npx wrangler login`, then `npx wrangler email sending enable vsmods.download`.
 3. `npm run setup -- test`, or `live`. It asks for a Cloudflare API token, the test site's password and the Postgres server, then makes the database, Hyperdrive, file storage, queue and keys, and stores the GitHub secrets.
 4. Commit the change it makes to `wrangler.jsonc`.
+5. For the live site: `npx wrangler secret put OPERATOR --env=""`, the full name of the person or company that runs it. It is a secret only to keep it out of the repository; the policies show it.
 
 Hyperdrive's query cache is off because the site reads its own writes.
+
+## Policies
+
+`src/pages/policies.ts` has the text, `src/policy.ts` the numbers in it: the minimum age, and how long each kind of data is kept. The code keeps to the same numbers. A change to what is stored, or for how long, changes the privacy policy too. `IN_FORCE` has the date of each policy.
+
+## Moderation
+
+Moderators, set by `users.role`, remove comments on the site. The rest has no page yet and is done in the database, which logs it in `audit_log`. Tell the author the reason by email: the terms promise it.
+
+| | |
+| --- | --- |
+| Lock a mod | `projects.status = 'locked'` |
+| Block a version, so that the game warns those who have it | `releases.state = 'blocked'`, with the reason in `retraction` |
+| Correct a disclosure | the answers, then `ai_disclosures.corrected_by` and `correction` |
+| Close an account | `users.deleted_at = now()` |
 
 ## Drawings
 

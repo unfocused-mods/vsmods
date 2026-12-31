@@ -2,10 +2,11 @@
 import { Hono } from 'hono';
 import { deleteCookie, setCookie } from 'hono/cookie';
 import { renderSVG } from 'uqr';
-import { clientIp, confirmed, cookieName, limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
+import { confirmed, cookieName, limit, masked, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { newSecret, sha256 } from '../lib/bytes.ts';
 import { accountNav, page, viewOf } from '../pages/layout.ts';
 import { ago, html, raw, section, things, type Part } from '../pages/parts.ts';
+import { KEEP, MIN_AGE } from '../policy.ts';
 import { savePrefs } from '../prefs.ts';
 import { offerRegistration, offerSignIn, register, signInWith } from './passkey.ts';
 import { confirmSession, deviceName, endSession, startSession } from './session.ts';
@@ -29,17 +30,17 @@ auth.get('/sign-in', async (c) => {
   const next = nextPath(c.req.query('next')); if (c.get('me')) return c.redirect(next);
   return page(c, { title: 'Sign in', index: false, scripts: ['/passkey.js'], main: html`<h1>Sign in</h1>
 ${section('Passkey', html`<p><button class="btn go" type="button" data-passkey="sign-in" data-next="${next}">Use a passkey</button></p>`)}
-${section('Email', html`<form method="post" action="/sign-in/email"><input type="hidden" name="next" value="${next}"><input type="email" name="email" aria-label="Email" required autocomplete="email" maxlength="200"><p><button class="btn go">Send link</button></p></form>`, 'New here? This creates an account.')}` });
+${section('Email', html`<form method="post" action="/sign-in/email"><input type="hidden" name="next" value="${next}"><input type="email" name="email" aria-label="Email" required autocomplete="email" maxlength="200"><p><button class="btn go">Send link</button></p></form>`, html`New here? This creates an account. <a href="/policies/privacy">Privacy</a>`)}` });
 });
 auth.post('/sign-in/email', async (c) => {
   const s = c.get('s'), f = await c.req.formData(), email = field(f, 'email').toLowerCase(), next = nextPath(f.get('next'));
   if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email)) throw new Refused('That is not an email address.');
-  await limit(c, 'email', 10, 3600, clientIp(c));
+  await limit(c, 'email', 10, 3600, await masked(c));
   const n = await s.db.one("select count(*)::int as n from email_links where email = $1 and created_at > now() - interval '1 hour'", [email]); if (n!.n >= 5) throw new Refused('Too many links sent. Try again in an hour.', 429);
   const { secret, hash } = await newSecret(), url = `${s.config.origin}/sign-in/email/${secret}`;
-  await s.db.one("insert into email_links (token_hash, email, next_path, expires_at) values ($1, $2, $3, now() + interval '20 minutes')", [hash, email, next]);
-  await s.mail.send(email, 'Sign in to vsmods', `Sign in to vsmods:\n\n${url}\n\nThe link works once, for 20 minutes. Requested from ${deviceName(c.req.header('user-agent') ?? '')}.\nIf that was not you, ignore this email.`);
-  return page(c, { title: 'Check your email', index: false, main: html`<h1>Check your email</h1><div class="empty"><p>Link sent to ${email}. It works once, for 20 minutes.</p>${s.config.dev && html`<p class="ask">Development: <a href="${url}">open the link</a></p>`}</div>` });
+  await s.db.one(`insert into email_links (token_hash, email, next_path, expires_at) values ($1, $2, $3, now() + make_interval(mins => ${KEEP.linkMinutes}))`, [hash, email, next]);
+  await s.mail.send(email, 'Sign in to vsmods', `Sign in to vsmods:\n\n${url}\n\nThe link works once, for ${KEEP.linkMinutes} minutes. Requested from ${deviceName(c.req.header('user-agent') ?? '')}.\nIf that was not you, ignore this email.`);
+  return page(c, { title: 'Check your email', index: false, main: html`<h1>Check your email</h1><div class="empty"><p>Link sent to ${email}. It works once, for ${KEEP.linkMinutes} minutes.</p>${s.config.dev && html`<p class="ask">Development: <a href="${url}">open the link</a></p>`}</div>` });
 });
 const linkFor = async (c: Ctx) => {
   const l = await c.get('s').db.one('select l.email::text, l.next_path, u.user_id, t.confirmed_at is not null as two from email_links l left join users u on u.email = l.email and u.deleted_at is null left join totp_factors t on t.user_id = u.user_id where l.token_hash = $1 and l.used_at is null and l.expires_at > now()', [await sha256(c.req.param('token') ?? '')]);
@@ -48,15 +49,15 @@ const linkFor = async (c: Ctx) => {
 // Mail scanners open links, so opening one does nothing. The button signs in.
 auth.get('/sign-in/email/:token', async (c) => {
   const l = await linkFor(c); c.header('referrer-policy', 'no-referrer');
-  return page(c, { title: l.user_id ? 'Sign in' : 'Create account', index: false, main: html`<h1>${l.user_id ? 'Sign in' : 'Create account'}</h1><form method="post">${section('Email', html`<p>${l.email}</p>`)}${!l.user_id && section('Username', html`<input name="handle" aria-label="Username" required minlength="2" maxlength="32" pattern="[A-Za-z0-9_\\-]+" autocomplete="username">`, 'Letters, digits, _ and -.')}${l.two && section('Two-factor code', html`<input name="code" aria-label="Two-factor code" required maxlength="24" autocomplete="one-time-code">`, 'From your app, or a recovery code.')}<p class="act publish"><button class="btn go">${l.user_id ? 'Sign in' : 'Create account'}</button></p></form>` });
+  return page(c, { title: l.user_id ? 'Sign in' : 'Create account', index: false, main: html`<h1>${l.user_id ? 'Sign in' : 'Create account'}</h1><form method="post">${section('Email', html`<p>${l.email}</p>`)}${!l.user_id && section('Username', html`<input name="handle" aria-label="Username" required minlength="2" maxlength="32" pattern="[A-Za-z0-9_\\-]+" autocomplete="username">`, 'Letters, digits, _ and -. Public.')}${!l.user_id && section('Terms', html`<label class="tick"><input type="checkbox" name="agree" value="1" required><span>I am ${MIN_AGE} or older and accept the <a href="/policies/terms">Terms of use</a></span></label>`)}${l.two && section('Two-factor code', html`<input name="code" aria-label="Two-factor code" required maxlength="24" autocomplete="one-time-code">`, 'From your app, or a recovery code.')}<p class="act publish"><button class="btn go">${l.user_id ? 'Sign in' : 'Create account'}</button></p></form>` });
 });
-const RESERVED = /^(admin|administrator|moderator|mod|mods|vsmods|anego|anegostudios|vintagestory|official|support|staff|system|root|api|null|undefined)$/i;
+const RESERVED = /^(admin|administrator|moderator|mod|mods|vsmods|anego|anegostudios|vintagestory|official|support|staff|system|root|api|null|undefined|deleted-.*)$/i;
 auth.post('/sign-in/email/:token', async (c) => {
   const s = c.get('s'), l = await linkFor(c), f = await c.req.formData();
-  await limit(c, 'link', 20, 600, `${l.email}`);
+  await limit(c, 'link', 20, 600, await masked(c, l.email));
   if (l.two) { const code = field(f, 'code', 40); if (!await checkTotp(s, l.user_id, code.replace(/\s/g, '')) && !await useRecoveryCode(s.db, l.user_id, code)) throw new Refused('Wrong code.', 401); }
   const handle = field(f, 'handle', 40);
-  if (!l.user_id) { if (!/^[A-Za-z0-9_-]{2,32}$/.test(handle)) throw new Refused('A username is 2 to 32 letters, digits, _ and -.'); if (RESERVED.test(handle)) throw new Refused('That username is not available.', 409); }
+  if (!l.user_id) { if (!/^[A-Za-z0-9_-]{2,32}$/.test(handle)) throw new Refused('A username is 2 to 32 letters, digits, _ and -.'); if (RESERVED.test(handle)) throw new Refused('That username is not available.', 409); if (f.get('agree') !== '1') throw new Refused(`Accounts are for people aged ${MIN_AGE} or older who accept the Terms of use.`); }
   const user = await s.db.tx(async (t) => {
     if (!await t.one('update email_links set used_at = now() where token_hash = $1 and used_at is null returning 1', [await sha256(c.req.param('token'))])) throw new Refused('This link has been used.', 404);
     if (l.user_id) { await t.one('update users set email_verified = coalesce(email_verified, now()) where user_id = $1', [l.user_id]); return l.user_id as number; }
@@ -66,7 +67,7 @@ auth.post('/sign-in/email/:token', async (c) => {
   await begin(c, user, l.two);
   return c.redirect(nextPath(l.next_path), 303);
 });
-auth.post('/sign-in/passkey/options', async (c) => { await limit(c, 'passkey', 60, 600, clientIp(c)); return c.json(await offerSignIn(c.get('s')) as object); });
+auth.post('/sign-in/passkey/options', async (c) => { await limit(c, 'passkey', 60, 600, await masked(c)); return c.json(await offerSignIn(c.get('s')) as object); });
 auth.post('/sign-in/passkey', async (c) => {
   const s = c.get('s'), me = c.get('me'), user = await signInWith(s, await c.req.json());
   if (me) { if (user !== me.user_id) throw new Refused('That passkey belongs to another account.', 403); await confirmSession(s, me.session_id); } else await begin(c, user, true);
@@ -77,6 +78,8 @@ auth.post('/sign-out', async (c) => { const me = c.get('me'), s = c.get('s'); if
 // ---- confirming it is you, before something that matters
 auth.get('/confirm', async (c) => {
   const me = signedIn(c), next = nextPath(c.req.query('next')), h = await c.get('s').db.one('select exists (select 1 from passkeys where user_id = $1) as passkey, exists (select 1 from totp_factors where user_id = $1 and confirmed_at is not null) as app', [me.user_id]);
+  // The data on an account is its owner's, with or without a passkey. A link sent to their email confirms them for that, and for nothing else.
+  if (!h!.passkey && !h!.app && /^\/account\/data(\/|$)/.test(next)) return page(c, { title: 'Confirm', index: false, main: html`<h1>Confirm it is you</h1>${section('Email', html`<p>${me.email}</p><form method="post" action="/sign-in/email"><input type="hidden" name="email" value="${me.email}"><input type="hidden" name="next" value="${next}"><p><button class="btn go">Send link</button></p></form>`)}` });
   if (!h!.passkey && !h!.app) return page(c, { title: 'Confirm', index: false, main: html`<h1>Add a passkey</h1><div class="empty"><p>Publishing, tokens and transfers need a passkey or two-factor authentication.</p><p><a class="btn go" href="/account/security">Security</a></p></div>` });
   return page(c, { title: 'Confirm', index: false, scripts: ['/passkey.js'], main: html`<h1>Confirm it is you</h1>${h!.passkey && section('Passkey', html`<p><button class="btn go" type="button" data-passkey="sign-in" data-next="${next}">Use a passkey</button></p>`)}${h!.app && section('Two-factor code', html`<form method="post"><input type="hidden" name="next" value="${next}"><input name="code" aria-label="Two-factor code" required maxlength="24" autocomplete="one-time-code"><p><button class="btn go">Confirm</button></p></form>`)}` });
 });

@@ -124,7 +124,7 @@ ${section('Hidden tags', html`<div class="chips" id="hidden-tags">${often.map((t
 ${section('Obsolete mods', tick('hide_obsolete', '1', 'Hide obsolete mods', p.hideObsolete))}
 ${section('Display', html`<label class="line"><span>Theme</span><select name="theme">${THEMES.map(([k, t]) => option(k, t, p.theme))}</select></label><label class="line"><span>Lists</span><select name="view">${option('list', 'List', p.view)}${option('grid', 'Grid', p.view)}</select></label><label class="line"><span>Descriptions</span><select name="layout">${option('original', 'Original', p.layout)}${option('plain', 'Plain', p.layout)}</select></label>`)}
 <noscript><p class="act publish"><button class="btn go">Save</button></p></noscript></form>
-${section('Hidden authors', hidden('author', p.authors))}${section('Hidden commenters', hidden('commenter', p.commenters))}${!me && html`<p class="quiet">Saved in this browser. <a href="/sign-in?next=/account/preferences">Sign in</a> to save to an account.</p>`}` });
+${section('Hidden authors', hidden('author', p.authors))}${section('Hidden commenters', hidden('commenter', p.commenters))}${!me && html`<p class="quiet">Saved in a cookie in this browser. <a href="/sign-in?next=/account/preferences">Sign in</a> to save to an account.</p>`}` });
 });
 const shown = (seen: number, all: number, line: string): Html => html`<b>${num(seen)}</b> of ${num(all)} mods shown${line && ` for ${line}`}.`;
 

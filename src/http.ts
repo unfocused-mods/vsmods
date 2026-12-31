@@ -4,7 +4,7 @@ import { getCookie } from 'hono/cookie';
 import { readPrefs, type Prefs } from './prefs.ts';
 import type { Services } from './services.ts';
 import { findSession, type Me } from './auth/session.ts';
-import { sha256 } from './lib/bytes.ts';
+import { hex, sha256, utf8 } from './lib/bytes.ts';
 
 export type App = { Bindings: { ip?: string }; Variables: { s: Services; me: Me | null; prefs: Prefs } };
 export type Ctx = Context<App>;
@@ -74,7 +74,12 @@ export function confirmed(c: Ctx): Me {
   return me;
 }
 
+/** Stands in for an IP or email address in anything that is stored: a hash that needs this site's key, and is another one tomorrow. */
+export async function masked(c: Ctx, address = clientIp(c)): Promise<string> {
+  return hex(new Uint8Array(await crypto.subtle.sign('HMAC', c.get('s').config.addressKey, utf8(`${new Date().toISOString().slice(0, 10)}|${address}`)))).slice(0, 24);
+}
 /** At most `max` in `seconds` for one person or address. */
-export async function limit(c: Ctx, what: string, max: number, seconds: number, who = c.get('me')?.user_id ?? clientIp(c)): Promise<void> {
+export async function limit(c: Ctx, what: string, max: number, seconds: number, whom?: string | number): Promise<void> {
+  const who = whom ?? c.get('me')?.user_id ?? await masked(c);
   if (await c.get('s').cache.add(`limit:${what}:${who}`, seconds) > max) throw new Refused('Too many requests. Try again later.', 429);
 }

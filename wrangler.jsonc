@@ -1,5 +1,5 @@
 {
-  // The site on Cloudflare. README.md has the steps. Secrets are set with "wrangler secret put": SEAL_KEY and SIGNING_KEY.
+  // The site on Cloudflare. README.md has the steps. Secrets are set with "wrangler secret put": SEAL_KEY and SIGNING_KEY, and OPERATOR for the live site.
   "name": "vsmods",
   "main": "src/worker.ts",
   "compatibility_date": "2026-11-01",
@@ -7,7 +7,7 @@
   "routes": [{ "pattern": "vsmods.download", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,
-  "vars": { "ORIGIN": "https://vsmods.download", "MAIL_FROM": "no-reply@vsmods.download" },
+  "vars": { "ORIGIN": "https://vsmods.download", "MAIL_FROM": "no-reply@vsmods.download", "OPERATOR_COUNTRY": "New Zealand", "CONTACT_EMAIL": "admin@x3200.media" },
   "assets": { "directory": "./public", "binding": "ASSETS" },
   "placement": { "region": "aws:eu-west-1" },  // beside the database: a page asks it several things in a row
   "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000000" }],
@@ -28,7 +28,7 @@
       "routes": [{ "pattern": "test.vsmods.download", "custom_domain": true }],
       "workers_dev": false,
       "preview_urls": false,
-      "vars": { "ORIGIN": "https://test.vsmods.download", "TEST_SITE": "1", "MAIL_FROM": "no-reply@vsmods.download" },
+      "vars": { "ORIGIN": "https://test.vsmods.download", "TEST_SITE": "1", "MAIL_FROM": "no-reply@vsmods.download", "OPERATOR_COUNTRY": "New Zealand", "CONTACT_EMAIL": "admin@x3200.media" },
       "assets": { "directory": "./public", "binding": "ASSETS" },
       "placement": { "region": "aws:eu-west-1" },
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "f875d06558cb48528cb32811fa5ec896" }],

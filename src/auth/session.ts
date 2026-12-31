@@ -1,11 +1,11 @@
 import { newSecret, sha256 } from '../lib/bytes.ts';
+import { KEEP } from '../policy.ts';
 import type { Services } from '../services.ts';
 
 export interface Me {
   user_id: number; handle: string; display_name: string; avatar: string; role: 'user' | 'moderator' | 'admin';
   email: string | null; session_id: number; strong_until: Date | null;
 }
-const DAYS = 60;
 
 export async function findSession(s: Services, token: string): Promise<Me | null> {
   return await s.db.one<Me>(`select u.user_id, u.handle::text, u.display_name, u.avatar, u.role::text, u.email::text, x.session_id, x.strong_until
@@ -14,11 +14,17 @@ export async function findSession(s: Services, token: string): Promise<Me | null
 
 export async function startSession(s: Services, user: number, agent: string, strong: boolean): Promise<{ token: string; maxAge: number }> {
   const { secret, hash } = await newSecret();
-  await s.db.one(`insert into sessions (token_hash, user_id, label, expires_at, strong_until) values ($1, $2, $3, now() + make_interval(days => ${DAYS}), case when $4 then now() + interval '10 minutes' end)`, [hash, user, deviceName(agent), strong]);
-  return { token: secret, maxAge: DAYS * 86400 };
+  await s.db.one(`insert into sessions (token_hash, user_id, label, expires_at, strong_until) values ($1, $2, $3, now() + make_interval(days => ${KEEP.session}), case when $4 then now() + interval '10 minutes' end)`, [hash, user, deviceName(agent), strong]);
+  return { token: secret, maxAge: KEEP.session * 86400 };
 }
 
 export const confirmSession = (s: Services, session: number) => s.db.one('update sessions set strong_until = now() + interval \'10 minutes\' where session_id = $1', [session]);
+/** Somebody with no passkey or app has nothing to confirm with. For them, signing in within the last ten minutes counts: it took a link sent to their email. */
+export async function isFresh(s: Services, me: Me): Promise<boolean> {
+  if (me.strong_until && me.strong_until > new Date()) return true;
+  return !!await s.db.one(`select 1 from sessions x where x.session_id = $1 and x.created_at > now() - interval '10 minutes' and not exists (select 1 from passkeys p where p.user_id = x.user_id)
+    and not exists (select 1 from totp_factors t where t.user_id = x.user_id and t.confirmed_at is not null)`, [me.session_id]);
+}
 export const endSession = (s: Services, user: number, session: number) => s.db.one('delete from sessions where user_id = $1 and session_id = $2', [user, session]);
 
 export function deviceName(agent: string): string {
