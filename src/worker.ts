@@ -1,0 +1,56 @@
+// The site on Cloudflare: Postgres through Hyperdrive, files in R2, downloads through a queue. Settings are in wrangler.jsonc.
+import { createApp } from './app.ts';
+import { readConfig } from './config.ts';
+import { writeDownloads } from './downloads.ts';
+import { hourly } from './housekeeping.ts';
+import { cloudflareMail, type Sender } from './run/cloudflare-mail.ts';
+import { memoryCache } from './run/memory.ts';
+import { openPostgres } from './run/postgres.ts';
+import { bucketFiles, type Bucket } from './run/r2.ts';
+import { resend } from './run/resend.ts';
+import { sharedCache } from './run/shared-cache.ts';
+import type { Cache, Config, DownloadSource, Services } from './services.ts';
+
+interface Context { waitUntil(p: Promise<unknown>): void }
+interface Download { release: number; source: DownloadSource }
+interface Settings {
+  HYPERDRIVE: { connectionString: string }; FILES: Bucket; DOWNLOADS: { send(m: Download): Promise<void> }; ASSETS: { fetch(url: string): Promise<Response> };
+  ORIGIN: string; SEAL_KEY: string; SIGNING_KEY: string; OFFICIAL?: string; DEV?: string; TEST_SITE?: string; TEST_PASSWORD?: string; MAX_FILE_MB?: string; EMAIL?: Sender; MAIL_KEY?: string; MAIL_FROM?: string;
+}
+
+// Kept for as long as this copy of the Worker lives.
+let config: Promise<Config> | undefined, art: Promise<Set<string>> | undefined;
+const near = memoryCache(5000);
+
+/** Counting requests to the open API need not be exact across the world. Sign-in codes do. */
+function cacheOf(far: Cache): Cache {
+  return { get: (k) => far.get(k), put: (k, v, seconds) => far.put(k, v, seconds), add: (k, seconds) => (/^limit:(api|mcp):/.test(k) ? near : far).add(k, seconds) };
+}
+async function services(env: Settings, ctx: Context): Promise<{ s: Services; close(): Promise<void> }> {
+  const { db, close } = openPostgres(env.HYPERDRIVE.connectionString, 5);
+  config ??= readConfig(env as unknown as Record<string, string>);
+  art ??= env.ASSETS.fetch('https://assets/art/index.json').then(async (r) => new Set(r.ok ? await r.json() as string[] : [])).catch(() => new Set<string>());
+  return {
+    close,
+    s: {
+      config: await config, art: await art, db, files: bucketFiles(env.FILES), cache: cacheOf(sharedCache(db)), fetch: (...a) => fetch(...a),
+      mail: env.EMAIL && env.MAIL_FROM && env.DEV !== '1' ? cloudflareMail(env.EMAIL, env.MAIL_FROM) : env.MAIL_KEY && env.MAIL_FROM ? resend(env.MAIL_KEY, env.MAIL_FROM) : { send: async (to, subject, text) => { if (env.DEV !== '1') throw new Error('There is no EMAIL binding, and MAIL_KEY and MAIL_FROM are not set.'); console.log(`Mail to ${to}: ${subject}\n${text}`); } },
+      count: (release, source) => ctx.waitUntil(env.DOWNLOADS.send({ release, source })),
+    },
+  };
+}
+
+export default {
+  async fetch(req: Request, env: Settings, ctx: Context): Promise<Response> {
+    const { s, close } = await services(env, ctx);
+    try { return await createApp(s).fetch(req, { ip: req.headers.get('cf-connecting-ip') ?? '' }, ctx as never); } finally { ctx.waitUntil(close()); }
+  },
+  async queue(batch: { messages: { body: Download }[] }, env: Settings, ctx: Context): Promise<void> {
+    const { s, close } = await services(env, ctx), l = batch.messages.map((m) => m.body);
+    try { await writeDownloads(s.db, l.map((x) => x.release), l.map((x) => x.source), l.map(() => 1)); } finally { ctx.waitUntil(close()); }
+  },
+  async scheduled(_: unknown, env: Settings, ctx: Context): Promise<void> {
+    const { s, close } = await services(env, ctx);
+    try { await hourly(s); } finally { ctx.waitUntil(close()); }
+  },
+};

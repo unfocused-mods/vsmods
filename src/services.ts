@@ -23,6 +23,8 @@ export class TooLarge extends Error {}
 export interface Cache {
   get<T>(key: string): Promise<T | undefined>;
   put(key: string, value: unknown, seconds: number): Promise<void>;
+  /** Adds one, and says how many that makes since the first. One step, so requests sent at the same moment are all counted. */
+  add(key: string, seconds: number): Promise<number>;
 }
 
 export interface Mail { send(to: string, subject: string, text: string): Promise<void> }
@@ -31,6 +33,7 @@ export interface Config {
   origin: string;                 // https://vsmods.download
   official: string;               // the official Mod DB, asked for mods that are not here
   dev: boolean;                   // shows sent mail in the browser
+  test: { password: Uint8Array } | null;  // a test site: asks for this password (its SHA-256), and tells search engines to stay away
   sample: boolean;                // the catalogue is sample data, and every page says so
   sealKey: CryptoKey;             // AES-GCM: two-factor secrets
   signKey: { id: string; secret: CryptoKey; public: CryptoKey };  // Ed25519: every release file

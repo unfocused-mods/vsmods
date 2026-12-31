@@ -8,9 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.ts';
 import { newKeys, readConfig, type Env } from './config.ts';
 import { Counter } from './downloads.ts';
+import { hourly } from './housekeeping.ts';
 import { diskFiles } from './run/disk.ts';
 import { memoryCache } from './run/memory.ts';
 import { migrate } from './run/migrate.ts';
+import { resend } from './run/resend.ts';
 import type { Db, Services } from './services.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), DATA = path.resolve(process.env.DATA ?? path.join(ROOT, '.data')), PUBLIC = path.join(ROOT, 'public');
@@ -31,14 +33,16 @@ async function openDatabase(): Promise<{ db: Db; close(): Promise<void> }> {
 const { db, close } = await openDatabase(), counter = new Counter(db), art = path.join(PUBLIC, 'art');
 const s: Services = {
   config: await readConfig(env), db, files: diskFiles(path.join(DATA, 'files')), cache: memoryCache(), fetch,
-  mail: { async send(to, subject, text) { if (env.DEV !== '1') throw new Error('No mail service is set up. See README.md.'); mkdirSync(path.join(DATA, 'mail'), { recursive: true }); writeFileSync(path.join(DATA, 'mail', `${Date.now()}.txt`), `To: ${to}\nSubject: ${subject}\n\n${text}\n`); } },
+  mail: env.MAIL_KEY && env.MAIL_FROM ? resend(env.MAIL_KEY, env.MAIL_FROM) : { async send(to, subject, text) {
+    if (env.DEV !== '1') throw new Error('MAIL_KEY and MAIL_FROM are not set. See README.md.');
+    mkdirSync(path.join(DATA, 'mail'), { recursive: true }); writeFileSync(path.join(DATA, 'mail', `${Date.now()}.txt`), `To: ${to}\nSubject: ${subject}\n\n${text}\n`);
+  } },
   art: new Set(existsSync(art) ? readdirSync(art).filter((f) => f.endsWith('.png')).map((f) => f.slice(0, -4)) : []), count: (r, source) => counter.add(r, source),
 };
 const app = createApp(s);
 const every = (ms: number, what: string, work: () => Promise<unknown>) => setInterval(() => void work().catch((e: unknown) => console.error(what, e)), ms).unref();
 every(10_000, 'downloads', () => counter.flush());
-every(3600_000, 'trends', () => db.one('select refresh_trends()'));
-every(3600_000, 'old uploads', async () => { for (const u of await db.all("delete from uploads where created_at < now() - interval '1 day' returning object_key")) await s.files.remove(u.object_key); await db.one("delete from email_links where expires_at < now() - interval '1 day'"); await db.one('delete from passkey_challenges where expires_at < now()'); await db.one('delete from sessions where expires_at < now()'); });
+every(3600_000, 'hourly', () => hourly(s));
 
 const TYPES: Record<string, string> = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
 /** A file from public/, if that is what was asked for. */

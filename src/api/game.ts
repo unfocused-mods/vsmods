@@ -123,7 +123,7 @@ game.get('/download/:file/:name?', async (c) => {
   const team = f && (f.status === 'private' || f.status === 'draft') && c.get('me') && await s.db.one(`select 1 from projects p where p.project_id = $1 and (p.owner_id = $2 or exists (select 1 from project_members m where m.project_id = $1 and m.user_id = $2 and m.accepted_at is not null))`, [f.project_id, c.get('me')!.user_id]);
   if (!f || !['public', 'retracted'].includes(f.state) || !(['published', 'unlisted', 'archived'].includes(f.status) || team)) return c.text('File not found.', 404);
   const seen = `download:${id}:${hex(await sha256(`${clientIp(c)}|${new Date().toISOString().slice(0, 13)}`)).slice(0, 24)}`;
-  if (!team && !await s.cache.get(seen)) { await s.cache.put(seen, 1, 3600); s.count(f.release_id, c.req.header('sec-fetch-mode') ? 'web' : 'game'); }
+  if (!team && await s.cache.add(seen, 3600) === 1) { s.count(f.release_id, c.req.header('sec-fetch-mode') ? 'web' : 'game'); }
   c.header('cache-control', 'no-store');
   return c.redirect(`/${f.object_key.split('/').map(encodeURIComponent).join('/')}`);
 });

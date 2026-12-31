@@ -1,0 +1,90 @@
+name: Deploy
+
+# Every push to main goes to the test site. The live site gets the same commit once somebody approves it.
+# A site is skipped until the repository variable DEPLOY_TEST or DEPLOY_LIVE is "true": README.md, "Deployment".
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+    permissions:
+      contents: read
+
+  test:
+    name: Test site
+    needs: check
+    if: vars.DEPLOY_TEST == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    environment:
+      name: test
+      url: https://test.vsmods.download
+    concurrency:
+      group: deploy-test
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: Update the database
+        run: node tools/migrate.ts
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Deploy
+        run: npx wrangler deploy --env=test
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Ask it for the game versions
+        run: curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors --max-time 20 --output /dev/null https://test.vsmods.download/api/gameversions
+
+  live:
+    name: Live site
+    needs: [check, test]
+    if: vars.DEPLOY_LIVE == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    environment:
+      name: live
+      url: https://vsmods.download
+    concurrency:
+      group: deploy-live
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: Update the database
+        run: node tools/migrate.ts
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Deploy
+        run: npx wrangler deploy --env=""
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Ask it for the game versions
+        run: curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors --max-time 20 --output /dev/null https://vsmods.download/api/gameversions

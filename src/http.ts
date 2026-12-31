@@ -4,6 +4,7 @@ import { getCookie } from 'hono/cookie';
 import { readPrefs, type Prefs } from './prefs.ts';
 import type { Services } from './services.ts';
 import { findSession, type Me } from './auth/session.ts';
+import { sha256 } from './lib/bytes.ts';
 
 export type App = { Bindings: { ip?: string }; Variables: { s: Services; me: Me | null; prefs: Prefs } };
 export type Ctx = Context<App>;
@@ -30,6 +31,22 @@ export const headers: MiddlewareHandler<App> = async (c, next) => {
   h.set('permissions-policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   if (!h.has('content-security-policy')) h.set('content-security-policy', CSP);
   if (c.get('s').config.origin.startsWith('https:')) h.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
+};
+
+// What the game and other programs read stays open on a test site: they cannot type a password, and it is only test data.
+const OPEN = /^\/(api\/|mcp$|download\/|files\/|images\/)/;
+/** Keeps a test site to those who have its password. The browser asks for it; any name will do. */
+export const testSite: MiddlewareHandler<App> = async (c, next) => {
+  const t = c.get('s').config.test;
+  if (!t) return next();
+  c.header('x-robots-tag', 'noindex, nofollow');
+  if (c.req.path === '/robots.txt') return c.text('User-agent: *\nDisallow: /\n');
+  if (OPEN.test(c.req.path) && c.req.path !== '/api/') return next();
+  const given = /^Basic ([A-Za-z0-9+/=]+)$/.exec(c.req.header('authorization') ?? '')?.[1], text = given ? new TextDecoder().decode(Uint8Array.from(atob(given), (x) => x.charCodeAt(0))) : '';
+  const hash = await sha256(text.slice(text.indexOf(':') + 1)), same = hash.reduce((d, x, i) => d | (x ^ t.password[i]!), 0) === 0;
+  if (given && same) return next();
+  if (given) await limit(c, 'test', 30, 600);
+  return c.text('Test site. Password required.', 401, { 'www-authenticate': 'Basic realm="vsmods test", charset="UTF-8"' });
 };
 
 /** A change has to come from a page of this site: the browser says which site it is on, and cannot be made to lie. */
@@ -59,7 +76,5 @@ export function confirmed(c: Ctx): Me {
 
 /** At most `max` in `seconds` for one person or address. */
 export async function limit(c: Ctx, what: string, max: number, seconds: number, who = c.get('me')?.user_id ?? clientIp(c)): Promise<void> {
-  const cache = c.get('s').cache, k = `limit:${what}:${who}:${Math.floor(Date.now() / 1000 / seconds)}`, n = (await cache.get<number>(k) ?? 0) + 1;
-  await cache.put(k, n, seconds);
-  if (n > max) throw new Refused('Too many requests. Try again later.', 429);
+  if (await c.get('s').cache.add(`limit:${what}:${who}`, seconds) > max) throw new Refused('Too many requests. Try again later.', 429);
 }

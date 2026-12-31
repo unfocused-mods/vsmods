@@ -23,9 +23,9 @@ async function join(handle: string, { strong = true } = {}) {
   const b = site.browser(), email = `${handle}@example.org`;
   assert.equal((await b.go('/sign-in/email', { form: { email, next: '/account' } })).status, 200);
   const link = linkIn(site.sent.at(-1)!.text), r = await b.go(link, { form: { handle } }); assert.equal(r.status, 303, await r.text()); assert.equal(r.headers.get('location'), '/account');
-  const user = (await site.db.one('select user_id from users where handle = $1', [handle]))!.user_id as number; let secret = '';
-  if (strong) { assert.equal((await b.go('/account/security/app/new', { form: {} })).status, 303); secret = /<code>([A-Z2-7]{32})<\/code>/.exec(await (await b.go('/account/security')).text())![1]!; const on = await b.go('/account/security/app', { form: { code: await codeAt(unbase32(secret), stepNow()) } }); assert.match(await on.text(), /Recovery codes/); }
-  return { b, user, email, secret };
+  const user = (await site.db.one('select user_id from users where handle = $1', [handle]))!.user_id as number; let secret = '', code = '';
+  if (strong) { assert.equal((await b.go('/account/security/app/new', { form: {} })).status, 303); secret = /<code>([A-Z2-7]{32})<\/code>/.exec(await (await b.go('/account/security')).text())![1]!; code = await codeAt(unbase32(secret), stepNow()); const on = await b.go('/account/security/app', { form: { code } }); assert.match(await on.text(), /Recovery codes/); }
+  return { b, user, email, secret, code };
 }
 const zip = (info: object, more = {}) => zipSync({ 'modinfo.json': strToU8(JSON.stringify({ type: 'content', name: 'Big Lamps', version: '1.0.0', dependencies: { game: '1.22.0' }, ...info })), 'assets/a.json': strToU8('{}'), ...more });
 const upload = async (b: Browser, info: object, more = {}, name = 'lamps.zip') => { const r = await b.go(`/account/uploads?name=${name}`, { method: 'PUT', body: zip(info, more) as BodyInit }), t = await r.text(); return { status: r.status, t, j: r.ok ? JSON.parse(t) : null }; };
@@ -42,9 +42,9 @@ test('an account by email: the link works once, opening it does nothing', async 
   assert.equal((await b.go('/sign-out', { form: {} })).status, 303); assert.equal((await b.go('/account')).status, 302);
 });
 test('two-factor: asked for at sign-in, a code counts once, a recovery code too', async () => {
-  const { email, secret, user } = await join('careful'), b = site.browser(), start = async () => { await b.go('/sign-in/email', { form: { email } }); return linkIn(site.sent.at(-1)!.text); };
+  const { email, secret, user, code: spent } = await join('careful'), b = site.browser(), start = async () => { await b.go('/sign-in/email', { form: { email } }); return linkIn(site.sent.at(-1)!.text); };
   let link = await start(); assert.match(await text(b.go(link)), /Two-factor code/); assert.equal((await b.go(link, { form: { code: '000000' } })).status, 401);
-  assert.equal((await b.go(link, { form: { code: await codeAt(unbase32(secret), stepNow()) } })).status, 401, 'the code used to turn it on is spent');
+  assert.equal((await b.go(link, { form: { code: spent } })).status, 401, 'the code used to turn it on is spent');
   await site.db.one('update totp_factors set last_step = 0 where user_id = $1', [user]); const code = await codeAt(unbase32(secret), stepNow()); assert.equal((await b.go(link, { form: { code } })).status, 303); link = await start(); assert.equal((await b.go(link, { form: { code } })).status, 401);
   const codes = /<pre>([^<]+)<\/pre>/.exec(await text(b.go('/account/security/codes', { form: {} })))![1]!.split('\n'); assert.equal(codes.length, 10); const c = site.browser(); assert.equal((await c.go(link, { form: { code: codes[0]!.toLowerCase() } })).status, 303); link = await start(); assert.equal((await c.go(link, { form: { code: codes[0]! } })).status, 401);
   assert.doesNotMatch(JSON.stringify(await site.db.all('select * from totp_factors')), new RegExp(secret));

@@ -8,12 +8,15 @@ export async function readConfig(env: Env): Promise<Config> {
   const need = (k: string) => { const v = env[k]; if (!v) throw new Error(`${k} is not set. See README.md.`); return v; };
   const origin = need('ORIGIN').replace(/\/$/, '');
   if (!/^https:\/\//.test(origin) && env.DEV !== '1') throw new Error('ORIGIN has to be https unless DEV=1.');
+  // A test site that anybody could walk into is a mistake waiting to happen, so it does not start without a password.
+  const test = env.TEST_SITE === '1' ? { password: await sha256(need('TEST_PASSWORD')) } : null;
   const jwk = JSON.parse(need('SIGNING_KEY')) as JsonWebKey, { d: _secret, key_ops: _ops, ...open } = jwk;
   return {
     origin,
     official: (env.OFFICIAL ?? 'https://mods.vintagestory.at').replace(/\/$/, ''),
     dev: env.DEV === '1',
     sample: env.SAMPLE === '1',
+    test,
     sealKey: await crypto.subtle.importKey('raw', fromBase64url(need('SEAL_KEY')), 'AES-GCM', false, ['encrypt', 'decrypt']),
     signKey: {
       id: toBase64url(await sha256(jwk.x!)).slice(0, 12),

@@ -1,5 +1,5 @@
 // A whole site in this process for a test: a real Postgres, a folder for files, and stand-ins for mail and the official site.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -23,14 +23,23 @@ async function readyDatabase(): Promise<Blob> {
     const { db, raw, close } = await openPglite();
     await migrate(db, (q) => raw.exec(q));
     const part = new URL(`test-${process.pid}.part`, keep), dump = await raw.dumpDataDir('none');
-    mkdirSync(keep, { recursive: true }); writeFileSync(part, new Uint8Array(await dump.arrayBuffer())); renameSync(part, file);
+    mkdirSync(keep, { recursive: true }); writeFileSync(part, new Uint8Array(await dump.arrayBuffer())); 
+    try { renameSync(part, file); } catch (e) { rmSync(part, { force: true }); if (!existsSync(file)) throw e; }  // another test process got there first
     await close();
   }
   return new Blob([readFileSync(file)]);
 }
 
+/** A database of its own on a real server, by the driver that production uses: TEST_DATABASE_URL=postgres://... The account has to be allowed to create databases. */
+async function onServer(url: string) {
+  const { openPostgres } = await import('../src/run/postgres.ts'), at = (name: string) => Object.assign(new URL(url), { pathname: `/${name}` }).href, server = openPostgres(url, 1), name = `vsmods_test_${randomUUID().replaceAll('-', '')}`;
+  await server.exec(`create database ${name}`);
+  const { db, exec, close } = openPostgres(at(name), 5); await migrate(db, exec);
+  return { db, close: async () => { await close(); await server.exec(`drop database ${name} with (force)`); await server.close(); } };
+}
+
 export async function makeSite(official: (url: URL) => Response | Promise<Response> = () => { throw new Error('offline'); }) {
-  const { db, close } = await openPglite({ from: await readyDatabase() });
+  const { db, close } = await (process.env.TEST_DATABASE_URL ? onServer(process.env.TEST_DATABASE_URL) : openPglite({ from: await readyDatabase() }));
   const folder = mkdtempSync(path.join(tmpdir(), 'vsmods-')), sent: { to: string; subject: string; text: string }[] = [], asked: URL[] = [], counter = new Counter(db);
   const s: Services = {
     config: await readConfig({ ORIGIN, DEV: '1', MAX_FILE_MB: '5', ...await newKeys() }),

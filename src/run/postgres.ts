@@ -6,6 +6,8 @@ export function openPostgres(url: string, max = 10): { db: Db; exec(script: stri
   const sql = postgres(url, {
     max,
     onnotice: () => {},
+    // Otherwise the first citext or enum it meets is looked up on a second connection while this one waits: a deadlock in a full pool. Our SQL casts arrays of enums itself.
+    fetch_types: false,
     types: { int8: { to: 20, from: [20], serialize: (v: unknown) => String(v), parse: (v: string) => { const n = Number(v); return Number.isSafeInteger(n) ? n : BigInt(v); } } },
   });
   return { db: wrap(sql), exec: (script) => sql.unsafe(script).simple(), close: () => sql.end({ timeout: 5 }) };
