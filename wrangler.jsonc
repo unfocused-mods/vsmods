@@ -14,8 +14,8 @@
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "vsmods-files", "jurisdiction": "eu" }],
   "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["no-reply@vsmods.download"] }],
   "queues": {
-    "producers": [{ "binding": "DOWNLOADS", "queue": "vsmods-downloads" }],
-    "consumers": [{ "queue": "vsmods-downloads", "max_batch_size": 100, "max_batch_timeout": 30 }]
+    "producers": [{ "binding": "DOWNLOADS", "queue": "vsmods-downloads" }, { "binding": "IMPORTS", "queue": "vsmods-imports" }],
+    "consumers": [{ "queue": "vsmods-downloads", "max_batch_size": 100, "max_batch_timeout": 30 }, { "queue": "vsmods-imports", "max_batch_size": 1, "max_batch_timeout": 0, "max_concurrency": 3, "retry_delay": 20 }]
   },
   "triggers": { "crons": ["17 * * * *"] },
   "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
@@ -35,8 +35,8 @@
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "vsmods-test-files" }],
       "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["no-reply@vsmods.download"] }],
       "queues": {
-        "producers": [{ "binding": "DOWNLOADS", "queue": "vsmods-test-downloads" }],
-        "consumers": [{ "queue": "vsmods-test-downloads", "max_batch_size": 100, "max_batch_timeout": 30 }]
+        "producers": [{ "binding": "DOWNLOADS", "queue": "vsmods-test-downloads" }, { "binding": "IMPORTS", "queue": "vsmods-test-imports" }],
+        "consumers": [{ "queue": "vsmods-test-downloads", "max_batch_size": 100, "max_batch_timeout": 30 }, { "queue": "vsmods-test-imports", "max_batch_size": 1, "max_batch_timeout": 0, "max_concurrency": 3, "retry_delay": 20 }]
       },
       "triggers": { "crons": ["47 * * * *"] },
       "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }

@@ -1,5 +1,6 @@
 // What has to happen every hour: by a timer in Node, by a cron trigger on Cloudflare.
 import { idleAccounts } from './auth/idle.ts';
+import { copyRest } from './moddb.ts';
 import { KEEP } from './policy.ts';
 import type { Services } from './services.ts';
 import { syncOfficial } from './sync.ts';
@@ -14,6 +15,7 @@ export async function hourly(s: Services): Promise<void> {
   await forget(s);
   await idleAccounts(s);
   await removeFiles(s);
+  await copyRest(s);
   // Once a day. The official site being down is no reason to fail.
   if (await s.cache.add('sync-official', 86_000) === 1) await syncOfficial(s).catch((e: unknown) => console.error('sync', e));
 }
@@ -22,6 +24,7 @@ export async function hourly(s: Services): Promise<void> {
 async function forget({ db }: Services): Promise<void> {
   const old = (column: string, days: number) => `${column} < now() - interval '${days} days'`;
   await db.one(`delete from uploads where ${old('created_at', KEEP.upload)}`);  // sent and never published
+  await db.one(`delete from imports where ${old('created_at', KEEP.importList)}`);
   await db.one(`delete from comments c where ${old('hidden_at', KEEP.removedComment)} and not exists (select 1 from comments k where k.parent_id = c.comment_id)`);
   await db.one(`update comments set body_md = $1, about = '' where ${old('hidden_at', KEEP.removedComment)} and body_md <> $1`, [ERASED]);
   await db.one(`delete from audit_log where ${old('created_at', KEEP.log)}`);

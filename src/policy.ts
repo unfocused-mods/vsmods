@@ -8,6 +8,7 @@ export const KEEP = {
   session: 60,
   linkMinutes: 20,
   upload: 1,
+  importList: 30,       // which files were copied from the official Mod DB, and what went wrong
   removedComment: 30,   // the text of a comment that was deleted or removed
   log: 365,
   closedReport: 365,

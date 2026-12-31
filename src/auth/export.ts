@@ -19,6 +19,7 @@ export async function exportAccount(s: Services, user: number, prefs: Prefs): Pr
       recovery_codes_left: (await one('select count(*)::int as n from recovery_codes where user_id = $1 and used_at is null'))!.n,
       sessions: await all('select label, created_at, expires_at from sessions where user_id = $1 order by created_at'),
       links_sent: await all('select l.created_at as sent_at, l.expires_at, l.used_at from email_links l join users u on u.email = l.email where u.user_id = $1 order by l.created_at'),
+      copied_from_mod_db: await all('select p.slug::text as mod, i.file_name, i.url, i.state, i.created_at from imports i join projects p using (project_id) where i.user_id = $1 order by i.import_id'),
       other_accounts: await all('select provider, subject, label, verified_at from user_identities where user_id = $1 order by verified_at'),
       api_tokens: await all('select label, scopes, expires_at, last_used_at, revoked_at from api_tokens where user_id = $1 order by token_id'),
     },

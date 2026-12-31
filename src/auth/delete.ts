@@ -40,7 +40,7 @@ export async function deleteAccount(s: Services, user: number, choice: Choice): 
     await t.one('delete from follows where user_id = $1', [user]);
     await t.one('update projects p set follows = (select count(*) from follows f where f.project_id = p.project_id) where project_id = any ($1::bigint[])', [followed]);
 
-    for (const table of ['user_identities', 'passkeys', 'totp_factors', 'recovery_codes', 'sessions', 'passkey_challenges', 'uploads', 'project_members', 'user_preferences', 'user_blocks', 'saved_searches', 'api_tokens', 'notifications']) await t.one(`delete from ${table} where user_id = $1`, [user]);
+    for (const table of ['imports', 'user_identities', 'passkeys', 'totp_factors', 'recovery_codes', 'sessions', 'passkey_challenges', 'uploads', 'project_members', 'user_preferences', 'user_blocks', 'saved_searches', 'api_tokens', 'notifications']) await t.one(`delete from ${table} where user_id = $1`, [user]);
     if (u.email) await t.one('delete from email_links where email = $1', [u.email]);
     await t.one("delete from audit_log where actor_id = $1 and subject = 'user'", [user]);
     await t.one("insert into audit_log (via, action, subject, subject_id) values ('session', 'user.delete', 'user', $1)", [user]);

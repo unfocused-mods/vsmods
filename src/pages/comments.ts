@@ -4,7 +4,8 @@ import type { Project } from '../catalogue/project.ts';
 import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { safeMarkdown } from '../lib/markdown.ts';
 import { projectAt } from './mod.ts';
-import { ago, chip, day, face, html, many, modUrl, option, raw, userUrl, type Html, type View } from './parts.ts';
+import { officialUrl } from '../publish/publish.ts';
+import { ago, chip, day, face, html, many, modUrl, option, outLink, raw, userUrl, type Html, type View } from './parts.ts';
 
 const KINDS = [['comment', 'Comment'], ['question', 'Question'], ['bug', 'Bug report']] as const;
 const PAGE = 30;
@@ -32,7 +33,7 @@ ${kids?.length ? html`<div class="kids">${kids.map((k) => say(k, null))}</div>` 
   return html`${!p.comments_open ? html`<p class="quiet">Comments are closed.</p>` : me ? writer(base, { kinds: true, versions: p.lines }) : html`<p class="ask"><a class="btn go" href="/sign-in?next=${encodeURIComponent(`${base}#tabs`)}">Sign in to comment</a></p>`}
 <div class="tools"><span class="seg" role="group" aria-label="Show">${[['', 'All'], ['question', 'Questions'], ['bug', 'Bug reports']].map(([k, t]) => html`<a href="${url({ show: k! })}" aria-pressed="${String(k === show)}" role="button">${t}</a>`)}</span><a href="${url({ sort: oldest ? '' : 'old' })}">${oldest ? 'Oldest first' : 'Newest first'}</a>${one > 0 && html`<a href="${base}#tabs">All comments</a>`}<span class="count">${many(total, 'thread')}</span></div>
 ${roots.map((r) => say(byId.get(r.id)!, all.filter((k) => k.parent === r.id && !k.hidden)))}${!roots.length && html`<p class="quiet">No comments.</p>`}
-${total > roots.length && html`<p class="all"><a class="btn" href="${url({ n: String(n + PAGE) })}">Show more</a></p>`}`;
+${total > roots.length && html`<p class="all"><a class="btn" href="${url({ n: String(n + PAGE) })}">Show more</a></p>`}${p.official_page && html`<p class="quiet">Comments on the official Mod DB: ${outLink(`${officialUrl(c.get('s'), p.official_page)}`, p.name)}</p>`}`;
 }
 
 function writer(base: string, o: { kinds?: boolean; versions?: string[]; parent?: number; edit?: number; body?: string }): Html {

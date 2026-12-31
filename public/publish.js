@@ -9,13 +9,13 @@ function put(url, file, onProgress) {
 }
 
 if (form) {
-  const values = (n) => [...form.querySelectorAll(`[name="${CSS.escape(n)}"]`)].filter((x) => (x.type === 'checkbox' || x.type === 'radio' ? x.checked : x.value.trim())).map((x) => x.value), one = (n) => values(n)[0] ?? '', rows = [...form.querySelectorAll('[data-row]')], isNew = form.dataset.kind === 'new';
+  const values = (n) => [...form.querySelectorAll(`[name="${CSS.escape(n)}"]`)].filter((x) => (x.type === 'checkbox' || x.type === 'radio' ? x.checked : x.value.trim())).map((x) => x.value), one = (n) => values(n)[0] ?? '', copies = form.dataset.kind === 'import', rows = [...form.querySelectorAll('[data-row]')], isNew = form.dataset.kind === 'new';
   let owned = false;
   const check = () => {
     const answered = (r) => r.querySelector('input:checked'), open = rows.filter((r) => !answered(r)), ai = !['', 'none'].includes(one('code')) || rows.some((r) => [...r.querySelectorAll('input:checked')].some((x) => x.value !== 'none'));
     for (const r of rows) r.classList.toggle('open', open.includes(r)); $('who-ai').hidden = !ai; $('other-ai').hidden = !values('provider').includes('other'); if ($('repo')) $('repo').hidden = one('source') !== 'public';
-    let n = open.length + !one('sexual') + !one('code') + !one('upload') + !values('game').length + (ai && !values('provider').length) + (ai && values('provider').includes('other') && !one('provider_other')) + (!!one('upload') && !owned);
-    if (isNew) n += !one('name') + !one('summary') + !one('category') + !one('source') + !one('licence') + (one('source') === 'public' && !/^https:\/\/[^\s/]+\.[^\s]+/.test(one('source_url')));
+    let n = open.length + !one('sexual') + !one('code') + (copies ? !values('release').length : !one('upload') + !values('game').length + (!!one('upload') && !owned)) + (ai && !values('provider').length) + (ai && values('provider').includes('other') && !one('provider_other'));
+    if (form.elements.name) n += !one('name') + !one('summary') + !one('category') + !one('source') + !one('licence') + (one('source') === 'public' && !/^https:\/\/[^\s/]+\.[^\s]+/.test(one('source_url')));
     $('publish').disabled = n > 0; $('missing').textContent = n ? `${n} required ${n === 1 ? 'field' : 'fields'} missing` : 'Complete';
   };
   const showOwner = (o, up) => {
@@ -26,10 +26,10 @@ if (form) {
     else if (o.state === 'taken') box.replaceChildren(el('p', {}, el('span', { className: 'hl', textContent: `The mod ID ${up.info.id} belongs to somebody else.` })));
     else if (o.state === 'unknown') box.replaceChildren(el('p', {}, 'The official Mod DB did not answer, so ownership could not be checked. '), again());
     else if (owned) box.replaceChildren(el('p', {}, el('span', { className: 'hl', textContent: 'Ownership verified.' })));
-    else box.replaceChildren(el('p', {}, `${up.info.id} is on the official Mod DB as `, el('a', { href: o.url, target: '_blank', rel: 'noopener', textContent: o.name }), '. Add this code to its description there:'), el('p', { className: 'cmd' }, el('code', { textContent: o.code })), again());
+    else box.replaceChildren(el('p', {}, `${up.info.id} is on the official Mod DB as `, el('a', { href: o.url, target: '_blank', rel: 'noopener', textContent: o.name }), '. If it is yours, ', el('a', { href: '/account/import', target: '_blank', textContent: 'link your Mod DB account' }), ' or add this code to its description there:'), el('p', { className: 'cmd' }, el('code', { textContent: o.code })), again());
     check();
   };
-  $('file').addEventListener('change', async () => {
+  $('file')?.addEventListener('change', async () => {
     const f = $('file').files[0], out = $('file-out'); form.elements.upload.value = ''; $('own').hidden = true; check(); if (!f) { out.replaceChildren(); return; }
     out.replaceChildren(el('p', { textContent: 'Uploading…' }));
     try {
@@ -48,7 +48,7 @@ if (form) {
     if ('noneai' in t.dataset) { form.querySelector('[name=code][value=none]').checked = true; for (const r of rows) for (const x of r.querySelectorAll('input')) x.checked = x.value === 'none'; check(); }
     else if (t.dataset.lastai) { const l = JSON.parse(t.dataset.lastai); for (const x of form.querySelectorAll('[name=code]')) x.checked = x.value === l.code; for (const r of rows) for (const x of r.querySelectorAll('input')) x.checked = (l.answers[x.name.slice(3)] ?? []).includes(x.value); for (const x of form.querySelectorAll('[name=provider]')) x.checked = l.provider.includes(x.value); form.elements.provider_other.value = l.provider_other; for (const x of form.querySelectorAll('[name=sexual]')) x.checked = (l.sexual ?? []).includes(x.value); check(); }
   });
-  form.addEventListener('submit', () => { $('publish').disabled = true; $('missing').textContent = 'Publishing…'; }); check();
+  form.addEventListener('submit', () => { $('publish').disabled = true; $('missing').textContent = copies ? 'Starting…' : 'Publishing…'; }); check();
 }
 
 const image = document.getElementById('image');
