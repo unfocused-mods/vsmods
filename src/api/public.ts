@@ -4,14 +4,14 @@ import { CODE_RULES, CODE, disclosedAs, PLACE_RULES, SEXUAL_RULES, SOURCES } fro
 import { categories, gameLines } from '../catalogue/categories.ts';
 import { list, type Card } from '../catalogue/list.ts';
 import { disclosureOf, findProject, pickRelease, releasesOf, type Project, type Release } from '../catalogue/project.ts';
-import { MANY, ONE, readQuery, type Query } from '../catalogue/query.ts';
+import { every, MANY, ONE, readQuery, TICK_KEYS, type Query } from '../catalogue/query.ts';
 import { Refused } from '../http.ts';
 import { hex, toBase64url } from '../lib/bytes.ts';
 import { DEFAULTS } from '../prefs.ts';
 import type { Services } from '../services.ts';
 
 export const MAX_PAGE = 100;
-const KNOWN = new Set<string>(['limit', 'page', 'noai', ...MANY, ...ONE].filter((k) => k !== 'all'));
+const KNOWN = new Set<string>(['limit', 'page', 'noai', ...MANY, ...ONE, ...TICK_KEYS].filter((k) => k !== 'all' && k !== 'hidden'));
 
 /** The site ignores what it cannot read in an address. A program is told. */
 export function strictQuery(p: URLSearchParams): Query {
@@ -19,6 +19,7 @@ export function strictQuery(p: URLSearchParams): Query {
   const q = readQuery(p), bad = (k: string) => new Refused(`Invalid value for ${k}`);
   for (const k of MANY) if (p.getAll(k).some((v) => v.trim() && !q[k].includes(v.trim()))) throw bad(k);
   for (const k of ONE) if (p.get(k)?.trim() && !q[k]) throw bad(k);
+  for (const k of TICK_KEYS) if (p.getAll(k).flatMap((v) => v.split(',')).some((v) => v.trim() && !every(k).includes(v.trim()))) throw bad(k);
   if (p.has('noai') && p.get('noai') !== '1') throw bad('noai');
   return q;
 }

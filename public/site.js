@@ -33,21 +33,43 @@ function fit() {
 
 // ---- lists: a changed filter fetches the page it leads to and takes its middle
 async function go(url, { push = false } = {}) {
-  asking?.abort(); const mine = asking = new AbortController(), y = scrollY, sideY = $('side').scrollTop, id = document.activeElement?.id, tag = $('f-tag')?.value;
+  asking?.abort(); const mine = asking = new AbortController(), y = scrollY, sideY = $('side').scrollTop, id = document.activeElement?.id, tag = $('f-tag')?.value, open = [...document.querySelectorAll('#side details[id][open]')].map((x) => x.id);
   let text; try { const r = await fetch(url, { signal: mine.signal, headers: { accept: 'text/html' } }); if (!r.ok) throw new Error(); text = await r.text(); } catch (e) { if (e.name !== 'AbortError') location.href = url; return; }
   const next = new DOMParser().parseFromString(text, 'text/html'); if (mine.signal.aborted) return;
   history[push ? 'pushState' : 'replaceState'](null, '', url); document.title = next.title;
   for (const k of ['main', 'side']) $(k).replaceChildren(...next.getElementById(k).childNodes); $('main').className = next.getElementById('main').className;
   for (const f of ['set-line', 'set-view']) $(f).elements.next.value = location.pathname + location.search;
-  showPanel(panel); $('side').scrollTop = sideY; if (tag && $('f-tag')) { $('f-tag').value = tag; findTag(tag); } if (id && $(id) && document.activeElement !== $(id)) $(id).focus({ preventScroll: true });
+  for (const k of open) if ($(k)) $(k).open = true; syncTicks(); showPanel(panel); $('side').scrollTop = sideY; if (tag && $('f-tag')) { $('f-tag').value = tag; findTag(tag); } if (id && $(id) && document.activeElement !== $(id)) $(id).focus({ preventScroll: true });
   if (!push) scrollTo(0, y); bar(); fit();
 }
 /** The address a form leads to, without its empty fields. */
 function addressOf(form) {
   const p = new URLSearchParams(); for (const [k, v] of new FormData(form)) if (typeof v === 'string' && v.trim()) p.append(k, v.trim());
-  let path = form.getAttribute('action'); if (form.id === 'filters') { const cat = p.get('cat'); if (/^\/(mods|categories)/.test(location.pathname)) { path = cat ? `/categories/${cat}` : '/mods'; p.delete('cat'); } }
-  const s = p.toString(); return path + (s && `?${s}`);
+  // What is as it was to begin with is left out: the order, the game version, and each list that is ticked as the preferences have it.
+  for (const x of form.elements) if (x.localName === 'select' && x.value === x.dataset.usual) p.delete(x.name);
+  for (const g of form.querySelectorAll('[data-versions]')) if (p.getAll('v').join() === g.dataset.usual) p.delete('v');
+  const ai = []; for (const g of form.querySelectorAll('[data-ticks]')) {
+    const k = g.dataset.ticks, all = ticksOf(g), on = all.filter((x) => x.checked).map((x) => x.value), own = on.join() !== g.dataset.usual; p.delete(k); if (own) p.set(k, on.join() || '-');
+    if (g.closest('[data-ai]')) ai.push({ k, own, state: on.join() === 'none' ? 'none' : on.length === all.length ? 'any' : '' });
+  }
+  for (const [state, key, value] of [['none', 'noai', '1'], ['any', 'ai', 'any']]) if (ai.some((x) => x.own) && ai.every((x) => x.state === state)) { for (const x of ai) p.delete(x.k); p.set(key, value); }
+  let path = form.getAttribute('action'); if (form.id === 'filters') { const cats = p.getAll('cat'); if (/^\/(mods|categories)/.test(location.pathname)) { path = cats.length === 1 ? `/categories/${cats[0]}` : '/mods'; if (cats.length < 2) p.delete('cat'); } }
+  const s = p.toString().replaceAll('%2C', ','); return path + (s && `?${s}`);
 }
+
+// ---- lists to tick: what is ticked is shown
+const ticksOf = (g) => [...g.querySelectorAll('input[type=checkbox]')], changed = (form) => { syncTicks(); if (form.id === 'filters') go(addressOf(form)); else sample(form); };
+/** The "All" row, the three buttons above and the "Only" buttons follow the ticks. */
+function syncTicks() {
+  for (const c of document.querySelectorAll('[data-column]')) { const l = columnOf(c), n = l.filter((x) => x.checked).length; c.checked = n === l.length; c.indeterminate = n > 0 && n < l.length; }
+  for (const box of document.querySelectorAll('[data-ai]')) {
+    const l = [...box.querySelectorAll('[data-ticks]')].map((g) => ({ on: ticksOf(g).filter((x) => x.checked).map((x) => x.value), all: ticksOf(g).length, usual: g.dataset.usual })), is = { usual: l.every((x) => x.on.join() === x.usual), none: l.every((x) => x.on.join() === 'none'), any: l.every((x) => x.on.length === x.all) }; let taken = false;
+    for (const b of box.querySelectorAll('[data-preset]')) { const on = !taken && is[b.dataset.preset]; b.setAttribute('aria-pressed', on); taken ||= on; }
+  }
+  for (const b of document.querySelectorAll('[data-only]')) { const mine = b.parentElement.querySelector('input'), on = ticksOf(b.closest('[data-ticks]')).filter((x) => x.checked); b.textContent = on.length === 1 && on[0] === mine ? 'All' : 'Only'; }
+  for (const x of document.querySelectorAll('[data-any]')) x.checked = !x.form.querySelector(`[name="${x.dataset.any}"]:checked`);
+}
+const columnOf = (c) => [...c.closest('[data-table]').querySelectorAll(`[data-ticks] input[value="${c.dataset.column}"]`)];
 function findTag(v) { const s = v.toLowerCase().trim(), l = $('side').querySelector('.tags'); l.classList.toggle('full', !!s || !!l.dataset.all); for (const x of l.children) x.hidden = !!s && !x.firstElementChild.textContent.toLowerCase().includes(s); }
 let sampling;
 async function sample(form) {  // advanced search says how many it would find
@@ -93,6 +115,8 @@ document.addEventListener('click', async (e) => {
     try { const { on } = await send('/follow', { method: 'POST', body: new URLSearchParams({ project: t.value }) }); for (const b of document.querySelectorAll(`.fol[value="${t.value}"]`)) { b.setAttribute('aria-pressed', on); b.title = b.title.replace(/^\w+/, on ? 'Unfollow' : 'Follow'); const s = b.querySelector('span'); if (s) s.textContent = on ? 'Following' : 'Follow'; } toast(on ? 'Following.' : 'Unfollowed.'); } catch (x) { toast(x.message); }
   } else if ('moretags' in d) { const l = $('side').querySelector('.tags'); l.dataset.all = '1'; l.classList.add('full'); t.remove(); }
   else if (d.add) addName(t);
+  else if ('only' in d) { const mine = t.parentElement.querySelector('input'), l = ticksOf(t.closest('[data-ticks]')), all = t.textContent === 'All'; for (const x of l) x.checked = all || x === mine; changed(t.form); }
+  else if (d.preset) { for (const g of t.closest('[data-ai]').querySelectorAll('[data-ticks]')) { const usual = g.dataset.usual.split(','); for (const x of ticksOf(g)) x.checked = d.preset === 'any' || (d.preset === 'none' ? x.value === 'none' : usual.includes(x.value)); } changed(t.form); }
   else if (d.addchip) { const i = t.parentElement.querySelector('input'), v = i.value.trim().toLowerCase(), known = [...i.list.options].find((o) => o.value.toLowerCase() === v)?.value; if (!known) { toast(i.value.trim() ? `Unknown tag: ${i.value.trim()}` : 'Enter a tag.'); return; } let c = [...t.form.querySelectorAll(`[name=${d.addchip}]`)].find((x) => x.value === known); if (!c) { const l = document.createElement('label'), s = document.createElement('span'); l.className = 'chip'; c = Object.assign(document.createElement('input'), { type: 'checkbox', name: d.addchip, value: known }); s.textContent = known; l.append(c, s); t.closest('.sect').querySelector('.chips').prepend(l); } c.checked = true; i.value = ''; autosave(t.form); }
   else if (t.matches('#side .filters a[href], .limits a, .tagline a, .cols a, .shelves a') && !e.ctrlKey && !e.metaKey && !e.shiftKey && t.origin === location.origin && !t.pathname.startsWith('/search')) { e.preventDefault(); go(t.href, { push: t.matches('.shelves a') }); }
 });
@@ -101,7 +125,9 @@ document.addEventListener('change', (e) => {
   const t = e.target, form = t.form; if (t.dataset.pick !== undefined) { if (t.checked) { picked.set(t.value, t.dataset.pick); if (picked.size > 4) picked.delete([...picked.keys()][0]); } else picked.delete(t.value); bar(); return; }
   if (form?.id === 'set-line') { form.requestSubmit(); return; }
   if (t.name === 'v' && t.closest('[data-versions]')) { const all = [...t.closest('[data-versions]').querySelectorAll('input')], any = all.find((x) => x.value === 'any'); if (t === any) { for (const x of all) x.checked = x === any; } else any.checked = !all.some((x) => x !== any && x.checked); }
-  if (t.name === 'noai') for (const k of ['code', 'images', 'models', 'text', 'audio']) form.elements[k].value = t.checked ? 'none' : ''; else if (['code', 'images', 'models', 'text', 'audio'].includes(t.name) && form.elements.noai) form.elements.noai.checked = ['code', 'images', 'models', 'text', 'audio'].every((k) => form.elements[k].value === 'none');
+  if (t.dataset.column) for (const x of columnOf(t)) x.checked = t.checked;
+  if (t.dataset.any) for (const x of form.querySelectorAll(`[name="${t.dataset.any}"]:checked`)) x.checked = false;
+  if (form?.querySelector('[data-ticks]')) syncTicks();
   if (t.name === 'kind' && t.closest('.write')) t.closest('.write').querySelector('.bug').hidden = t.value !== 'bug';
   if (t.dataset.all) for (const x of form.querySelectorAll(`.three input[value="${t.value}"]:not([data-all])`)) if (x.name.endsWith(`-${t.dataset.all}`)) x.checked = true;
   if (t.closest('.lim') && !t.checked) t.closest('.lim').remove();
@@ -124,6 +150,6 @@ document.addEventListener('error', (e) => { const t = e.target; if (t.localName 
 addEventListener('popstate', () => location.reload());
 wide.addEventListener('change', () => { body.classList.remove('drawer'); sideState(); fit(); });
 
-sideState(); showPanel('browse');
+sideState(); syncTicks(); showPanel('browse');
 for (const i of document.querySelectorAll('img[data-art]')) if (i.complete && !i.naturalWidth) i.dispatchEvent(new Event('error'));
 new ResizeObserver(() => { cancelAnimationFrame(waiting); waiting = requestAnimationFrame(fit); }).observe($('main')); fit(); document.fonts?.ready.then(fit);

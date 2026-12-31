@@ -108,7 +108,7 @@ const three = (name: string, say: string, on: Choice, all = ''): Html => html`<s
 
 account.get('/account/preferences', async (c) => {
   const { db } = c.get('s'), v = await viewOf(c), p = v.prefs, me = c.get('me'), [all, seen, tags, people] = await Promise.all([
-    count(db, { ...emptyQuery(), all: '1', obsolete: '1' }, p), count(db, emptyQuery(), p), list(db, { ...emptyQuery(), all: '1', obsolete: '1' }, p, { limit: 1 }).then((l) => tallies(db, l.where)),
+    count(db, { ...emptyQuery(), all: '1' }, p), count(db, emptyQuery(), p), list(db, { ...emptyQuery(), all: '1' }, p, { limit: 1 }).then((l) => tallies(db, l.where)),
     db.all('select user_id, display_name, handle::text from users where user_id = any ($1::bigint[]) order by lower(display_name)', [[...p.authors, ...p.commenters]])]);
   const often = [...new Set([...p.tags, ...tags.tags.slice(0, 40).map(([t]) => t)])], hidden = (kind: 'author' | 'commenter', ids: number[]) => ids.length ? html`<p class="limits">${people.filter((u) => ids.includes(Number(u.user_id))).map((u) => html`<button class="lim" type="submit" form="set-view" name="${kind}" value="${u.user_id}" title="Unhide">${u.display_name}<span aria-hidden="true">×</span></button>`)}</p>` : html`<p>None.</p>`;
   const generated = PLACE_RULES.filter((r) => r.method === 'generated'), tools = PLACE_RULES.filter((r) => r.method === 'llm_tools'), cell = (r: Label | undefined): Part => (r ? html`<td data-th="${METHODS.find(([m]) => m === r.method)![1]}">${three(r.key, `${r.title}, ${METHODS.find(([m]) => m === r.method)![1]}`, choiceOf(p, r))}</td>` : html`<td class="na"></td>`);
@@ -142,7 +142,7 @@ account.post('/account/preferences', async (c) => {
   const p: Prefs = { ...had, hide, warn, line: /^\d{1,3}\.\d{1,3}$/.test(line) ? line : '', tags, hideObsolete: f.get('hide_obsolete') === '1', view: f.get('view') === 'grid' ? 'grid' : 'list', layout: f.get('layout') === 'plain' ? 'plain' : 'original', theme: themeOf(f.get('theme')) };
   await keep(c, p);
   if (!c.req.header('accept')?.includes('json')) return c.redirect('/account/preferences', 303);
-  const [all, seen] = await Promise.all([count(db, { ...emptyQuery(), all: '1', obsolete: '1' }, p), count(db, emptyQuery(), p)]);
+  const [all, seen] = await Promise.all([count(db, { ...emptyQuery(), all: '1' }, p), count(db, emptyQuery(), p)]);
   return c.json({ ok: true, shown: String(await shown(seen, all, p.line)) });
 });
 /** One choice made on some other page: the game version at the top, list or grid, hiding somebody. */

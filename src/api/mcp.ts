@@ -2,7 +2,7 @@
 // Since 2026-07-28 a client says its version with every request. Older ones open with "initialize"; both are answered at the same address.
 import { Hono } from 'hono';
 import { limit, Refused, type App, type Ctx } from '../http.ts';
-import { FILTERS, SEXUAL_FILTER, SOURCES } from '../catalogue/ai.ts';
+import { AI_PLACES, CODE } from '../catalogue/ai.ts';
 import { LICENCE_GROUPS, SORTS } from '../catalogue/query.ts';
 import type { Services } from '../services.ts';
 import { getMod, getVersions, searchMods, vocabulary } from './public.ts';
@@ -24,14 +24,16 @@ export const TOOLS: Tool[] = [
     name: 'search_mods', title: 'Search mods', description: 'Search Vintage Story mods. Returns names, summaries, authors, game versions, downloads and declared AI usage. Use list_categories for category, tag and game version values.',
     properties: {
       query: text('Words to search for. Leave out to browse.'), game_version: text('Game version line, for example "1.22".'), category: text('Category ID.'), tags: { type: 'array', items: { type: 'string' }, description: 'Tags. All have to match.' }, author: text('Author name.'),
-      side: text('Where the mod runs.', { enum: ['client', 'server', 'both'] }), no_ai: { type: 'boolean', description: 'Only mods declared to have no AI anywhere.' }, code: text('AI usage in code.', { enum: keys(FILTERS.code.options) }),
-      source: text('Source access.', { enum: keys(SOURCES) }), licence: text('Licence group.', { enum: keys(LICENCE_GROUPS) }), sexual_content: text('Left out unless set.', { enum: keys(SEXUAL_FILTER) }),
+      side: text('Where the mod runs.', { enum: ['client', 'server', 'both'] }), no_ai: { type: 'boolean', description: 'Only mods declared to have no AI anywhere.' }, code: { type: 'array', items: { type: 'string' }, description: `Only mods whose code is one of these: ${keys(CODE).join(', ')}.` }, no_ai_in: { type: 'array', items: { type: 'string' }, description: `Only mods without AI in these parts: ${AI_PLACES.join(', ')}.` },
+      source: text('Source access.', { enum: ['available', 'closed'] }), licence: text('Licence group.', { enum: keys(LICENCE_GROUPS) }), sexual_content: text('Left out unless set. Set, it finds only mods with it.', { enum: ['sexual', 'kink'] }),
       sort: text('Default: relevance with a query, otherwise downloads.', { enum: keys(SORTS) }), limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Default 10.' }, page: { type: 'integer', minimum: 1, maximum: 10_000, description: 'Default 1.' },
     },
     run: (s, a) => {
       const p = new URLSearchParams({ limit: String(a.limit ?? 10), page: String(a.page ?? 1) });
-      for (const [from, to] of [['query', 'q'], ['game_version', 'v'], ['category', 'cat'], ['author', 'by'], ['side', 'side'], ['code', 'code'], ['source', 'source'], ['licence', 'licence'], ['sexual_content', 'sexual'], ['sort', 'sort']] as const) if (a[from]) p.set(to, a[from]);
+      for (const [from, to] of [['query', 'q'], ['game_version', 'v'], ['category', 'cat'], ['author', 'by'], ['side', 'side'], ['source', 'source'], ['licence', 'licence'], ['sexual_content', 'sexual'], ['sort', 'sort']] as const) if (a[from]) p.set(to, a[from]);
       for (const t of a.tags ?? []) p.append('tag', t);
+      for (const c of a.code ?? []) p.append('code', c);
+      for (const k of a.no_ai_in ?? []) { if (!AI_PLACES.includes(k)) throw new Refused(`no_ai_in takes ${AI_PLACES.join(', ')}`); p.set(k, 'none'); }
       if (a.no_ai) p.set('noai', '1');
       return searchMods(s, p);
     },
