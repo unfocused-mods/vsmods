@@ -33,7 +33,9 @@ export const titled = (t: string, actions: Part = ''): Html => html`<div class="
 
 /** A drawing, or its first letter where there are no drawings. */
 export const art = (v: View, name: string, letter = name, lazy = true): Html => v.art.has(name) ? html`<img src="/art/${name}.png" alt="" ${lazy ? raw('loading="lazy"') : ''}>` : html`<b class="letter" aria-hidden="true">${([...letter][0] ?? '?').toUpperCase()}</b>`;
-export const face = (v: View, name: string, avatar = '', cls = ''): Html => html`<span class="face${cls && ` ${cls}`}${v.art.has(avatar) ? ' art' : ''}">${avatar ? art(v, avatar, name) : html`<span aria-hidden="true">${([...name][0] ?? '?').toUpperCase()}</span>`}</span>`;
+/** Somebody's own picture, as opposed to one of the drawings. */
+export const uploaded = (avatar: string): boolean => avatar.startsWith('avatars/');
+export const face = (v: View, name: string, avatar = '', cls = ''): Html => html`<span class="face${cls && ` ${cls}`}${v.art.has(avatar) ? ' art' : uploaded(avatar) ? ' pic' : ''}">${uploaded(avatar) ? html`<img src="${imageUrl(avatar)}" alt="" width="64" height="64" loading="lazy" decoding="async">` : avatar ? art(v, avatar, name) : html`<span aria-hidden="true">${([...name][0] ?? '?').toUpperCase()}</span>`}</span>`;
 /** The reader asked for a warning about this, or not to see it: no picture, and the page asks first. */
 export const concealed = (p: Prefs, labels: bigint): boolean => !!(labels & (p.hide | p.warn) & SEXUAL_MASK);
 /** Every picture fills the same 3:2 tile. One of another shape is cropped, and keeps its top. */
