@@ -23,12 +23,17 @@ const email = (c: Ctx, none = 'the contact address (not set)'): Part => { const 
 const days = (n: number): string => many(n, 'day');
 const operator = (c: Ctx): (readonly [string, Part])[] => { const o = c.get('s').config.operator; return [['Operator', o.name ?? 'Not set'], ['Country', o.country ?? 'Not set'], ['Contact', email(c, 'Not set')]]; };
 
-const nav = (path: string): Html => html`<nav class="nav" aria-label="Policies"><div>${([['', 'Policies'], ...POLICIES] as const).map(([k, t]) => { const u = `/policies${k && `/${k}`}`; return html`<a href="${u}" ${attr('aria-current="page"', u === path)}><span>${t}</span></a>`; })}</div><h4>Browse</h4><div><a href="/"><span>Home</span></a><a href="/popular"><span>Most downloaded</span></a><a href="/api"><span>API</span></a></div></nav>`;
-const policy = (c: Ctx, id: Id, about: (readonly [string, Part])[], parts: Section[]): Promise<Response> => page(c, { title: title(POLICIES, id), cls: 'policy', side: nav(`/policies/${id}`), main: html`<p class="crumb">${link('/policies', 'Policies')}</p><h1>${title(POLICIES, id)}</h1>${part('about', 'About', facts([['In force from', day(IN_FORCE[id])], ...about, ['Contents', html`<span class="index">${parts.map((p) => link(`#${p.id}`, p.t))}</span>`]])).html}${parts.map((p) => p.html)}` });
-const changes = part('changes', 'Changes', html`<p>A new version is published on this page 30 days before it takes effect, or sooner where the law or a security problem requires it. ${out(`${SOURCE}/commits/main/src/pages/policies.ts`, 'Earlier versions')}</p>`);
+/** Until the operator is named nobody stands behind these pages, so they say so. */
+const draft = (c: Ctx): boolean => { const o = c.get('s').config.operator; return !(o.name && o.country && o.contact); };
+const banner = (c: Ctx): Part => draft(c) && html`<p class="draft">Draft for the test site. Not in force.</p>`;
+const since = (c: Ctx, id: Id): string => (draft(c) ? 'Not set' : day(IN_FORCE[id]));
 
-policies.get('/policies', (c) => page(c, { title: 'Policies', cls: 'policy', side: nav('/policies'), main: html`<h1>Policies</h1>
-<div class="wide">${table(['Policy', 'In force from'], POLICIES.map(([k, t]) => [link(`/policies/${k}`, t), day(IN_FORCE[k])]))}</div>
+const nav = (path: string): Html => html`<nav class="nav" aria-label="Policies"><div>${([['', 'Policies'], ...POLICIES] as const).map(([k, t]) => { const u = `/policies${k && `/${k}`}`; return html`<a href="${u}" ${attr('aria-current="page"', u === path)}><span>${t}</span></a>`; })}</div><h4>Browse</h4><div><a href="/"><span>Home</span></a><a href="/popular"><span>Most downloaded</span></a><a href="/api"><span>API</span></a></div></nav>`;
+const policy = (c: Ctx, id: Id, about: (readonly [string, Part])[], parts: Section[]): Promise<Response> => page(c, { title: title(POLICIES, id), cls: 'policy', side: nav(`/policies/${id}`), main: html`${banner(c)}<p class="crumb">${link('/policies', 'Policies')}</p><h1>${title(POLICIES, id)}</h1>${part('about', 'About', facts([['In force from', since(c, id)], ...about, ['Contents', html`<span class="index">${parts.map((p) => link(`#${p.id}`, p.t))}</span>`]])).html}${parts.map((p) => p.html)}` });
+const changes = part('changes', 'Changes', html`<p>A new version is published on this page 30 days before it takes effect, or sooner where the law or a security problem requires it.</p><p>Earlier versions: ${out(`${SOURCE}/commits/main/src/pages/policies.ts`, 'text')}, ${out(`${SOURCE}/commits/main/src/policy.ts`, 'time limits, age and dates')}.</p>`);
+
+policies.get('/policies', (c) => page(c, { title: 'Policies', cls: 'policy', side: nav('/policies'), main: html`${banner(c)}<h1>Policies</h1>
+<div class="wide">${table(['Policy', 'In force from'], POLICIES.map(([k, t]) => [link(`/policies/${k}`, t), since(c, k)]))}</div>
 ${[part('contact', 'Contact', facts([...operator(c), ['Language', 'English']]), 'Users, rights holders and authorities.'),
 part('security', 'Vulnerabilities', html`<p>${out(`${SOURCE}/security/policy`, 'Report privately on GitHub')}</p>`)].map((p) => p.html)}` }));
 
@@ -72,7 +77,7 @@ part('recipients', 'Recipients', html`${table(['Recipient', 'Data', 'Place'], [
     [out('https://www.cloudflare.com/cloudflare-customer-dpa/', 'Cloudflare, Inc.'), 'Hosting, file storage, email delivery, request log: everything sent to and from the site, uploaded files, email addresses of those who are sent an email', 'Worldwide, company in the USA'],
     [out('https://planetscale.com/legal/data-processing-addendum', 'PlanetScale, Inc.'), 'Database, on Amazon Web Services: everything in the tables above except request logs and files', 'Dublin, Ireland, company in the USA'],
     [out('https://mods.vintagestory.at', 'Official Mod DB'), 'Mod IDs that are not on vsmods, asked for by the vsmods server. A file that is only there is downloaded from there, so it gets the player’s IP address', 'Set by its operator']])}
-<p>Cloudflare and PlanetScale process the data for vsmods under a data processing agreement. Transfers to the USA rest on the EU–US Data Privacy Framework, and otherwise on the EU standard contractual clauses and the UK addendum.</p>${nz && html`<p>The operator reads the data from New Zealand, which has an EU ${out('https://eur-lex.europa.eu/eli/dec_impl/2013/65/oj', 'adequacy decision')}.</p>`}<p>Authorities get data where the law requires it. Data is not sold.</p>`),
+<p>Cloudflare and PlanetScale process the data for vsmods under a data processing agreement. Both agreements contain the EU standard contractual clauses and the UK addendum for transfers to the USA. Both companies state that they take part in the EU–US Data Privacy Framework and its UK extension.</p>${nz && html`<p>The operator reads the data from New Zealand, which has an EU ${out('https://eur-lex.europa.eu/eli/dec_impl/2013/65/oj', 'adequacy decision')}.</p>`}<p>Authorities get data where the law requires it. Data is not sold.</p>`),
 part('embeds', 'Content from other sites', html`${table(['Content', 'Requested', 'The other site gets'], [
     ['Images in descriptions', 'When they come into view', 'IP address, browser'],
     ['Background images in the Original layout', 'When the description is shown', 'IP address, browser, the address of vsmods'],
@@ -132,7 +137,6 @@ part('cookies', 'Cookies', table(['Name', 'Purpose', 'Set when', 'Kept'], [
     [html`<code>prefs</code>`, 'Preferences, theme, game version, list or grid, hidden authors, commenters and tags', 'You change one of these without an account', `${days(KEEP.guestCookie)}, or until you sign in`],
     [html`<code>shown</code>`, 'Mods with sexual content that you chose to open', 'You press “Show mod”', 'Until the browser is closed']])),
 part('storage', 'Other browser storage', table(['Name', 'Purpose', 'Set when', 'Kept'], [
-    [html`<code>side</code>, local storage`, 'Whether the sidebar is open', 'You open or close it', 'Until you clear it'],
     ['Network Error Logging, by Cloudflare', 'The browser reports failed connections to vsmods to Cloudflare', 'Any page is loaded', '7 days']])),
 part('none', 'Not used', html`<p>Advertising, analytics and tracking cookies. Cookies of other companies, until you play a ${link('/policies/privacy#embeds', 'YouTube video')}.</p>`),
 part('delete', 'Delete them', html`<p>In the browser’s settings. The site works without them, but nobody can sign in and nothing is remembered.</p>`),

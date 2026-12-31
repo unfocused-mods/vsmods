@@ -35,8 +35,8 @@ test('a live site names who runs it, or does not start', async () => {
   assert.deepEqual((await readConfig({ ...live, ...all })).operator, { name: 'A. Person', country: 'New Zealand', contact: 'post@example.org' });
   assert.deepEqual((await readConfig({ ...live, TEST_SITE: '1', TEST_PASSWORD: 'x' })).operator, { name: null, country: null, contact: null });
   const { createApp } = await import('../src/app.ts'), named = createApp({ ...site.s, config: { ...site.s.config, operator: { name: 'A. Person', country: 'New Zealand', contact: 'post@example.org' } } });
-  const plain = await text(site.browser().go('/policies/privacy')); assert.match(plain, /Not set/); assert.doesNotMatch(plain, /Privacy Act 2020/);
-  const told = await text(await named.request('/policies/privacy', {}, { ip: '203.0.113.7' })); assert.doesNotMatch(told, /Not set/); assert.match(told, /A\. Person/); assert.match(told, /mailto:post@example\.org/); assert.match(told, /Privacy Act 2020/);
+  const plain = await text(site.browser().go('/policies/privacy')); assert.match(plain, /Not set/); assert.match(plain, /Draft for the test site/); assert.doesNotMatch(plain, /Privacy Act 2020|2026/);
+  const told = await text(await named.request('/policies/privacy', {}, { ip: '203.0.113.7' })); assert.doesNotMatch(told, /Not set|Draft/); assert.match(told, /A\. Person/); assert.match(told, /mailto:post@example\.org/); assert.match(told, /Privacy Act 2020/);
 });
 test('every link in the footer and the policies leads somewhere', async () => {
   const { b } = await join('reader'), guest = site.browser(), seen = new Set<string>();
