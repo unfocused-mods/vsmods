@@ -92,7 +92,7 @@ Moderators, set by `users.role`, remove comments on the site. The rest has no pa
 
 ## Drawings
 
-`public/art/` is not in this repository, because the drawings are made from the game's models. Without them the site shows a letter instead.
+`public/art/` is not in this repository, because the drawings are made from the game's models. They are kept in each site's own file storage, and the deploy workflow fetches them. `node tools/drawings.ts store test` (or `live`) puts them there: once before a site's first deployment, and after changing them. A local site without them shows letters instead.
 
 ## Contributing
 
