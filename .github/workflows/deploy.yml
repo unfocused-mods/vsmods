@@ -46,6 +46,11 @@ jobs:
         run: node tools/migrate.ts
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Get the drawings
+        run: node tools/drawings.ts fetch test
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy
         run: npx wrangler deploy --env=test
         env:
@@ -81,6 +86,11 @@ jobs:
         run: node tools/migrate.ts
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Get the drawings
+        run: node tools/drawings.ts fetch live
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy
         run: npx wrangler deploy --env=""
         env:
