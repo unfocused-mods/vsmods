@@ -65,22 +65,29 @@ export function readDeclaration(f: FormData): Declaration {
   return { sexual, code, providers: used ? providers : [], other: providers.includes('other') && used ? other : '', notes: one(f, 'ai_notes', 1000), answers };
 }
 
+/** Why a mod holds executable files. Asked only where there are some. */
+export const readReason = (f: FormData): string => one(f, 'program_reason', 500);
+export function readName(f: FormData): { name: string; summary: string } {
+  const name = one(f, 'name', 200), summary = one(f, 'summary', 1000).replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 80) throw new Refused('Name: 2 to 80 characters.'); if (!summary) throw new Refused('Summary is missing.'); if (summary.length > 160) throw new Refused('Summary: 160 characters at most.');
+  return { name, summary };
+}
+
 /** What is null has no answer yet. Only an imported mod starts out like that. */
 export interface Basics { category: string | null; source: string | null; sourceUrl: string | null; licence: string | null }
 export interface Details extends Basics { name: string; summary: string; tags: string[]; body: string; format: 'markdown' | 'html'; links: Record<'issues_url' | 'wiki_url' | 'website_url' | 'donate_url' | 'video_url', string | null> }
 const address = (f: FormData, k: string, t: string, https = false): string | null => { const v = one(f, k, 500); if (!v) return null; if (!URL.canParse(v) || !(https ? /^https:$/ : /^https?:$/).test(new URL(v).protocol)) throw new Refused(`${t} has to be an address that starts with https://.`); return new URL(v).href; };
-/** Category, source and licence. A form for several mods has them once for each, with the mod's number after the name. */
-export async function readBasics(db: Db, f: FormData, mod?: { id: number; name: string }): Promise<Basics> {
-  const k = (name: string) => (mod ? `${name}:${mod.id}` : name), say = (t: string) => new Refused(mod ? `${mod.name}: ${t}` : t), category = one(f, k('category'), 60), source = one(f, k('source')), licence = one(f, k('licence'));
-  if (!await db.one('select 1 from categories where category_id = $1', [category])) throw say('Category is missing.');
-  if (!SOURCES.some(([x]) => x === source)) throw say('Source has no answer.'); if (!LICENCES.some(([x]) => x === licence)) throw say('Licence has no answer.');
-  const sourceUrl = source === 'public' ? address(f, k('source_url'), mod ? `${mod.name}: Repository URL` : 'Repository URL', true) : null; if (source === 'public' && !sourceUrl) throw say('Repository URL is missing.');
+/** Category, source and licence. */
+export async function readBasics(db: Db, f: FormData): Promise<Basics> {
+  const category = one(f, 'category', 60), source = one(f, 'source'), licence = one(f, 'licence');
+  if (!await db.one('select 1 from categories where category_id = $1', [category])) throw new Refused('Category is missing.');
+  if (!SOURCES.some(([x]) => x === source)) throw new Refused('Source has no answer.'); if (!LICENCES.some(([x]) => x === licence)) throw new Refused('Licence has no answer.');
+  const sourceUrl = source === 'public' ? address(f, 'source_url', 'Repository URL', true) : null; if (source === 'public' && !sourceUrl) throw new Refused('Repository URL is missing.');
   return { category, source, sourceUrl, licence };
 }
 export async function readDetails(db: Db, f: FormData): Promise<Details> {
   const url = (k: string, t: string) => address(f, k, t);
-  const name = one(f, 'name', 200), summary = one(f, 'summary', 1000).replace(/\s+/g, ' '), body = String(f.get('body') ?? ''), format = one(f, 'format') === 'html' ? 'html' : 'markdown';
-  if (name.length < 2 || name.length > 80) throw new Refused('Name: 2 to 80 characters.'); if (!summary) throw new Refused('Summary is missing.'); if (summary.length > 160) throw new Refused('Summary: 160 characters at most.');
+  const { name, summary } = readName(f), body = String(f.get('body') ?? ''), format = one(f, 'format') === 'html' ? 'html' : 'markdown';
   if (body.length > 400_000) throw new Refused('The description is too long.'); const basics = await readBasics(db, f);
   const asked = many(f, 'tag').slice(0, 12), tags = (await db.all('select name from tags where name = any ($1::text[]) order by name', [asked])).map((r) => r.name as string);
   return { ...basics, name, summary, tags, body, format, links: { issues_url: url('issues_url', 'Issues'), wiki_url: url('wiki_url', 'Wiki'), website_url: url('website_url', 'Website'), donate_url: url('donate_url', 'Donate'), video_url: url('video_url', 'Video') } };
@@ -131,21 +138,38 @@ async function makePublic(db: Db, releases: number[], visibility: string): Promi
 /** What was copied from another site keeps the days it came out there. */
 const keepDates = (db: Db, project: number) => db.one("update projects p set (published_at, updated_at) = (select min(public_at), max(public_at) from releases r where r.project_id = p.project_id and r.state = 'public') where project_id = $1", [project]);
 
-/** The author has answered for a mod that was imported without answers. Its versions leave 'held', and what is still being copied follows. */
-export async function finishMod(t: Db, me: Me, project: number, d: Declaration, visibility: string): Promise<void> {
-  const held = await t.all("select release_id, identifier, version, public_at from releases where project_id = $1 and state = 'held' order by version_key", [project]), ids = held.map((r) => Number(r.release_id));
-  const later = await t.all("update imports set detail = detail || jsonb_build_object('declaration', $2::text::jsonb, 'visibility', $3::text) where project_id = $1 and kind = 'file' and state <> 'done' returning state", [project, JSON.stringify(d), visibility]);
+const NO_REASON = 'Executable files: say why the mod needs them.';
+/** The author has answered for versions that were imported without answers. They leave 'held', and what is still being copied follows. */
+export async function finishMod(t: Db, me: Me, project: number, d: Declaration, visibility: string, reason: string): Promise<void> {
+  const held = await t.all("select release_id, identifier, version, public_at, programs from releases where project_id = $1 and state = 'held' order by version_key", [project]), ids = held.map((r) => Number(r.release_id));
+  const later = await t.all("update imports set detail = detail || jsonb_build_object('declaration', $2::text::jsonb, 'visibility', $3::text, 'reason', $4::text) where project_id = $1 and kind = 'file' and state <> 'done' returning state", [project, JSON.stringify(d), visibility, reason]);
   if (!held.length) { if (!later.some((x) => x.state === 'waiting')) throw new Refused('No version of this mod was copied.', 409); return; }
+  if (held.some((r) => r.programs.length)) { if (!reason) throw new Refused(NO_REASON); await t.one("update releases set program_reason = $2 where release_id = any ($1::bigint[]) and programs <> '{}'", [ids, reason]); }
   await declare(t, me, ids, d); await makePublic(t, ids, visibility);
   await t.one('update releases r set public_at = x.at from unnest($1::bigint[], $2::timestamptz[]) as x(id, at) where r.release_id = x.id and x.at is not null', [ids, held.map((r) => r.public_at?.toISOString() ?? null)]); await keepDates(t, project);
   await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) select $1, 'session', 'release.publish', 'release', x.r, jsonb_build_object('id', x.i, 'version', x.v) from unnest($2::bigint[], $3::text[], $4::text[]) as x(r, i, v)", [me.user_id, ids, held.map((r) => r.identifier), held.map((r) => r.version)]);
 }
 
+/** Other answers for versions that are out already. The log keeps the old ones, and the page says when they were changed. */
+export async function redeclare(t: Db, me: Me, project: number, releases: number[], d: Declaration): Promise<void> {
+  const all = await t.all(`select r.release_id, r.sexual_content as sexual, x.code::text, x.providers::text[] as providers, x.provider_other as other, x.notes, x.correction, (select jsonb_object_agg(a.category || ':' || a.place, a.methods) from ai_answers a where a.release_id = r.release_id) as answers
+    from releases r join ai_disclosures x using (release_id) where r.project_id = $1 and r.release_id = any ($2::bigint[]) and r.state <> 'held' for update of r`, [project, releases]);
+  const had = all.filter((r) => !r.correction); if (all.length && !had.length) throw new Refused('A moderator corrected these answers, so they cannot be changed here.', 403);
+  const plain = (x: { sexual: string[]; code: string; providers: string[]; other: string; answers: Record<string, string[]> }) => JSON.stringify([[...x.sexual].sort(), x.code, [...x.providers].sort(), x.other, QUESTIONS.map((q) => [...x.answers[`${q.category}:${q.place}`] ?? []].sort())]);
+  const now = plain({ ...d, answers: Object.fromEntries(d.answers.map((a) => [`${a.category}:${a.place}`, a.methods])) }), other = had.filter((r) => plain({ sexual: r.sexual ?? [], code: r.code, providers: r.providers, other: r.other, answers: r.answers ?? {} }) !== now), ids = other.map((r) => Number(r.release_id)); if (!ids.length) return;
+  await t.one('update releases set sexual_content = $2::text[] where release_id = any ($1::bigint[])', [ids, d.sexual]);
+  await t.one('update ai_disclosures set code = $2::text::ai_code_level, providers = $3::text[]::ai_provider[], provider_other = $4, declared_by = $5, changed_at = now() where release_id = any ($1::bigint[])', [ids, d.code, d.providers, d.other, me.user_id]);
+  await t.one('insert into ai_answers select r, x.category, x.place, x.methods::ai_method[] from unnest($1::bigint[]) as r cross join jsonb_to_recordset($2::text::jsonb) as x(category text, place text, methods text[]) on conflict (release_id, category, place) do update set methods = excluded.methods', [ids, JSON.stringify(d.answers)]);
+  await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) select $1, 'session', 'disclosure.change', 'release', x.id, x.was from jsonb_to_recordset($2::text::jsonb) as x(id bigint, was jsonb)", [me.user_id, JSON.stringify(other.map(({ release_id, correction: _, ...was }) => ({ id: Number(release_id), was })))]);
+  await t.one('select refresh_labels($1)', [project]);
+}
+
 /** Without a declaration the version is held: it is stored, and nobody but its author can open it. */
-export async function addRelease(s: Services, db: Db, me: Me, project: number, u: Upload, games: string[], changelog: string, d: Declaration | null, visibility: string, at?: string): Promise<number> {
+export async function addRelease(s: Services, db: Db, me: Me, project: number, u: Upload, games: string[], changelog: string, d: Declaration | null, visibility: string, at?: string, reason = ''): Promise<number> {
+  const programs = u.info.programs ?? []; if (d && programs.length && !reason) throw new Refused(NO_REASON);
   const key = parseVersion(u.info.version)!, version = formatVersion(key), file = `files/${hex(u.sha256)}/${u.file_name}`;
   const sign = new Uint8Array(await crypto.subtle.sign('Ed25519', s.config.signKey.secret, signedText(u.info.id, version, 'any', u.sha256)));
-  const r = await db.one('insert into releases (project_id, identifier, version, version_key, changelog_md, compiled_code, published_by) values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing returning release_id', [project, u.info.id, version, key, changelog.slice(0, 50_000), u.info.compiled, me.user_id]);
+  const r = await db.one('insert into releases (project_id, identifier, version, version_key, changelog_md, compiled_code, published_by, programs, program_reason) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict do nothing returning release_id', [project, u.info.id, version, key, changelog.slice(0, 50_000), u.info.compiled, me.user_id, programs, programs.length ? reason : '']);
   if (!r) throw new Refused(`Version ${version} is already published. A published file never changes: raise the version in modinfo.json.`, 409);
   const id = r.release_id as number;
   await db.one('insert into release_files (release_id, file_name, object_key, size_bytes, sha256, signature) values ($1, $2, $3, $4, $5, $6)', [id, u.file_name, file, u.size_bytes, u.sha256, sign]);

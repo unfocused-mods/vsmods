@@ -99,8 +99,8 @@ export async function readMod(s: Services, mine: TheirMod): Promise<TheirPage> {
 }
 
 // ---- copying
-interface FileDetail { id: string; official: number; games: string[]; log: string; at: string; visibility?: string; declaration?: Declaration }
-const waitingFor = (mod: TheirPage, r: TheirRelease, answers: { visibility: string; declaration: Declaration } | null) => ({ kind: 'file', url: r.url, file: r.file, detail: { id: r.id, official: mod.id, games: r.games, log: r.log, at: r.at, ...answers } satisfies FileDetail });
+interface FileDetail { id: string; official: number; games: string[]; log: string; at: string; visibility?: string; declaration?: Declaration; reason?: string }
+const waitingFor = (mod: TheirPage, r: TheirRelease) => ({ kind: 'file', url: r.url, file: r.file, detail: { id: r.id, official: mod.id, games: r.games, log: r.log, at: r.at } satisfies FileDetail });
 const imagesOf = (mod: TheirPage) => mod.images.map((url, i) => ({ kind: 'image', position: i, url, file: decodeURIComponent(new URL(url).pathname.split('/').pop()!), detail: {} }));
 const ROWS = 'insert into imports (project_id, user_id, kind, position, url, file_name, detail) select $1, $2, x.kind, x.position, x.url, x.file, x.detail from jsonb_to_recordset($3::text::jsonb) as x(kind text, position int, url text, file text, detail jsonb) order by x.kind, x.position returning import_id';
 
@@ -112,13 +112,13 @@ export async function detailsOf(db: Db, m: TheirPage): Promise<Details> {
 }
 const shortName = (m: { name: string; id: number }) => { const n = m.name.trim().slice(0, 80).trim(); return n.length < 2 ? `Mod ${m.id}` : n; }, shortSummary = (m: { summary: string }) => m.summary.replace(/\s+/g, ' ').trim().slice(0, 160).trim();
 
-/** Writes down what is to be copied. The mod is a draft until its first file is here. Without details, versions are added to the mod that is here already. */
-export async function startImport(s: Services, me: Me, mod: TheirPage, picked: TheirRelease[], details: Details | null, declaration: Declaration, visibility: string): Promise<string> {
-  const { slug, ids } = await s.db.tx(async (t) => {
+/** Writes down what is to be copied. A new mod is a draft, and versions of one that is here already are held, until its author has answered. */
+export async function startImport(s: Services, me: Me, mod: TheirPage, picked: TheirRelease[]): Promise<string> {
+  const details = await detailsOf(s.db, mod), { slug, ids } = await s.db.tx(async (t) => {
     const had = await t.one('select project_id, slug::text, owner_id from projects where official_id = $1', [mod.id]);
-    if (had ? Number(had.owner_id) !== me.user_id || details : !details) throw new Refused(had ? `${mod.name} is already here.` : 'This mod is not here yet.', 409);
-    const slug = had ? had.slug as string : await freeSlug(t, details!.name, picked[0]!.id || 'mod'), project = had ? had.project_id as number : await newProject(t, me, details!, mod.side, slug, { id: mod.id, page: mod.page });
-    const rows = [...picked.map((r, i) => ({ position: i, ...waitingFor(mod, r, { visibility, declaration }) })), ...(had ? [] : imagesOf(mod))];
+    if (had && Number(had.owner_id) !== me.user_id) throw new Refused(`${mod.name} is already here.`, 409);
+    const slug = had ? had.slug as string : await freeSlug(t, details.name, picked[0]!.id || 'mod'), project = had ? had.project_id as number : await newProject(t, me, details, mod.side, slug, { id: mod.id, page: mod.page });
+    const rows = [...picked.map((r, i) => ({ position: i, ...waitingFor(mod, r) })), ...(had ? [] : imagesOf(mod))];
     await t.one("delete from imports where project_id = $1 and kind = 'file' and state = 'failed' and file_name = any ($2::text[])", [project, picked.map((r) => r.file)]);
     const added = await t.all(ROWS, [project, me.user_id, JSON.stringify(rows)]);
     await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', 'project.import', 'project', $2, $3::text::jsonb)", [me.user_id, project, JSON.stringify({ moddb: mod.id, versions: picked.length })]);
@@ -147,18 +147,21 @@ async function copyPage(s: Services, project: number, user: number, m: TheirMod)
     await t.one('select 1 from projects where project_id = $1 for update', [project]);
     const had = await t.all("select import_id from imports where project_id = $1 and kind <> 'mod' and state = 'waiting'", [project]); if (had.length) return had;  // written down before, and not sent on
     await t.one(`update projects set name = $2, summary = $3, body = $4, body_format = $5, body_text = $6, tags = $7, source_access = $8::text::source_access, source_url = $9, issues_url = $10, wiki_url = $11, website_url = $12, donate_url = $13, video_url = $14, side = $15::text::mod_side where project_id = $1`, [project, ...columns(d), d.source, d.sourceUrl, ...Object.values(d.links), page.side]);
-    return t.all(ROWS, [project, user, JSON.stringify([...picked.map((r, i) => ({ position: i, ...waitingFor(page, r, null) })), ...imagesOf(page)])]);
+    return t.all(ROWS, [project, user, JSON.stringify([...picked.map((r, i) => ({ position: i, ...waitingFor(page, r) })), ...imagesOf(page)])]);
   });
   await s.copyLater(ids.map((x) => Number(x.import_id)));
 }
 
-/** Mods whose author still has to answer something. Nobody else can open them. */
-export interface Unfinished { id: number; slug: string; name: string; category_id: string | null; source_access: string | null; source_url: string | null; licence_spdx: string | null; held: number; compiled: boolean; files: number; done: number; failed: number; coming: number; reading: boolean; unread: string | null }
-export const unfinishedOf = (db: Db, user: number): Promise<Unfinished[]> => db.all<Unfinished>(`select p.project_id as id, p.slug::text, p.name, p.category_id, p.source_access::text, p.source_url, p.licence_spdx, r.held, r.compiled, i.files, i.done, i.failed, i.coming, i.reading, i.unread
+/** Mods, and versions of mods, whose author still has to answer something. Nobody else can open them. */
+export interface Unfinished { id: number; slug: string; name: string; status: string; held: number; compiled: boolean; programs: string[]; files: number; done: number; failed: number; coming: number; reading: boolean; unread: string | null }
+export const unfinishedOf = (db: Db, user: number): Promise<Unfinished[]> => db.all<Unfinished>(`select p.project_id as id, p.slug::text, p.name, p.status::text, r.held, r.compiled, array(select distinct f from releases x, unnest(x.programs) as f where x.project_id = p.project_id and x.state = 'held' order by f) as programs, i.files, i.done, i.failed, i.coming, i.reading, i.unread
   from projects p, lateral (select count(*)::int as held, coalesce(bool_or(compiled_code is distinct from false), false) as compiled from releases where project_id = p.project_id and state = 'held') r,
-    lateral (select count(*) filter (where kind <> 'mod')::int as files, count(*) filter (where kind <> 'mod' and state = 'done')::int as done, count(*) filter (where kind <> 'mod' and state = 'failed')::int as failed, count(*) filter (where kind = 'file' and state = 'waiting')::int as coming,
+    lateral (select count(*) filter (where kind <> 'mod')::int as files, count(*) filter (where kind <> 'mod' and state = 'done')::int as done, count(*) filter (where kind <> 'mod' and state = 'failed')::int as failed, count(*) filter (where kind = 'file' and state = 'waiting' and not detail ? 'declaration')::int as coming,
       coalesce(bool_or(kind = 'mod' and state = 'waiting'), false) as reading, max(problem) filter (where kind = 'mod' and state = 'failed') as unread, coalesce(bool_or(kind = 'file' and state <> 'done' and detail ? 'declaration'), false) as answered from imports where project_id = p.project_id) i
-  where p.owner_id = $1 and p.status = 'draft' and not i.answered order by lower(p.name), p.project_id`, [user]);
+  where p.owner_id = $1 and ((p.status = 'draft' and not i.answered) or r.held > 0 or i.coming > 0) order by lower(p.name), p.project_id`, [user]);
+
+/** There is a file to answer for, or one on its way. */
+export const canFinish = (p: Unfinished): boolean => !p.reading && p.held + p.coming > 0;
 
 /** Takes back an import that was never finished. The mod can be imported again. */
 export async function discard(s: Services, me: Me, project: number): Promise<void> {
@@ -198,7 +201,8 @@ async function copyFile(s: Services, job: number, project: number, user: number,
         if (held ? held.state !== 'reserved' || held.project_id || (held.official_id !== null && held.official_id !== d.official) : u.info.id !== d.id) throw new Refused(`The mod ID ${u.info.id} belongs to another mod.`, 409);
         await t.one("insert into mod_ids (identifier, state, project_id, official_id, claimed_at) values ($1, 'claimed', $2, $3, now()) on conflict (identifier) do update set state = 'claimed', project_id = excluded.project_id, claimed_at = now()", [u.info.id, project, d.official]);
       }
-      await addRelease(s, t, me, project, u, d.games, d.log, d.declaration ?? null, d.visibility ?? 'private', d.at);
+      const asks = u.info.programs.length > 0 && !d.reason;  // nobody has said yet why it holds executable files
+      await addRelease(s, t, me, project, u, d.games, d.log, asks ? null : d.declaration ?? null, d.visibility ?? 'private', d.at, d.reason ?? '');
     });
   } finally { await s.files.remove(u.object_key); await s.db.one('delete from uploads where upload_id = $1', [u.upload_id]); }
 }

@@ -50,7 +50,7 @@ export async function deleteAccount(s: Services, user: number, choice: Choice): 
 }
 
 /** Their versions, images, comments and counts go with them, and their files are queued for removal. Their ids stay closed for good. */
-async function removeMods(t: Db, ids: number[]): Promise<void> {
+export async function removeMods(t: Db, ids: number[]): Promise<void> {
   const packs = (await t.all(`select distinct x.project_id from pack_entries e join releases r on r.release_id = e.entry_release join releases x on x.release_id = e.release_id
     where r.project_id = any ($1::bigint[]) and x.project_id <> all ($1::bigint[])`, [ids])).map((r) => r.project_id);
   await t.one('delete from pack_entries e using releases r where r.release_id = e.entry_release and r.project_id = any ($1::bigint[])', [ids]);

@@ -4,7 +4,7 @@ import type { Db } from '../services.ts';
 
 export interface Release {
   release_id: number; version: string; version_key: VersionKey; identifier: string | null; changelog_md: string; state: string; retraction: string | null; downloads: number; public_at: Date | null; created_at: Date;
-  file_id: number | null; file_name: string | null; size_bytes: number | null; sha256: Uint8Array | null; signature: Uint8Array | null; games: string[]; lines: string[]; source_ref: string | null; sexual_content: string[] | null; published_by: number | null;
+  file_id: number | null; file_name: string | null; size_bytes: number | null; sha256: Uint8Array | null; signature: Uint8Array | null; games: string[]; lines: string[]; source_ref: string | null; sexual_content: string[] | null; published_by: number | null; programs: string[]; program_reason: string; compiled_code: boolean | null;
 }
 export interface Project {
   id: number; slug: string; name: string; summary: string; body: string; body_format: string; body_text: string; tags: string[]; kind: string; status: string; side: string | null; obsolete: boolean; obsolete_note: string;
@@ -25,7 +25,7 @@ export async function findProject(db: Db, slug: string, me: Me | null): Promise<
 }
 
 export async function releasesOf(db: Db, project: number, all = false): Promise<Release[]> {
-  return db.all<Release>(`select r.release_id, r.version, r.version_key, r.identifier, r.changelog_md, r.state::text, r.retraction, r.downloads, r.public_at, r.created_at, r.source_ref, r.sexual_content, r.published_by, f.file_id, f.file_name, f.size_bytes, f.sha256, f.signature,
+  return db.all<Release>(`select r.release_id, r.version, r.version_key, r.identifier, r.changelog_md, r.state::text, r.retraction, r.downloads, r.public_at, r.created_at, r.source_ref, r.sexual_content, r.published_by, r.programs, r.program_reason, r.compiled_code, f.file_id, f.file_name, f.size_bytes, f.sha256, f.signature,
       coalesce(g.games, '{}') as games, coalesce(g.lines, '{}') as lines
     from releases r left join release_files f on f.release_id = r.release_id and f.platform = 'any'
       left join lateral (select array_agg(v.version order by v.version_key) as games, array_agg(distinct v.line) as lines from release_game_versions x join game_versions v on v.version = x.game_version where x.release_id = r.release_id) g on true
@@ -38,10 +38,10 @@ export function pickRelease(releases: Release[], line: string): { release: Relea
   return { release: best(ok) ?? best(up), fits: ok.length > 0 };
 }
 
-export interface Disclosure { code: string; providers: string[]; provider_other: string; notes: string; declared_at: Date; correction: string | null; answers: Map<string, string[]> }
+export interface Disclosure { code: string; providers: string[]; provider_other: string; notes: string; declared_at: Date; changed_at: Date | null; correction: string | null; answers: Map<string, string[]> }
 export async function disclosureOf(db: Db, release: number): Promise<Disclosure | null> {
   const [d, a] = await Promise.all([
-    db.one('select code::text, providers::text[] as providers, provider_other, notes, declared_at, correction from ai_disclosures where release_id = $1', [release]),
+    db.one('select code::text, providers::text[] as providers, provider_other, notes, declared_at, changed_at, correction from ai_disclosures where release_id = $1', [release]),
     db.all("select category || ':' || place as k, methods::text[] as methods from ai_answers where release_id = $1", [release])]);
   return d ? { ...d, answers: new Map(a.map((x) => [x.k, x.methods])) } as Disclosure : null;
 }

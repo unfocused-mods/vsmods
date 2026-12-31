@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
-import { AI_PARTS, AI_TICKS, CLOSED, CODE_RULES, PLACE_RULES, QUESTIONS, SEXUAL_RULES, usesOf, type AiPart } from '../src/catalogue/ai.ts';
+import { AI_PARTS, AI_TICKS, CLOSED, CODE_RULES, PLACE_RULES, PROGRAMS, QUESTIONS, SEXUAL_RULES, usesOf, type AiPart } from '../src/catalogue/ai.ts';
 import { count, list, tallies } from '../src/catalogue/list.ts';
 import { emptyQuery, every, filtersOn, readQuery, settle, SORTS, TICK_KEYS, words, writeQuery } from '../src/catalogue/query.ts';
 import { files } from '../src/pages/logo.ts';
@@ -51,7 +51,7 @@ test('counts agree with lists', async () => {
   const l = await list(site.db, ask('q=lantern'), NONE), t = await tallies(site.db, l.where); assert.deepEqual(t.tags, [['Food', 1], ['QoL', 1]]); assert.equal(await count(site.db, ask(''), NONE), 3); const p = await list(site.db, ask(''), NONE, { limit: 2, offset: 2 }); assert.deepEqual([p.total, p.cards.length], [3, 1]); assert.equal((await list(site.db, ask(''), NONE, { limit: 2, offset: 50 })).total, 3);
 });
 test('the labels here are the labels in the database', async () => {
-  const rows = await site.db.all("select bit, category, method, place from label_bits where category <> 'provider' order by bit"), here = [...CODE_RULES.map((r, i) => [r.bit, 'code', ['majority_human', 'majority_ai', 'entirely_ai'][i], '']), ...[...PLACE_RULES, CLOSED, ...SEXUAL_RULES].map((r) => [r.bit, null, null, null])]; assert.deepEqual(rows.map((r) => 1n << BigInt(r.bit)), here.map((r) => r[0]).sort((a: any, b: any) => (a < b ? -1 : 1)));
+  const rows = await site.db.all("select bit, category, method, place from label_bits where category <> 'provider' order by bit"), here = [...CODE_RULES.map((r, i) => [r.bit, 'code', ['majority_human', 'majority_ai', 'entirely_ai'][i], '']), ...[...PLACE_RULES, CLOSED, ...SEXUAL_RULES, PROGRAMS].map((r) => [r.bit, null, null, null])]; assert.deepEqual(rows.map((r) => 1n << BigInt(r.bit)), here.map((r) => r[0]).sort((a: any, b: any) => (a < b ? -1 : 1)));
   assert.deepEqual((await site.db.all('select category, place from ai_questions order by 1, 2')).map((r) => `${r.category}:${r.place}`), QUESTIONS.map((q) => `${q.category}:${q.place}`).sort());
   // each answer, declared alone, turns into its own label, its own words and its own filter
   const release = (await site.db.one("select current_release from projects where slug = 'stew'"))!.current_release, { place, method } = { place: Object.fromEntries(rows.map((r) => [r.bit, r.place])), method: Object.fromEntries(rows.map((r) => [r.bit, r.method])) };

@@ -20,6 +20,8 @@ export async function startSession(s: Services, user: number, agent: string, str
 }
 
 export const confirmSession = (s: Services, session: number) => s.db.one('update sessions set strong_until = now() + interval \'10 minutes\' where session_id = $1', [session]);
+/** Security changes and deletions ask again after ten minutes. Publishing asks after an hour: its forms take a while to fill in. */
+export const isStrong = (me: Me | null, minutes = 10): boolean => !!me?.strong_until && me.strong_until.getTime() > Date.now() - (minutes - 10) * 60_000;
 /** Somebody with no passkey or app has nothing to confirm with. For them, signing in within the last ten minutes counts: it took a link sent to their email. */
 export async function isFresh(s: Services, me: Me): Promise<boolean> {
   if (me.strong_until && me.strong_until > new Date()) return true;
