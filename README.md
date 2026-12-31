@@ -100,4 +100,4 @@ Moderators, set by `users.role`, remove comments on the site. The rest has no pa
 
 ## Licence
 
-[MIT](LICENSE). The Archivo typeface is under the [Open Font License](public/fonts/OFL.txt).
+[MIT](LICENSE). The typefaces are under the Open Font License: [Archivo](public/fonts/OFL.txt), and [Jersey 10](public/fonts/OFL-title.txt), in which `tools/title-font.py` changes three letters.
