@@ -54,7 +54,7 @@ function addressOf(form) {
   }
   for (const [state, key, value] of [['none', 'noai', '1'], ['any', 'ai', 'any']]) if (ai.some((x) => x.own) && ai.every((x) => x.state === state)) { for (const x of ai) p.delete(x.k); p.set(key, value); }
   let path = form.getAttribute('action'); if (form.id === 'filters') { const cats = p.getAll('cat'); if (/^\/(mods|categories)/.test(location.pathname)) { path = cats.length === 1 ? `/categories/${cats[0]}` : '/mods'; if (cats.length < 2) p.delete('cat'); } }
-  const s = p.toString().replaceAll('%2C', ','); return path + (s && `?${s}`);
+  const s = p.toString().replaceAll('%2C', ','); return `/${path.replace(/^\/+/, '')}${s && `?${s}`}`;  // always a page of this site
 }
 
 // ---- lists to tick: what is ticked is shown
