@@ -68,7 +68,7 @@ Setting one up, once for each site:
 
 1. In Cloudflare: turn on R2 and the Workers Paid plan, and create one Postgres server for both sites (Hyperdrive, "Create database", or any other provider).
 2. `npx wrangler login`, then `npx wrangler email sending enable vsmods.download`.
-3. `npm run setup -- test`, or `live`. It makes the database, Hyperdrive, file storage, queue and keys, and stores the GitHub secrets.
+3. `npm run setup -- test`, or `live`. It asks for a Cloudflare API token, the test site's password and the Postgres server, then makes the database, Hyperdrive, file storage, queue and keys, and stores the GitHub secrets.
 4. Commit the change it makes to `wrangler.jsonc`.
 
 Hyperdrive's query cache is off because the site reads its own writes.

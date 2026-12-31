@@ -1,5 +1,6 @@
 // Prepares one of the two sites on Cloudflare and GitHub:   npm run setup -- test   (or: live)
-// Asks for a database, a password for the test site and a Cloudflare token. None of them is shown or stored on this computer. Safe to run again.
+// Asks for a Cloudflare token, a password for the test site and a database, then does the rest alone. None of them is shown or stored on this computer.
+// Safe to run again. Cloudflare is only ever reached with that token, so a login of wrangler's is neither needed nor used.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -18,10 +19,19 @@ const step = (t: string) => console.log(`\n${t}`);
 function ask(question: string): Promise<string> {  // what is typed is not shown
   return new Promise((done) => { const rl = createInterface({ input: process.stdin, output: new Writable({ write: (_c, _e, next) => next() }), terminal: true }); process.stdout.write(`${question}\n(hidden) > `); rl.question('', (a) => { rl.close(); console.log(); done(a.trim()); }); });
 }
-/** Runs a program without a shell. `may` is output that means it was done before. */
-function run(file: string, args: string[], input?: string, may?: RegExp): string {
-  try { return execFileSync(file, args, { encoding: 'utf8', input: input ?? '', env: { ...process.env, WRANGLER_HIDE_BANNER: 'true', WRANGLER_SEND_METRICS: 'false', CLOUDFLARE_ACCOUNT_ID: account } }); }
-  catch (e) { const out = `${(e as { stdout?: string }).stdout ?? ''}${(e as { stderr?: string }).stderr ?? ''}`; if (may?.test(out)) return out; console.error(`\n${args.slice(0, 3).filter((a) => !a.includes('://')).join(' ')} failed:\n${out.trim()}`); process.exit(1); }
+async function askFor(question: string, wrong: (a: string) => string | undefined): Promise<string> {
+  for (;;) { const a = await ask(question), why = wrong(a); if (!why) return a; console.log(`${why}\n`); }
+}
+let token = '';
+/** Runs a program without a shell. `may` is output that means it was done before. When it fails, it can be tried again without pasting everything a second time. */
+async function run(file: string, args: string[], input?: string, may?: RegExp): Promise<string> {
+  for (;;) {
+    try { return execFileSync(file, args, { encoding: 'utf8', stdio: 'pipe', input: input ?? '', env: { ...process.env, CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account, WRANGLER_HIDE_BANNER: 'true', WRANGLER_SEND_METRICS: 'false' } }); }
+    catch (e) {
+      const out = `${(e as { stdout?: string }).stdout ?? ''}${(e as { stderr?: string }).stderr ?? ''}`; if (may?.test(out)) return out;
+      console.error(`\n${args.slice(0, 4).filter((a) => !/:\/\/|wrangler\.js/.test(a)).join(' ')} failed:\n${out.trim()}\n`); await ask('Press Enter to try again, or Ctrl+C to stop.');
+    }
+  }
 }
 const wrangler = (args: string[], input?: string, may?: RegExp) => run(process.execPath, ['node_modules/wrangler/bin/wrangler.js', ...args], input, may);
 
@@ -41,35 +51,55 @@ async function database(admin: string): Promise<string> {
   await s.close(); return site.href;
 }
 
+const isServer = (a: string) => { const u = URL.canParse(a) ? new URL(a) : undefined; return !u || !/^postgres(ql)?:$/.test(u.protocol) || !u.password ? 'That is not a connection string with a password: postgresql://user:password@host:5432/postgres' : u.port === '6432' ? 'That is the pooler. Use port 5432.' : undefined; };
+async function isToken(a: string): Promise<string | undefined> {
+  const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/tokens/verify`, { headers: { authorization: `Bearer ${a}` } }).catch(() => undefined);
+  return r?.ok ? undefined : `Cloudflare does not accept that token for this account (${r?.status ?? 'no answer'}).`;
+}
+
+step('Questions');
+let has = '', password = '';
+if (!databaseOnly) {
+  for (let why: string | undefined = 'x'; why;) {
+    token = (await ask(`Cloudflare API token for deployment, made here:\nhttps://dash.cloudflare.com/${account}/api-tokens\nPermissions, all "Edit": Workers Scripts, Workers R2 Storage, Queues, Hyperdrive, and Workers Routes for the zone vsmods.download.`)).replace(/[^\x21-\x7e]/g, '');
+    why = token ? await isToken(token) : 'Nothing was pasted.'; console.log(why ? `${why}\n` : 'Cloudflare accepts it.\n');
+  }
+  has = await wrangler(['secret', 'list', env], '', /not found|does not exist|10007/i);
+  while (site === 'test' && !has.includes('TEST_PASSWORD') && !password) {
+    const a = await askFor('Choose the password that visitors of the test site have to enter.', (p) => p.length < 8 ? 'At least 8 characters.' : undefined);
+    if (await ask('The same password again.') === a) password = a; else console.log('Those two differ.\n');
+  }
+}
+const admin = process.env.ADMIN_DATABASE_URL ?? await askFor('Connection string of the Postgres server, with a role that may create roles and databases.\nUse the direct port (5432), not a pooler.', isServer);
+
 step(`1. Database for ${site === 'test' ? 'test.vsmods.download' : 'vsmods.download'}`);
-const url = await database(process.env.ADMIN_DATABASE_URL ?? await ask('Connection string of the Postgres server, with a role that may create roles and databases.\nUse the direct port (5432), not a pooler.'));
+const url = await database(admin);
 if (databaseOnly) process.exit(0);
 
 step('2. Cloudflare');
 let config = readFileSync('wrangler.jsonc', 'utf8');
 const ids = [...config.matchAll(/"binding": "HYPERDRIVE", "id": "([0-9a-f]{32})"/g)], old = ids[site === 'live' ? 0 : 1]![1]!, many = site === 'live' ? '20' : '5';
 if (/^0{31}/.test(old)) {
-  const made = /"id": "([0-9a-f]{32})"|\b([0-9a-f]{32})\b/.exec(wrangler(['hyperdrive', 'create', name, `--connection-string=${url}`, '--caching-disabled', '--origin-connection-limit', many])), id = made?.[1] ?? made?.[2];
-  if (!id) { console.error('Hyperdrive gave no id.'); process.exit(1); }
-  config = config.replace(old, id); writeFileSync('wrangler.jsonc', config);
-} else wrangler(['hyperdrive', 'update', old, `--connection-string=${url}`, '--caching-disabled', '--origin-connection-limit', many]);
-wrangler(['r2', 'bucket', 'create', `${name}-files`], '', /already (exists|own)/i);
-wrangler(['queues', 'create', `${name}-downloads`], '', /already (exists|taken)|11009/i);
-const has = wrangler(['secret', 'list', env], '', /not found|does not exist|10007/i), secrets: Record<string, string> = {};
+  const made = /\b([0-9a-f]{32})\b/.exec(await wrangler(['hyperdrive', 'create', name, `--connection-string=${url}`, '--caching-disabled', '--origin-connection-limit', many]));
+  if (!made) { console.error('Hyperdrive gave no id.'); process.exit(1); }
+  config = config.replace(old, made[1]!); writeFileSync('wrangler.jsonc', config);
+} else await wrangler(['hyperdrive', 'update', old, `--connection-string=${url}`, '--caching-disabled', '--origin-connection-limit', many]);
+console.log('Database connection: ready.');
+await wrangler(['r2', 'bucket', 'create', `${name}-files`, '--location', 'weur'], '', /already (exists|own)/i);  // beside the database in Dublin; it cannot be moved later
+console.log('File storage: ready.');
+await wrangler(['queues', 'create', `${name}-downloads`], '', /already (exists|taken)|11009/i);
+console.log('Queue: ready.');
+const secrets: Record<string, string> = password ? { TEST_PASSWORD: password } : {}, file = `.data/keys-${site}.json`;
 if (!has.includes('SEAL_KEY')) {
-  Object.assign(secrets, await newKeys()); mkdirSync('.data', { recursive: true });
-  const file = `.data/keys-${site}.json`; if (existsSync(file)) { console.error(`${file} exists, but the site has no keys. Move it away first.`); process.exit(1); }
-  writeFileSync(file, JSON.stringify(secrets, null, 2), { mode: 0o600 }); console.log(`The site's keys are in ${file}. Move them to a password manager. Without SEAL_KEY, nobody's authenticator app works.`);
+  // Keys that were made but never reached the site, because an earlier run stopped, are used now.
+  if (!existsSync(file)) { mkdirSync('.data', { recursive: true }); writeFileSync(file, JSON.stringify(await newKeys(), null, 2), { mode: 0o600 }); }
+  Object.assign(secrets, JSON.parse(readFileSync(file, 'utf8')));
 }
-if (site === 'test' && !has.includes('TEST_PASSWORD')) secrets.TEST_PASSWORD = await ask('Choose the password that visitors of the test site have to enter.');
-if (Object.keys(secrets).length) wrangler(['secret', 'bulk', env], JSON.stringify(secrets));
+if (Object.keys(secrets).length) await wrangler(['secret', 'bulk', env], JSON.stringify(secrets));
+console.log(`Keys: ready.${has.includes('SEAL_KEY') ? '' : ` They are in ${file}. Move them to a password manager. Without SEAL_KEY, nobody's authenticator app works.`}`);
 
 step('3. GitHub');
-const token = await ask(`Cloudflare API token for deployment. Create it here:
-https://dash.cloudflare.com/${account}/api-tokens
-Permissions, all "Edit": Workers Scripts, Workers R2 Storage, Queues, Hyperdrive, and Workers Routes for the zone vsmods.download.`);
-if (token.length < 30) { console.error('That is not a token.'); process.exit(1); }
-for (const [k, v] of [['DATABASE_URL', url], ['CLOUDFLARE_API_TOKEN', token]] as const) run('gh', ['secret', 'set', k, '--repo', REPO, '--env', site], v);
-run('gh', ['variable', 'set', `DEPLOY_${site.toUpperCase()}`, '--repo', REPO, '--body', 'true']);
+for (const [k, v] of [['DATABASE_URL', url], ['CLOUDFLARE_API_TOKEN', token]] as const) await run('gh', ['secret', 'set', k, '--repo', REPO, '--env', site], v);
+await run('gh', ['variable', 'set', `DEPLOY_${site.toUpperCase()}`, '--repo', REPO, '--body', 'true']);
 console.log('Done. Commit wrangler.jsonc: the next push to main deploys the site.');
 process.exit(0);
