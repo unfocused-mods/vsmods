@@ -53,7 +53,7 @@ function addressOf(form) {
     if (g.closest('[data-ai]')) ai.push({ k, own, state: on.join() === 'none' ? 'none' : on.length === all.length ? 'any' : '' });
   }
   for (const [state, key, value] of [['none', 'noai', '1'], ['any', 'ai', 'any']]) if (ai.some((x) => x.own) && ai.every((x) => x.state === state)) { for (const x of ai) p.delete(x.k); p.set(key, value); }
-  let path = form.getAttribute('action'); if (form.id === 'filters') { const cats = p.getAll('cat'); if (/^\/(mods|categories)/.test(location.pathname)) { path = cats.length === 1 ? `/categories/${cats[0]}` : '/mods'; if (cats.length < 2) p.delete('cat'); } }
+  let path = form.getAttribute('action'); if (form.id === 'filters') { const cats = p.getAll('cat'); if (/^\/(mods|categories)/.test(location.pathname)) { path = cats.length === 1 ? `/categories/${encodeURIComponent(cats[0])}` : '/mods'; if (cats.length < 2) p.delete('cat'); } }
   const s = p.toString().replaceAll('%2C', ','); return `/${path.replace(/^\/+/, '')}${s && `?${s}`}`;  // always a page of this site
 }
 
