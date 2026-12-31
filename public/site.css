@@ -11,7 +11,7 @@ html{scroll-padding-top:calc(var(--top) + 14px);background:var(--bg)}
 body{margin:0;font:15px/1.4 Archivo,Arial,sans-serif;font-stretch:92%;color:var(--k);font-variant-numeric:tabular-nums;overflow-wrap:break-word}
 a{color:inherit;text-underline-offset:2px;text-decoration-thickness:1px}
 /* Text links only: what has a box of its own must not be widened. */
-main p a:not(:where(.btn,.tag,.pill)):hover,main dd a:not(:where(.btn,.tag,.pill)):hover,main td a:not(:where(.btn,.tag,.pill)):hover,footer a:not(:where(.btn,.tag,.pill)):hover,.head a:not(:where(.btn,.tag,.pill)):hover,.crumb a:not(:where(.btn,.tag,.pill)):hover,.link:hover{box-shadow:-4px 0 var(--y),4px 0 var(--y)}
+main p a:not(:where(.btn,.tag,.pill)):hover,main dd a:not(:where(.btn,.tag,.pill)):hover,main td a:not(:where(.btn,.tag,.pill)):hover,footer a:not(:where(.btn,.tag,.pill)):hover,.crumb a:not(:where(.btn,.tag,.pill)):hover,.link:hover{box-shadow:-4px 0 var(--y),4px 0 var(--y)}
 button,select,input,textarea{font:inherit;font-stretch:inherit;color:inherit;border-radius:0}
 :focus-visible{outline:3px solid var(--k);outline-offset:2px}
 .link{all:unset;cursor:pointer;text-decoration:underline;text-underline-offset:2px;text-decoration-thickness:1px}.link:focus-visible{outline:3px solid var(--k);outline-offset:2px}
@@ -34,8 +34,8 @@ h2{margin:0}
 #skip{position:absolute;left:-999px;top:8px;height:40px;z-index:10;border:1.5px solid var(--k);font-weight:700;padding:0 14px}#skip:focus{left:8px}main:focus{outline:0}
 #menu{display:flex;align-items:center;gap:8px;height:40px;border:0;background:none;padding:0 8px;cursor:pointer;font-weight:600}
 .mark{flex:none;margin:0 16px 0 -10px;padding-bottom:2px}.mark svg{display:block}
-#find{display:flex;flex:1;max-width:760px;align-items:center}#find input{flex:1;height:40px;font-size:16px;padding:0 11px}#find label{display:flex;align-items:center;gap:7px;height:40px;border:1.5px solid var(--k);border-left:0;padding-left:10px;white-space:nowrap}#find select{border:0;height:36px;font-weight:700;padding:0 4px}#find>a{margin-left:14px}#find>a:hover{box-shadow:-4px 0 var(--y),4px 0 var(--y)}
-.top .tool{display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0}#find+.tool{margin-left:auto}.tool+.tool{margin-left:-6px}#who{position:relative}#who>summary{display:flex;align-items:center;gap:9px;border:0;background:none;padding:4px 6px;cursor:pointer;font-weight:600;max-width:200px}#who>summary>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#find{display:flex;flex:1;max-width:760px;align-items:center}#find input{flex:1;height:40px;font-size:16px;padding:0 11px}#find label{display:flex;align-items:center;gap:7px;height:40px;border:1.5px solid var(--k);border-left:0;padding-left:10px;white-space:nowrap}#find select{border:0;height:36px;font-weight:700;padding:0 4px}#find>a{margin:0 -8px 0 6px}#find>a,.head .more a{display:inline-block;line-height:20px;padding:4px 8px}.head .more a{margin:-4px -8px}.head .more a:hover{box-shadow:none}
+.top .tool{display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0}#find+.tool{margin-left:auto}.tool+.tool{margin-left:-6px}#who{position:relative;margin-right:-10px}#who>summary{display:flex;align-items:center;gap:9px;border:0;background:none;height:40px;padding:0 10px 0 4px;cursor:pointer;font-weight:600;max-width:200px}#who .face{width:32px;height:32px;font-size:17px}#who>summary>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .face{display:grid;grid-template:100%/100%;place-items:center;width:36px;height:36px;background:var(--tile);font-weight:800;font-size:19px;font-stretch:75%;flex:none;overflow:hidden}.face img{width:82%;height:82%;object-fit:contain}.face.pic img{width:100%;height:100%;object-fit:cover}
 .menu{position:absolute;right:0;top:calc(100% + 8px);width:236px;background:var(--bg);border:1.5px solid var(--k);border-top-width:4px;padding:6px 0;z-index:9}.menu a,.menu button{display:flex;justify-content:space-between;width:100%;border:0;background:none;padding:8px 14px;text-decoration:none;cursor:pointer;text-align:left}.menu hr{border:0;border-top:1px solid var(--rule);margin:6px 0}.menu small{color:var(--soft)}
 .shell{display:grid;grid-template-columns:258px minmax(0,1fr);max-width:var(--site);margin:0 auto}
@@ -152,7 +152,7 @@ input[type=checkbox]:indeterminate{background:linear-gradient(var(--k),var(--k))
  #side,.shut #side{display:block;position:fixed;z-index:7;left:0;top:var(--top);width:min(310px,86vw);background:var(--bg);border-right:4px solid var(--k);visibility:hidden;transform:translateX(-102%)}
  .drawer #side{visibility:visible;transform:none}.drawer #shade{display:block;position:fixed;inset:var(--top) 0 0;background:#0007;z-index:6}.drawer{overflow:hidden}
 }
-@media(max-width:940px){#who>summary>span:last-child,#find label span{display:none}.top{gap:10px}.mark{margin:0 10px 0 -4px}.tool+.tool{margin-left:0}#find label{padding-left:4px}}
+@media(max-width:940px){#who>summary>span:last-child,#find label span{display:none}#who{margin-right:-4px}#who>summary{padding-right:4px}.top{gap:10px}.mark{margin:0 10px 0 -4px}.tool+.tool{margin-left:0}#find label{padding-left:4px}}
 @media(max-width:700px){
  :root{--top:112px}.top{flex-wrap:wrap;align-content:center;gap:4px 6px;padding:0 14px 0 8px}#find{order:5;flex:1 0 100%;padding-left:6px;max-width:none}.mark{margin:0}
 }
@@ -187,7 +187,7 @@ input[type=file]{font:inherit;font-size:14.5px;max-width:100%}input[type=file]::
 @container main (max-width:640px){.how-made thead{display:none}.how-made,.how-made tbody{display:block}.how-made tr{display:block;border-bottom:1px solid var(--rule);padding:8px 0}.how-made :is(td,th){display:flex;justify-content:space-between;align-items:center;gap:10px;border:0!important;padding:3px 0;width:auto!important}.how-made tr:has([data-th]) th{font-weight:700}.how-made td[data-th]::before{content:attr(data-th)}.how-made .na{display:none}.setup{display:block}}
 @container row (max-width:559.98px){.what .by{display:block;margin-top:5px;font-size:14px}.what .by>:not(.author){display:none}.in .c.d,.in .c.w{grid-column:2/3;grid-row:3;align-self:center;margin-top:3px}.in .c.d{justify-self:start}.in .c.w{justify-self:end}}
 @container main (max-width:640px){.how-made tr:not(:has([data-th])){display:flex;justify-content:space-between;align-items:center;gap:10px}}
-.lead .dl{gap:5px}.top summary{height:36px;box-sizing:border-box}
+.lead .dl{gap:5px}
 input[type=file]{border:0;padding:0;height:auto;background:none}
 .scroll{overflow-x:auto;margin:0 0 14px}.api-table{border-collapse:collapse;width:100%;font-size:15px}.api-table :is(th,td){text-align:left;vertical-align:top;padding:7px 16px 7px 0;border-bottom:1px solid var(--rule)}.api-table th{border-bottom:1.5px solid var(--k);font-size:14px}.api-table td:first-child{white-space:nowrap}.api-table td:first-child small{display:block}.api h2{overflow-wrap:anywhere}
 
