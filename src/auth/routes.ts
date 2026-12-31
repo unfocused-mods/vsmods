@@ -26,11 +26,13 @@ async function begin(c: Ctx, user: number, strong: boolean): Promise<void> {
   deleteCookie(c, 'prefs', { path: '/' });
 }
 
+// The email comes first, for everybody. A browser that has a passkey for this site offers it in that field: public/passkey.js.
+// The page never says whether an address has an account or a passkey, or anybody could ask it about anybody.
 auth.get('/sign-in', async (c) => {
   const next = nextPath(c.req.query('next')); if (c.get('me')) return c.redirect(next);
   return page(c, { title: 'Sign in', index: false, scripts: ['/passkey.js'], main: html`<h1>Sign in</h1>
-${section('Passkey', html`<p><button class="btn go" type="button" data-passkey="sign-in" data-next="${next}">Use a passkey</button></p>`)}
-${section('Email', html`<form method="post" action="/sign-in/email"><input type="hidden" name="next" value="${next}"><input type="email" name="email" aria-label="Email" required autocomplete="email" maxlength="200"><p><button class="btn go">Send link</button></p></form>`, html`New here? This creates an account. <a href="/policies/privacy">Privacy</a>`)}` });
+${section('Email', html`<div class="signin"><form method="post" action="/sign-in/email"><input type="hidden" name="next" value="${next}"><input type="email" name="email" aria-label="Email" required autofocus autocomplete="email webauthn" maxlength="200"><p><button class="btn go">Continue</button></p></form>
+<p data-with-passkeys hidden><button class="btn" type="button" data-passkey="sign-in" data-next="${next}">Use a passkey</button></p></div>`, html`Sends a sign-in link. No account? The link creates one. <a href="/policies/privacy">Privacy</a>`)}` });
 });
 auth.post('/sign-in/email', async (c) => {
   const s = c.get('s'), f = await c.req.formData(), email = field(f, 'email').toLowerCase(), next = nextPath(f.get('next'));
@@ -40,7 +42,7 @@ auth.post('/sign-in/email', async (c) => {
   const { secret, hash } = await newSecret(), url = `${s.config.origin}/sign-in/email/${secret}`;
   await s.db.one(`insert into email_links (token_hash, email, next_path, expires_at) values ($1, $2, $3, now() + make_interval(mins => ${KEEP.linkMinutes}))`, [hash, email, next]);
   await s.mail.send(email, 'Sign in to vsmods', `Sign in to vsmods:\n\n${url}\n\nThe link works once, for ${KEEP.linkMinutes} minutes. Requested from ${deviceName(c.req.header('user-agent') ?? '')}.\nIf that was not you, ignore this email.`);
-  return page(c, { title: 'Check your email', index: false, main: html`<h1>Check your email</h1><div class="empty"><p>Link sent to ${email}. It works once, for ${KEEP.linkMinutes} minutes.</p>${s.config.dev && html`<p class="ask">Development: <a href="${url}">open the link</a></p>`}</div>` });
+  return page(c, { title: 'Check your email', index: false, main: html`<h1>Check your email</h1><div class="empty"><p>Link sent to ${email}. It works once, for ${KEEP.linkMinutes} minutes.</p><p><a href="/sign-in${next === '/' ? '' : `?next=${encodeURIComponent(next)}`}">Use another email</a></p>${s.config.dev && html`<p class="ask">Development: <a href="${url}">open the link</a></p>`}</div>` });
 });
 const linkFor = async (c: Ctx) => {
   const l = await c.get('s').db.one('select l.email::text, l.next_path, u.user_id, t.confirmed_at is not null as two from email_links l left join users u on u.email = l.email and u.deleted_at is null left join totp_factors t on t.user_id = u.user_id where l.token_hash = $1 and l.used_at is null and l.expires_at > now()', [await sha256(c.req.param('token') ?? '')]);
@@ -81,7 +83,7 @@ auth.get('/confirm', async (c) => {
   // The data on an account is its owner's, with or without a passkey. A link sent to their email confirms them for that, and for nothing else.
   if (!h!.passkey && !h!.app && /^\/account\/data(\/|$)/.test(next)) return page(c, { title: 'Confirm', index: false, main: html`<h1>Confirm it is you</h1>${section('Email', html`<p>${me.email}</p><form method="post" action="/sign-in/email"><input type="hidden" name="email" value="${me.email}"><input type="hidden" name="next" value="${next}"><p><button class="btn go">Send link</button></p></form>`)}` });
   if (!h!.passkey && !h!.app) return page(c, { title: 'Confirm', index: false, main: html`<h1>Add a passkey</h1><div class="empty"><p>Publishing, tokens and transfers need a passkey or two-factor authentication.</p><p><a class="btn go" href="/account/security">Security</a></p></div>` });
-  return page(c, { title: 'Confirm', index: false, scripts: ['/passkey.js'], main: html`<h1>Confirm it is you</h1>${h!.passkey && section('Passkey', html`<p><button class="btn go" type="button" data-passkey="sign-in" data-next="${next}">Use a passkey</button></p>`)}${h!.app && section('Two-factor code', html`<form method="post"><input type="hidden" name="next" value="${next}"><input name="code" aria-label="Two-factor code" required maxlength="24" autocomplete="one-time-code"><p><button class="btn go">Confirm</button></p></form>`)}` });
+  return page(c, { title: 'Confirm', index: false, scripts: ['/passkey.js'], main: html`<h1>Confirm it is you</h1>${h!.passkey && section('Passkey', html`<div class="signin"><button class="btn go" type="button" data-passkey="sign-in" data-next="${next}">Use a passkey</button></div>`)}${h!.app && section('Two-factor code', html`<form class="signin" method="post"><input type="hidden" name="next" value="${next}"><input name="code" aria-label="Two-factor code" required maxlength="24" autocomplete="one-time-code"><p><button class="btn go">Confirm</button></p></form>`)}` });
 });
 auth.post('/confirm', async (c) => {
   const me = signedIn(c), s = c.get('s'), f = await c.req.formData(), code = field(f, 'code', 40); await limit(c, 'code', 10, 600);

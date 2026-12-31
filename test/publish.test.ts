@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { memoryCache } from '../src/run/memory.ts';
 import { after, before, test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { codeAt, stepNow } from '../src/auth/totp.ts';
@@ -125,4 +126,10 @@ test('avatars: a small square picture, and the old one goes when it is replaced'
   const save = (avatar: string, who = b) => who.go('/account', { form: { name: 'Portrait', avatar, bio: '', website: '' } }); assert.equal((await save(second, other.b)).status, 400);
   assert.equal((await save(second)).status, 303); assert.equal(await seen(second), 200); assert.equal((await save('')).status, 303); assert.equal(await seen(second), 404);
   assert.equal((await site.db.one('select avatar from users where user_id = $1', [user]))!.avatar, '');
+});
+test('signing in starts with an email address, and says nothing about who has an account', async () => {
+  site.s.cache = memoryCache(); const { b, email } = await join('regular'); await site.db.one("insert into passkeys (credential_id, user_id, public_key, label) values ('\\x5151'::bytea, (select user_id from users where handle = 'regular'), '\\x51'::bytea, 'Key')");
+  const first = await (await site.browser().go('/sign-in?next=/mods')).text(); assert.match(first, /<input type="email"[^>]*autocomplete="email webauthn"/); assert.ok(first.indexOf('type="email"') < first.indexOf('data-passkey="sign-in"')); assert.match(first, /data-with-passkeys hidden/);
+  const ask = async (address: string) => { const r = await site.browser().go('/sign-in/email', { form: { email: address, next: '/mods' } }); return [r.status, (await r.text()).replaceAll(address, 'X').replace(/\/sign-in\/email\/[\w-]+/g, 'LINK')]; };
+  const known = await ask(email); assert.equal(known[0], 200); assert.deepEqual(known, await ask('stranger@example.org')); assert.match(String((await ask('other@example.org'))[1]), /href="\/sign-in\?next=%2Fmods">Use another email/); assert.equal((await b.go('/sign-in')).status, 302);
 });
