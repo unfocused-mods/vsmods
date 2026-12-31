@@ -5,7 +5,7 @@ import { bioCode, copyAgain, holdersOf, link, linkedTo, modsOf, readMod, startIm
 import { officialUrl, readDeclaration, readDetails } from '../publish/publish.ts';
 import { accountNav, page, viewOf } from './layout.ts';
 import { declaration, detailBoxes, finish, isConfirmed, mine, needsKey, sourceBox } from './publishing.ts';
-import { chip, day, html, many, num, outLink as out, section, things, titled, type Html } from './parts.ts';
+import { chip, day, html, many, modUrl, num, outLink as out, section, things, titled, type Html } from './parts.ts';
 
 export const importing = new Hono<App>();
 const NAME = /^[A-Za-z0-9_-]{2,32}$/;
@@ -47,7 +47,7 @@ const versionsHere = async (c: Ctx, official: number) => { const p = await c.get
 importing.get('/account/import/:id{[0-9]+}', async (c) => {
   const me = c.get('me'); if (!me) return c.redirect(`/sign-in?next=${encodeURIComponent(c.req.path)}`); if (!isConfirmed(c)) return c.redirect(needsKey(c));
   const s = c.get('s'), m = await readMod(s, await theirs(c, me.user_id)), had = await versionsHere(c, m.id), v = await viewOf(c), tags = new Map((await s.db.all('select name from tags')).map((r) => [String(r.name).toLowerCase(), r.name as string]));
-  const p = { name: m.name.slice(0, 80), summary: m.summary.replace(/\s+/g, ' ').trim().slice(0, 160), body: m.text, body_format: 'html' as const, tags: m.tags.map((t) => tags.get(t.toLowerCase())).filter((t) => t !== undefined).slice(0, 12), source_url: m.links.source, issues_url: m.links.issues, wiki_url: m.links.wiki, website_url: m.links.website, video_url: m.links.video };
+  const p = { name: m.name.slice(0, 80), summary: m.summary.replace(/\s+/g, ' ').trim().slice(0, 160), body: m.text, body_format: 'html' as const, tags: m.tags.map((t) => tags.get(t.toLowerCase())).filter((t) => t !== undefined).slice(0, 12), source_access: m.links.source ? 'public' as const : null, source_url: m.links.source, issues_url: m.links.issues, wiki_url: m.links.wiki, website_url: m.links.website, video_url: m.links.video };
   const list = m.releases.map((r) => ({ ...r, problem: r.problem || (had?.versions.has(r.version) ? 'Already here' : '') })), can = list.filter((r) => !r.problem).length;
   const row = (r: (typeof list)[number]) => html`<tr><td><label class="tick"><input type="checkbox" name="release" value="${r.n}" ${r.problem ? 'disabled' : 'checked'}><span>${r.version}</span></label></td><td>${r.games.length > 1 ? `${r.games[0]} to ${r.games.at(-1)}` : r.games[0] ?? ''}</td><td>${day(r.at)}</td><td>${r.problem}</td></tr>`;
   return page(c, { v, title: `Import ${m.name}`, index: false, side: accountNav(c, v), scripts: can ? ['/publish.js'] : [], main: html`<p class="crumb"><a href="/account/import">Import from the Mod DB</a></p><h1 class="${m.name.length > 26 ? 'long' : ''}">${m.name}</h1><form id="declare" method="post" data-kind="import">
@@ -60,16 +60,17 @@ importing.post('/account/import/:id{[0-9]+}', async (c) => {
   await limit(c, 'publish', 30, 3600);
   if (!['published', 'unlisted', 'private'].includes(visibility)) throw new Refused('Visibility has no answer.');
   const picked = m.releases.filter((r) => want.has(r.n) && !r.problem && !had?.versions.has(r.version)); if (!picked.length) throw new Refused('Select at least one version.');
-  return c.redirect(`/account/mods/${await startImport(s, me, m, picked, details, d, visibility)}/import`, 303);
+  return c.redirect(`/account/mods/${await startImport(s, me, m, picked, details, d, visibility)}/import?open=1`, 303);
 });
 
-// ---- the copy, as it goes
+// ---- the copy, as it goes. With "open", whoever waits for it is taken to the mod when everything is here.
 importing.get('/account/mods/:slug/import', async (c) => {
   if (!c.get('me')) return c.redirect(`/sign-in?next=${encodeURIComponent(c.req.path)}`);
   const p = await mine(c), v = await viewOf(c), l = await c.get('s').db.all("select kind, file_name, state, problem from imports where project_id = $1 order by kind, import_id", [p.id]), n = (state: string) => l.filter((x) => x.state === state).length, waiting = n('waiting'), failed = n('failed');
+  if (c.req.query('open') && l.length && !waiting && !failed && p.status !== 'draft') return c.redirect(modUrl(p));
   const row = (x: Record<string, any>) => html`<tr><td>${x.file_name}</td><td>${x.state === 'done' ? 'Copied' : x.state === 'waiting' ? 'Waiting' : html`<span class="hl">Failed</span> ${x.problem}`}</td></tr>`;
   return page(c, { v, title: `Import ${p.name}`, index: false, side: accountNav(c, v), scripts: ['/import.js'], main: html`${titled(p.name, html`<a class="btn" href="/account/mods/${p.slug}">Edit</a>${p.status !== 'draft' && html`<a class="btn go" href="/mods/${p.slug}">View</a>`}`)}<div id="copy" role="status" ${waiting ? 'data-busy' : ''}>
 <p class="intro">${l.length ? html`${num(n('done'))} of ${num(l.length)} files copied.${waiting > 0 && ' This continues if you close the page.'}` : 'Nothing is being imported.'}</p>${failed > 0 && html`<form method="post" action="/account/mods/${p.slug}/import"><p><button class="btn">Try the ${failed} failed again</button></p></form>`}
 ${l.length > 0 && html`<div class="wide"><table class="vers-list"><thead><tr><th>File</th><th>State</th></tr></thead><tbody>${l.map(row)}</tbody></table></div>`}</div>` });
 });
-importing.post('/account/mods/:slug/import', async (c) => { confirmed(c); const p = await mine(c); await limit(c, 'publish', 30, 3600); await copyAgain(c.get('s'), p.id); return c.redirect(`/account/mods/${p.slug}/import`, 303); });
+importing.post('/account/mods/:slug/import', async (c) => { confirmed(c); const p = await mine(c); await limit(c, 'publish', 30, 3600); await copyAgain(c.get('s'), p.id); return c.redirect(`/account/mods/${p.slug}/import?open=1`, 303); });
