@@ -9,7 +9,7 @@
   "preview_urls": false,
   "vars": { "ORIGIN": "https://vsmods.download", "MAIL_FROM": "no-reply@vsmods.download" },
   "assets": { "directory": "./public", "binding": "ASSETS" },
-  "placement": { "mode": "smart" },
+  "placement": { "region": "aws:eu-west-1" },  // beside the database: a page asks it several things in a row
   "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000000" }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "vsmods-files" }],
   "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["no-reply@vsmods.download"] }],
@@ -30,7 +30,7 @@
       "preview_urls": false,
       "vars": { "ORIGIN": "https://test.vsmods.download", "TEST_SITE": "1", "MAIL_FROM": "no-reply@vsmods.download" },
       "assets": { "directory": "./public", "binding": "ASSETS" },
-      "placement": { "mode": "smart" },
+      "placement": { "region": "aws:eu-west-1" },
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "f875d06558cb48528cb32811fa5ec896" }],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "vsmods-test-files" }],
       "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["no-reply@vsmods.download"] }],
