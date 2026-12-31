@@ -128,7 +128,7 @@ game.get('/download/:file/:name?', async (c) => {
   const s = c.get('s'), id = Number(c.req.param('file'));
   const f = Number.isSafeInteger(id) ? await s.db.one(`select f.object_key, f.file_name, r.release_id, r.state::text, p.status::text, p.project_id from release_files f join releases r using (release_id) join projects p using (project_id) where f.file_id = $1`, [id]) : undefined;
   const team = f && (f.status === 'private' || f.status === 'draft') && c.get('me') && await s.db.one(`select 1 from projects p where p.project_id = $1 and (p.owner_id = $2 or exists (select 1 from project_members m where m.project_id = $1 and m.user_id = $2 and m.accepted_at is not null))`, [f.project_id, c.get('me')!.user_id]);
-  if (!f || !['public', 'retracted'].includes(f.state) || !(['published', 'unlisted', 'archived'].includes(f.status) || team)) return c.text('File not found.', 404);
+  if (!f || !(['public', 'retracted'].includes(f.state) || (f.state === 'held' && team)) || !(['published', 'unlisted', 'archived'].includes(f.status) || team)) return c.text('File not found.', 404);
   const seen = `download:${id}:${await masked(c)}`;
   if (!team && await s.cache.add(seen, 3600) === 1) { s.count(f.release_id, c.req.header('sec-fetch-mode') ? 'web' : 'game'); }
   c.header('cache-control', 'no-store');

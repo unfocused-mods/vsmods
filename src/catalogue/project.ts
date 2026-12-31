@@ -32,9 +32,9 @@ export async function releasesOf(db: Db, project: number, all = false): Promise<
     where r.project_id = $1 and (r.state in ('public', 'retracted', 'blocked') or $2) order by r.version_key desc`, [project, all]);
 }
 
-/** The newest finished release for a game version, or the newest there is. */
+/** The newest finished release for a game version, or the newest there is. A held one is in the list only when its author reads. */
 export function pickRelease(releases: Release[], line: string): { release: Release | undefined; fits: boolean } {
-  const up = releases.filter((r) => r.state === 'public').sort((a, b) => compareVersions(b.version_key, a.version_key)), ok = line ? up.filter((r) => r.lines.includes(line)) : up, best = (l: Release[]) => l.find((r) => isFinished(r.version_key)) ?? l[0];
+  const up = releases.filter((r) => r.state === 'public' || r.state === 'held').sort((a, b) => compareVersions(b.version_key, a.version_key)), ok = line ? up.filter((r) => r.lines.includes(line)) : up, best = (l: Release[]) => l.find((r) => isFinished(r.version_key)) ?? l[0];
   return { release: best(ok) ?? best(up), fits: ok.length > 0 };
 }
 
