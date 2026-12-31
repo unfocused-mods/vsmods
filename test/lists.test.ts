@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { AI_PARTS, CLOSED, CODE_RULES, FILTERS, PLACE_RULES, QUESTIONS, SEXUAL_RULES, usesOf } from '../src/catalogue/ai.ts';
 import { count, list, tallies } from '../src/catalogue/list.ts';
@@ -6,7 +7,7 @@ import { emptyQuery, filtersOn, readQuery, SORTS, words, writeQuery } from '../s
 import type { Prefs } from '../src/prefs.ts';
 import { addMod, makeSite, type Site } from './site.ts';
 
-let site: Site; const NONE: Prefs = { hide: 0n, warn: 0n, line: '', hideObsolete: true, view: 'list', layout: 'original', tags: [], authors: [], commenters: [] };
+let site: Site; const NONE: Prefs = { hide: 0n, warn: 0n, line: '', hideObsolete: true, view: 'list', layout: 'original', theme: 'system', tags: [], authors: [], commenters: [] };
 const ids: Record<string, number> = {}, ask = (s: string) => readQuery(new URLSearchParams(s)), find = async (s: string, p: Partial<Prefs> = {}) => (await list(site.db, ask(s), { ...NONE, ...p })).cards.map((c) => c.slug).sort().join(' ');
 before(async () => {
   site = await makeSite(); const { db } = site;
@@ -53,4 +54,16 @@ test('every page answers, for a guest and in a grid', async () => {
 test('names and words from people cannot become markup', async () => {
   const evil = `"><img src=x onerror=alert(1)><script>alert(1)</script>'`; await addMod(site, 'evil', { name: `E ${evil}`.slice(0, 80), body: `</script><script>alert(1)</script><!--` }); await site.db.one("update projects set summary = $1, tags = '{Food}', obsolete_note = $1 where slug = 'evil'", [evil]); await site.db.one("update users set display_name = $1, bio = $1 where user_id = (select owner_id from projects where slug = 'evil')", [evil]);
   const b = site.browser(), handle = (await site.db.one("select handle::text from users join projects on owner_id = user_id where slug = 'evil'"))!.handle; for (const p of ['/mods', '/', '/mods/evil', `/users/${handle}`, `/mods?q=${encodeURIComponent(evil)}`, `/search?q=${encodeURIComponent(evil)}&by=${encodeURIComponent(evil)}`, '/compare?m=evil&m=stew']) { const t = await (await b.go(p)).text(); assert.doesNotMatch(t, /<img src=x|<script>alert/, p); }
+});
+
+test('the theme follows the system until somebody chooses, and the menu starts closed', async () => {
+  const c = site.browser(), page = async () => (await c.go('/account/preferences')).text();
+  const first = await page(); assert.match(first, /<html lang="en-GB" *>/); assert.match(first, /content="light dark"/); assert.match(first, /<body class="shut">/); assert.match(first, /id="menu"[^>]*aria-expanded="false"/);
+  await c.go('/preferences/set', { form: { theme: 'dark', next: '/' } }); const dark = await page(); assert.match(dark, /<html lang="en-GB" data-theme="dark">/); assert.match(dark, /<option value="dark" selected>/);
+  await c.go('/preferences/set', { form: { theme: 'nonsense', next: '/' } }); assert.match(await page(), /<html lang="en-GB" *>/);
+});
+test('every grey in the style sheet is neutral, and colours are named once', async () => {
+  const css = await readFile(new URL('../public/site.css', import.meta.url), 'utf8');
+  for (const [, hex] of css.matchAll(/#([\da-f]{6}|[\da-f]{3})\b(?=[;,)} ])/gi)) { const l = hex!.length === 3 ? [...hex!].map((x) => parseInt(x + x, 16)) : hex!.match(/../g)!.map((x) => parseInt(x, 16)), d = Math.max(...l) - Math.min(...l); assert.ok(d === 0 || d > 60, `#${hex} is a tinted grey`); }
+  assert.equal(css.split('background:var(--y)').length, 2, 'yellow backgrounds belong in the one rule at the end, which also sets the colour of what is on them');
 });

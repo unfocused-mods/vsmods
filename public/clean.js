@@ -163,14 +163,14 @@ function contents(page) {
 const FULL = new Set('p div section article header footer main aside nav figure figcaption center address h1 h2 h3 h4 h5 h6 ul ol li dl dt dd table thead tbody tfoot tr td th caption colgroup col pre blockquote hr details summary a b strong i em u s strike del ins code kbd tt samp sub sup mark small big span font br wbr abbr cite q dfn var time ruby rt rp bdi bdo'.split(' '));
 const GIVEN = new Set('align valign bgcolor border cellpadding cellspacing colspan rowspan span start reversed open title lang dir color size width height value'.split(' '));
 const LOOK = /^(color|background(-.+)?|font(-.+)?|line-height|letter-spacing|word-.+|text-.+|white-space.*|(margin|padding|border|outline)(-.+)?|(min-|max-)?(width|height)|box-.+|display|flex(-.+)?|grid(-.+)?|(align|justify|place)-.+|order|(row-|column-)?gap|columns?(-.+)?|float|clear|vertical-align|overflow(-.+)?|object-.+|aspect-ratio|list-style(-.+)?|opacity|transform(-.+)?|rotate|scale|translate|filter|position|top|left|right|bottom|inset.*|z-index|cursor|table-layout|caption-side|tab-size|hyphens|direction|isolation|mix-blend-mode|visibility)$/;
-const BASE = `:host{display:block;position:relative;contain:layout paint;isolation:isolate;font:16px/1.5 Archivo,Arial,sans-serif;font-stretch:97%;color:#111;overflow-wrap:break-word}
+const BASE = `:host{display:block;position:relative;contain:layout paint;isolation:isolate;font:16px/1.5 Archivo,Arial,sans-serif;font-stretch:97%;color:var(--k);overflow-wrap:break-word}
 *{box-sizing:border-box}img,video,iframe,[width],[style*="width"]{max-width:100%}p{margin:0 0 .8em}h1,h2,h3,h4,h5,h6{line-height:1.2;margin:1.1em 0 .4em}h1{font-size:1.9em}h2{font-size:1.5em}h3{font-size:1.25em}h4,h5,h6{font-size:1.05em}
 :host>*:first-child,.page>*:first-child{margin-top:0}ul,ol{margin:0 0 .9em;padding-left:1.6em}li{margin:.15em 0}a{color:inherit;text-underline-offset:2px}a:hover{text-decoration-thickness:2px}
-img{height:auto;vertical-align:middle;object-fit:contain}hr{border:0;border-top:1px solid #999;margin:1.2em 0}figure{margin:0 0 1em}figcaption{font-size:.9em}
-.wide{overflow-x:auto;margin:0 0 1em}table{border-collapse:collapse}.wide>table{max-width:none}td,th{padding:6px 10px;vertical-align:top}table[border]:not([border="0"]) :is(td,th){border:1px solid #bbb}
-blockquote{margin:0 0 .9em;padding:.2em 0 .2em 1em;border-left:3px solid #999}pre{font:13.5px/1.45 Consolas,monospace;background:#f3f3f3;color:#111;padding:10px 12px;overflow:auto;max-height:480px;margin:0 0 1em}code,kbd,samp,tt{font-family:Consolas,monospace;font-size:.92em}
-details:not([style]){border:1px solid #bbb;padding:0 12px;margin:0 0 .7em}summary{cursor:pointer;font-weight:700}summary:not([style]){padding:9px 0}details[open]:not([style]){padding-bottom:8px}:focus-visible{outline:3px solid #111;outline-offset:1px}
-.film{display:block;width:100%;max-width:640px;aspect-ratio:16/9;background:#111;color:#fff;border:0;font:800 27px Archivo,Arial,sans-serif;font-stretch:68%;cursor:pointer;margin:0 auto 1em}.film small{display:block;font-size:14px;font-weight:400;font-stretch:92%}.film:hover{background:#ffe100;color:#111}iframe{display:block;width:100%;max-width:860px;aspect-ratio:16/9;border:0;margin:0 auto 1em}video{width:100%}.lost{display:inline-block;border:1px dashed #888;color:#555;background:#fff;font-size:14px;padding:3px 8px}`;
+img{height:auto;vertical-align:middle;object-fit:contain}hr{border:0;border-top:1px solid var(--rule);margin:1.2em 0}figure{margin:0 0 1em}figcaption{font-size:.9em}
+.wide{overflow-x:auto;margin:0 0 1em}table{border-collapse:collapse}.wide>table{max-width:none}td,th{padding:6px 10px;vertical-align:top}table[border]:not([border="0"]) :is(td,th){border:1px solid var(--rule)}
+blockquote{margin:0 0 .9em;padding:.2em 0 .2em 1em;border-left:3px solid var(--rule)}pre{font:13.5px/1.45 Consolas,monospace;background:var(--tile);color:var(--k);padding:10px 12px;overflow:auto;max-height:480px;margin:0 0 1em}code,kbd,samp,tt{font-family:Consolas,monospace;font-size:.92em}
+details:not([style]){border:1px solid var(--rule);padding:0 12px;margin:0 0 .7em}summary{cursor:pointer;font-weight:700}summary:not([style]){padding:9px 0}details[open]:not([style]){padding-bottom:8px}:focus-visible{outline:3px solid var(--k);outline-offset:1px}
+.film{display:block;width:100%;max-width:640px;aspect-ratio:16/9;background:#000;color:#fff;border:0;font:800 27px Archivo,Arial,sans-serif;font-stretch:68%;cursor:pointer;margin:0 auto 1em}.film small{display:block;font-size:14px;font-weight:400;font-stretch:92%}.film:hover{background:#ffe100;color:#111}iframe{display:block;width:100%;max-width:860px;aspect-ratio:16/9;border:0;margin:0 auto 1em}video{width:100%}.lost{display:inline-block;border:1px dashed var(--soft);color:var(--soft);background:var(--bg);font-size:14px;padding:3px 8px}`;
 
 let made;
 function sheet() { if (!made) { made = new CSSStyleSheet(); made.replaceSync(BASE); } return made; }
@@ -221,13 +221,16 @@ function full(html, { link = () => null, act = () => {} } = {}) {
   root.addEventListener('error', (e) => { if (e.target.localName === 'img') e.target.replaceWith(lost(e.target)); }, true);
   return { node: host, heads: contents(page), pics };
 }
-// Text that an author coloured for some other background, and that cannot be read on this one, goes back to black or white.
+// Authors choose colours for a white page. Text that cannot be read on what is really behind it goes to black or white:
+// text they coloured for some other page, and text they did not colour on a box that they did.
 function readable(host) {
-  const rgb = (c) => (c.match(/[\d.]+/g) ?? [0, 0, 0, 0]).map(Number), lum = ([r, g, b]) => [r, g, b].map((v) => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0); let n = 0;
-  for (const x of host.shadowRoot.querySelectorAll('[style*="color"],font[color]')) {
-    if (!x.style.color && !x.getAttribute('color')) continue; let b = null;
-    for (let p = x; p && p !== host; p = p.parentElement) { const s = getComputedStyle(p); if (s.backgroundImage !== 'none') { b = 0; break; } const c = rgb(s.backgroundColor); if ((c[3] ?? 1) > .5) { b = c; break; } }
-    if (b === 0) continue; const A = lum(rgb(getComputedStyle(x).color)), B = b ? lum(b) : 1; if ((Math.max(A, B) + .05) / (Math.min(A, B) + .05) < 1.7) { x.style.color = B > .4 ? '#111' : '#fff'; n++; }
+  const rgb = (c) => (c.match(/[\d.]+/g) ?? [0, 0, 0, 0]).map(Number), lum = ([r, g, b]) => [r, g, b].map((v) => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0);
+  const paper = rgb(getComputedStyle(document.documentElement).backgroundColor), dark = lum(paper) < .2, least = dark ? 3 : 1.7; let n = 0;
+  // What is behind an element: every see-through layer down to the first solid one. A picture or a gradient counts as light, as its author saw it.
+  const behind = (x) => { const over = []; let base = paper; for (let p = x; p && p !== host; p = p.parentElement) { const s = getComputedStyle(p); if (s.backgroundImage !== 'none') { const c = rgb(s.backgroundImage.match(/rgba?\([^)]*\)/)?.[0] ?? 'rgb(255,255,255)'); if ((c[3] ?? 1) > .5) { base = c; break; } } const c = rgb(s.backgroundColor), a = c[3] ?? 1; if (a > .98) { base = c; break; } if (a > 0) over.push([c, a]); } return over.reduceRight((b, [c, a]) => b.map((v, i) => (i < 3 ? c[i] * a + v * (1 - a) : 1)), base); };
+  for (const x of host.shadowRoot.querySelectorAll('[style*="color"],[style*="background"],[bgcolor],font[color]')) {
+    if (!x.textContent.trim()) continue; const s = getComputedStyle(x), own = x.style.color || x.getAttribute('color'), boxed = s.backgroundImage !== 'none' || (rgb(s.backgroundColor)[3] ?? 1) > .1; if (!own && !(dark && boxed)) continue;
+    const A = lum(rgb(s.color)), B = lum(behind(x)); if ((Math.max(A, B) + .05) / (Math.min(A, B) + .05) < least) { x.style.color = B > .18 ? '#111' : '#fff'; n++; }
   }
   return n;
 }

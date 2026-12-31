@@ -9,7 +9,7 @@ import { comments } from './pages/comments.ts';
 import { page } from './pages/layout.ts';
 import { lists } from './pages/lists.ts';
 import { mod, Moved } from './pages/mod.ts';
-import { html } from './pages/parts.ts';
+import { html, titled } from './pages/parts.ts';
 import { publishing } from './pages/publishing.ts';
 import { reference } from './pages/reference.ts';
 import type { Services } from './services.ts';
@@ -37,5 +37,5 @@ export function createApp(s: Services): Hono<App> {
 async function say(c: Ctx, words: string, status: Refused['status'] | 500): Promise<Response> {
   if (!c.req.header('accept')?.includes('text/html')) return c.text(words, status);
   const back = status === 401 && !c.get('me') ? html`<a class="btn go" href="/sign-in?next=${encodeURIComponent(c.req.method === 'GET' ? c.req.path : '/')}">Sign in</a>` : status === 403 && words.startsWith('Confirm') ? html`<a class="btn go" href="/confirm?next=${encodeURIComponent(c.req.path)}">Confirm</a>` : html`<a href="/">Home</a>`;
-  try { return await page(c, { title: words.replace(/\.$/, ''), cls: 'reading', index: false, status, main: html`<h1 class="long">${words.replace(/\.$/, '')}</h1><p class="intro">${back}</p>` }); } catch (e) { console.error(e); return c.text(words, status); }
+  try { return await page(c, { title: words.replace(/\.$/, ''), index: false, status, main: html`${titled(words.replace(/\.$/, ''))}<div class="empty"><p>${back}</p></div>` }); } catch (e) { console.error(e); return c.text(words, status); }
 }
