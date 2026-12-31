@@ -54,6 +54,8 @@ test('retracted and blocked releases', async () => {
 test('malformed requests get the official answers', async () => {
   assert.deepEqual(await ask('ids=lanterns'), { status: 400, error: 'All requested ids are malformed.', data: { lanterns: { errorCode: 4002 } } });
   assert.deepEqual(await ask('gv=1.22.8'), { status: 400, error: 'Missing ids.' });
+  assert.deepEqual(await ask('gv=&ids=lanterns'), { status: 200, error: 'Add the game version: /moddb install lanterns 1.22.9' });
+  assert.equal((await ask('gv=&ids=lanterns@1.1.0')).data!.lanterns.fileName !== undefined, true);
   assert.equal((await ask('gv=latest&ids=lanterns')).error, 'Invalid game version.');
   assert.equal((await ask('gv=1.22.8&ids=lanterns@@,linkonly')).data!.lanterns.errorCode, 4001);
   assert.equal((await ask('gv=1.22.8&hosted-mode=1&ids=lanterns')).data!.lanterns.errorCode, 4031);

@@ -21,6 +21,12 @@ game.get('/api/v2/mods/install-information', async (c) => {
   const specs = q.ids.split(',');
   if (specs.length > MAX_IDS) return c.json({ error: `Too many ids. The limit is ${MAX_IDS}.` }, 400);
 
+  // "/moddb install lanterns" sends an empty version, and the game prints this text. It prints only "Bad Request" for a failed answer.
+  if (q.gv === '' && specs.length === 1 && !q.ids.includes('@')) {
+    const now = (await s.db.all<{ version: string; version_key: VersionKey }>('select version, version_key from game_versions order by version_key desc limit 60')).find((r) => isFinished(r.version_key));
+    return c.json({ error: `Add the game version: /moddb install ${/^[a-z0-9]{1,64}$/.test(q.ids) ? q.ids : 'modid'} ${now?.version ?? '1.22.8'}` });
+  }
+
   const data: Record<string, InstallInfo> = {}, wanted = new Map<string, VersionKey | null>();
   for (const spec of specs) {
     const at = spec.indexOf('@'), id = at < 0 ? spec : spec.slice(0, at), version = at < 0 ? '' : spec.slice(at + 1), key = version ? parseVersion(version) : null;
@@ -59,7 +65,7 @@ async function answerOurs(s: Services, wanted: Map<string, VersionKey | null>, g
   for (const [id, all] of byId) {
     const key = wanted.get(id) ?? null, status = all[0]!.status;
     if (status === 'locked') { out.set(id, { errorCode: Code.retractedForced, retractionReason: 'This mod is locked by a moderator.' }); continue; }
-    const releases = status === 'draft' || status === 'private' ? [] : all.filter((r) => r.version);
+    const releases = status === 'draft' || status === 'private' ? [] : all.filter((r) => r.version && r.file_id);
     // The newest finished release that supports this game version, or an earlier patch of the same one.
     const best = releases.filter((r) => r.fits && r.state === 'public' && isFinished(r.version_key)).sort((a, b) => compareVersions(b.version_key, a.version_key))[0];
     const pick = key ? releases.find((r) => compareVersions(r.version_key, key) === 0) : best;
