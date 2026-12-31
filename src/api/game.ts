@@ -2,8 +2,7 @@
 // The behaviour follows the game's requests and the official site's public answers. Tests: test/game.test.ts
 import { SEXUAL_MASK } from '../catalogue/ai.ts';
 import { Hono } from 'hono';
-import { type App, clientIp } from '../http.ts';
-import { sha256, hex } from '../lib/bytes.ts';
+import { type App, masked } from '../http.ts';
 import { compareVersions, isFinished, parseVersion, type VersionKey } from '../lib/version.ts';
 import type { Services } from '../services.ts';
 import { askOfficial, type InstallInfo } from './official.ts';
@@ -47,17 +46,19 @@ game.get('/api/v2/mods/install-information', async (c) => {
 });
 
 async function answerOurs(s: Services, wanted: Map<string, VersionKey | null>, gv: VersionKey | null, ignore: boolean): Promise<Map<string, InstallInfo>> {
-  const rows = await s.db.all<{ identifier: string; status: string; version: string | null; version_key: VersionKey; state: string; retraction: string | null; file_id: number; file_name: string; fits: boolean }>(`
+  const rows = await s.db.all<{ identifier: string; status: string | null; version: string | null; version_key: VersionKey; state: string; retraction: string | null; file_id: number; file_name: string; fits: boolean }>(`
     select m.identifier, p.status::text, r.version, r.version_key, r.state::text, r.retraction, f.file_id, f.file_name,
       exists (select 1 from release_game_versions g join game_versions v on v.version = g.game_version
               where g.release_id = r.release_id and v.version_key[1:2] = $2::int[] and v.version_key <= $3::int[]) as fits
-    from mod_ids m join projects p using (project_id)
+    from mod_ids m left join projects p using (project_id)
       left join releases r on r.identifier = m.identifier and r.state in ('public', 'retracted', 'blocked')
       left join release_files f on f.release_id = r.release_id and f.platform = 'any'
-    where m.identifier = any ($1::text[])`, [[...wanted.keys()], gv?.slice(0, 2) ?? [0, 0], gv ?? [0, 0, 0, 0, 0]]);
+    where m.identifier = any ($1::text[]) and (m.project_id is not null or (m.state = 'retired' and m.official_id is null))`, [[...wanted.keys()], gv?.slice(0, 2) ?? [0, 0], gv ?? [0, 0, 0, 0, 0]]);
   const byId = Map.groupBy(rows, (r) => r.identifier), out = new Map<string, InstallInfo>();
   for (const [id, all] of byId) {
     const key = wanted.get(id) ?? null, status = all[0]!.status;
+    // Deleted here, and never on the official site. Whoever uses the id there now is somebody else.
+    if (!status) { out.set(id, { errorCode: Code.notFound }); continue; }
     if (status === 'locked') { out.set(id, { errorCode: Code.retractedForced, retractionReason: 'This mod is locked by a moderator.' }); continue; }
     const releases = status === 'draft' || status === 'private' ? [] : all.filter((r) => r.version);
     // The newest finished release that supports this game version, or an earlier patch of the same one.
@@ -122,7 +123,7 @@ game.get('/download/:file/:name?', async (c) => {
   const f = Number.isSafeInteger(id) ? await s.db.one(`select f.object_key, f.file_name, r.release_id, r.state::text, p.status::text, p.project_id from release_files f join releases r using (release_id) join projects p using (project_id) where f.file_id = $1`, [id]) : undefined;
   const team = f && (f.status === 'private' || f.status === 'draft') && c.get('me') && await s.db.one(`select 1 from projects p where p.project_id = $1 and (p.owner_id = $2 or exists (select 1 from project_members m where m.project_id = $1 and m.user_id = $2 and m.accepted_at is not null))`, [f.project_id, c.get('me')!.user_id]);
   if (!f || !['public', 'retracted'].includes(f.state) || !(['published', 'unlisted', 'archived'].includes(f.status) || team)) return c.text('File not found.', 404);
-  const seen = `download:${id}:${hex(await sha256(`${clientIp(c)}|${new Date().toISOString().slice(0, 13)}`)).slice(0, 24)}`;
+  const seen = `download:${id}:${await masked(c)}`;
   if (!team && await s.cache.add(seen, 3600) === 1) { s.count(f.release_id, c.req.header('sec-fetch-mode') ? 'web' : 'game'); }
   c.header('cache-control', 'no-store');
   return c.redirect(`/${f.object_key.split('/').map(encodeURIComponent).join('/')}`);

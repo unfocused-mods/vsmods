@@ -15,7 +15,7 @@ interface Context { waitUntil(p: Promise<unknown>): void }
 interface Download { release: number; source: DownloadSource }
 interface Settings {
   HYPERDRIVE: { connectionString: string }; FILES: Bucket; DOWNLOADS: { send(m: Download): Promise<void> }; ASSETS: { fetch(url: string): Promise<Response> };
-  ORIGIN: string; SEAL_KEY: string; SIGNING_KEY: string; OFFICIAL?: string; DEV?: string; TEST_SITE?: string; TEST_PASSWORD?: string; MAX_FILE_MB?: string; EMAIL?: Sender; MAIL_KEY?: string; MAIL_FROM?: string;
+  ORIGIN: string; SEAL_KEY: string; SIGNING_KEY: string; OPERATOR?: string; OPERATOR_COUNTRY?: string; CONTACT_EMAIL?: string; OFFICIAL?: string; DEV?: string; TEST_SITE?: string; TEST_PASSWORD?: string; MAX_FILE_MB?: string; EMAIL?: Sender; MAIL_KEY?: string; MAIL_FROM?: string;
 }
 
 // Kept for as long as this copy of the Worker lives.

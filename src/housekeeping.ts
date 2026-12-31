@@ -1,13 +1,39 @@
 // What has to happen every hour: by a timer in Node, by a cron trigger on Cloudflare.
+import { KEEP } from './policy.ts';
 import type { Services } from './services.ts';
 import { syncOfficial } from './sync.ts';
 
+/** In place of the text of a comment that is gone but has replies. Never shown. */
+export const ERASED = '[deleted]';
+
 export async function hourly(s: Services): Promise<void> {
   await s.db.one('select refresh_trends()');
-  // Files that were sent and never published.
-  for (const u of await s.db.all<{ object_key: string }>("delete from uploads where created_at < now() - interval '1 day' returning object_key")) await s.files.remove(u.object_key);
   for (const table of ['email_links', 'sessions', 'passkey_challenges']) await s.db.one(`delete from ${table} where expires_at < now()`);
   await s.db.one('delete from cache where until < now()');
+  await forget(s);
+  await removeFiles(s);
   // Once a day. The official site being down is no reason to fail.
   if (await s.cache.add('sync-official', 86_000) === 1) await syncOfficial(s).catch((e: unknown) => console.error('sync', e));
+}
+
+/** How long things are kept is stated in the privacy policy. */
+async function forget({ db }: Services): Promise<void> {
+  const old = (column: string, days: number) => `${column} < now() - interval '${days} days'`;
+  await db.one(`delete from uploads where ${old('created_at', KEEP.upload)}`);  // sent and never published
+  await db.one(`delete from comments c where ${old('hidden_at', KEEP.removedComment)} and not exists (select 1 from comments k where k.parent_id = c.comment_id)`);
+  await db.one(`update comments set body_md = $1, about = '' where ${old('hidden_at', KEEP.removedComment)} and body_md <> $1`, [ERASED]);
+  await db.one(`delete from audit_log where ${old('created_at', KEEP.log)}`);
+  await db.one(`delete from reports where state <> 'open' and ${old('coalesce(resolved_at, created_at)', KEEP.closedReport)}`);
+  await db.one(`delete from notifications where ${old('created_at', KEEP.notification)}`);
+}
+
+/** Removes stored files that nothing mentions any more. The same file can belong to several mods, so each is looked up first. */
+export async function removeFiles(s: Services, most = 200): Promise<void> {
+  const l = await s.db.all<{ object_key: string; used: boolean }>(`select object_key, exists (select 1 from release_files f where f.object_key = r.object_key) or exists (select 1 from uploads u where u.object_key = r.object_key)
+      or (r.object_key like 'avatars/%' and exists (select 1 from users u where u.avatar = r.object_key))
+      or (r.object_key like 'images/%' and exists (select 1 from project_images i where i.object_key = substr(r.object_key, 8))) as used from file_removals r order by since limit $1`, [most]);
+  for (const f of l) {
+    if (!f.used) await s.files.remove(f.object_key);
+    await s.db.one('delete from file_removals where object_key = $1', [f.object_key]);
+  }
 }

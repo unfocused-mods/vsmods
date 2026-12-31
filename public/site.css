@@ -181,3 +181,13 @@ input[type=file]{font:inherit;font-size:14.5px;max-width:100%}input[type=file]::
 .lead .dl{gap:5px}.top .btn,.top summary{height:36px;box-sizing:border-box}
 input[type=file]{border:0;padding:0;height:auto;background:none}
 .scroll{overflow-x:auto;margin:0 0 14px}.api-table{border-collapse:collapse;width:100%;font-size:15px}.api-table :is(th,td){text-align:left;vertical-align:top;padding:7px 16px 7px 0;border-bottom:1px solid var(--rule)}.api-table th{border-bottom:1.5px solid var(--k);font-size:14px}.api-table td:first-child{white-space:nowrap}.api h2{overflow-wrap:anywhere}
+/* The footer, and the policy pages. */
+footer{container:foot/inline-size;border-top:0;padding-top:34px}footer nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px clamp(14px,2.4cqi,34px)}
+footer nav>div{border-top:4px solid var(--k);padding-top:9px}footer h2{color:var(--k);font-size:21px;font-stretch:72%;margin:0 0 7px}footer ul{list-style:none;margin:0;padding:0}
+footer li{font-size:15px;line-height:1.3;padding:3.5px 0;color:var(--k)}footer li a{text-decoration:none}footer>p{border-top:1px solid var(--rule);margin:24px 0 0;padding-top:10px}
+@container foot (min-width:520px){footer nav{grid-template-columns:repeat(3,minmax(0,1fr))}}@container foot (min-width:820px){footer nav{grid-template-columns:repeat(5,minmax(0,1fr))}}
+.stack{font-size:15px;margin:0 0 16px}.stack :is(td,th){padding:7px 18px 7px 0}.stack :is(td,th):last-child{padding-right:0}.stack tbody th{font-weight:600}
+.policy .sect :is(p,ul,.facts){max-width:46em}.policy .sect ul{margin:0 0 14px;padding-left:1.15em}.policy .sect li{margin:0 0 5px}.policy .sect>div:last-child>:last-child{margin-bottom:0}
+@container main (min-width:640.02px){.policy .sect{grid-template-columns:clamp(170px,20cqi,270px) minmax(0,1fr)}.policy .stack{table-layout:fixed}}
+@container main (min-width:860px){.policy .stack:has(th:nth-child(4)) th:nth-child(1){width:34%}.policy .stack:has(th:nth-child(4)) th:nth-child(3){width:17%}}
+@container main (max-width:640px){.stack,.stack tbody{display:block}.stack thead{display:none}.stack tr{display:block;border-bottom:1px solid var(--rule);padding:9px 0}.stack tr:first-child{border-top:1.5px solid var(--k)}.stack :is(td,th){display:block;border:0;padding:1px 0}.stack td[data-th]{display:grid;grid-template-columns:104px minmax(0,1fr);gap:10px}.stack td[data-th]::before{content:attr(data-th);color:var(--soft)}}

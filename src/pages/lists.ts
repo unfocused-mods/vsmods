@@ -36,7 +36,7 @@ ${heading('Categories')}<div class="cats">${cats.top.map((x) => html`<a class="c
 for (const path of Object.keys(LISTS)) lists.get(path, (c) => listing(c, path));
 lists.get('/categories/:id', async (c) => { if (!(await categories(c.get('s').db)).get(c.req.param('id'))) throw new Refused('Category not found.', 404); return listing(c, `/categories/${c.req.param('id')}`, { cat: c.req.param('id') }); });
 lists.get('/users/:handle', async (c) => {
-  const u = await c.get('s').db.one('select user_id, handle::text, display_name, avatar, bio, website from users where handle = $1 and deleted_at is null', [c.req.param('handle')]);
+  const u = await c.get('s').db.one('select user_id, handle::text, display_name, avatar, bio, website from users u where handle = $1 and (deleted_at is null or exists (select 1 from projects p where p.owner_id = u.user_id and p.status = \'published\'))', [c.req.param('handle')]);
   if (!u) throw new Refused('User not found.', 404);
   return listing(c, userUrl(u.handle), { by: u.handle, person: u });
 });

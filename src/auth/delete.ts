@@ -1,0 +1,60 @@
+// Deleting an account. The row in users stays, with nothing left in it, so that versions and log entries still point at somebody.
+import { ERASED } from '../housekeeping.ts';
+import type { Db, Services } from '../services.ts';
+
+export type Choice = 'remove' | 'keep';
+/** What becomes of one mod. "choice" is for its owner to say. */
+export type Fate = 'passes' | 'held' | 'removed' | 'choice';
+export interface Owned { id: number; name: string; slug: string; status: string; heir: number | null; heir_name: string | null; heir_handle: string | null; fate: Fate }
+
+export async function ownedMods(db: Db, user: number): Promise<Owned[]> {
+  const l = await db.all<Omit<Owned, 'fate'> & { held: boolean }>(`select p.project_id as id, p.name, p.slug::text as slug, p.status::text as status, h.user_id as heir, h.display_name as heir_name, h.handle::text as heir_handle,
+      p.status = 'locked' or exists (select 1 from releases r where r.project_id = p.project_id and r.state = 'blocked') as held
+    from projects p left join lateral (select u.user_id, u.display_name, u.handle from project_members m join users u using (user_id)
+      where m.project_id = p.project_id and m.role = 'maintainer' and m.accepted_at is not null and u.deleted_at is null and u.user_id <> p.owner_id order by m.accepted_at, u.user_id limit 1) h on true
+    where p.owner_id = $1 order by lower(p.name), p.project_id`, [user]);
+  // Somebody else's work too: it goes to them. A locked mod or a blocked version has to stay, because players who have it are warned by it. What was never public has nobody to stay for.
+  return l.map(({ held, ...m }) => ({ ...m, fate: m.heir ? 'passes' : held ? 'held' : m.status === 'private' || m.status === 'draft' ? 'removed' : 'choice' }));
+}
+
+/** Everything at once, or nothing. False when there is no such account any more. */
+export async function deleteAccount(s: Services, user: number, choice: Choice): Promise<{ email: string | null } | false> {
+  return s.db.tx(async (t) => {
+    const u = await t.one('select email::text as email from users where user_id = $1 and deleted_at is null for update', [user]); if (!u) return false;
+    const mods = await ownedMods(t, user), gone = mods.filter((m) => m.fate === 'removed' || (m.fate === 'choice' && choice === 'remove')).map((m) => m.id);
+
+    for (const m of mods.filter((x) => x.fate === 'passes')) {
+      await t.one('update projects set owner_id = $2 where project_id = $1', [m.id, m.heir]);
+      await t.one('delete from project_members where project_id = $1 and user_id = $2', [m.id, m.heir]);
+    }
+    if (gone.length) await removeMods(t, gone);
+    // Nobody is left who could take these back, so nothing may publish to the mods that stay.
+    for (const table of ['trusted_publishers', 'webhooks']) await t.one(`delete from ${table} where project_id in (select project_id from projects where owner_id = $1)`, [user]);
+
+    // Comments go. One that others replied to leaves "Comment removed." in its place.
+    const talked = (await t.all('select distinct project_id from comments where user_id = $1', [user])).map((r) => r.project_id);
+    await t.one('delete from comments c where user_id = $1 and not exists (select 1 from comments k where k.parent_id = c.comment_id and k.user_id <> $1)', [user]);
+    await t.one("update comments set body_md = $2, about = '', edited_at = null, hidden_at = coalesce(hidden_at, now()) where user_id = $1", [user, ERASED]);
+    await t.one('update projects p set comment_count = (select count(*) from comments c where c.project_id = p.project_id and c.hidden_at is null) where project_id = any ($1::bigint[])', [talked]);
+    const followed = (await t.all('select project_id from follows where user_id = $1', [user])).map((r) => r.project_id);
+    await t.one('delete from follows where user_id = $1', [user]);
+    await t.one('update projects p set follows = (select count(*) from follows f where f.project_id = p.project_id) where project_id = any ($1::bigint[])', [followed]);
+
+    for (const table of ['user_identities', 'passkeys', 'totp_factors', 'recovery_codes', 'sessions', 'passkey_challenges', 'uploads', 'project_members', 'user_preferences', 'user_blocks', 'saved_searches', 'api_tokens', 'notifications']) await t.one(`delete from ${table} where user_id = $1`, [user]);
+    if (u.email) await t.one('delete from email_links where email = $1', [u.email]);
+    await t.one("delete from audit_log where actor_id = $1 and subject = 'user'", [user]);
+    await t.one("insert into audit_log (via, action, subject, subject_id) values ('session', 'user.delete', 'user', $1)", [user]);
+    await t.one("update users set handle = 'deleted-' || user_id, display_name = 'Deleted user', email = null, email_verified = null, role = 'user', bio = '', website = '', avatar = '', deleted_at = now() where user_id = $1", [user]);
+    return { email: u.email as string | null };
+  });
+}
+
+/** Their versions, images, comments and counts go with them, and their files are queued for removal. Their ids stay closed for good. */
+async function removeMods(t: Db, ids: number[]): Promise<void> {
+  const packs = (await t.all(`select distinct x.project_id from pack_entries e join releases r on r.release_id = e.entry_release join releases x on x.release_id = e.release_id
+    where r.project_id = any ($1::bigint[]) and x.project_id <> all ($1::bigint[])`, [ids])).map((r) => r.project_id);
+  await t.one('delete from pack_entries e using releases r where r.release_id = e.entry_release and r.project_id = any ($1::bigint[])', [ids]);
+  await t.one("update mod_ids set state = 'retired', project_id = null, claimed_at = null where project_id = any ($1::bigint[])", [ids]);
+  await t.one('delete from projects where project_id = any ($1::bigint[])', [ids]);
+  await t.one('select count(refresh_labels(x)) from unnest($1::bigint[]) as x', [packs]);
+}

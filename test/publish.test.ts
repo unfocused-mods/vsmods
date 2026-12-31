@@ -22,7 +22,7 @@ const linkIn = (text: string) => /http:\/\/localhost:8787(\/sign-in\/email\/\S+)
 async function join(handle: string, { strong = true } = {}) {
   const b = site.browser(), email = `${handle}@example.org`;
   assert.equal((await b.go('/sign-in/email', { form: { email, next: '/account' } })).status, 200);
-  const link = linkIn(site.sent.at(-1)!.text), r = await b.go(link, { form: { handle } }); assert.equal(r.status, 303, await r.text()); assert.equal(r.headers.get('location'), '/account');
+  const link = linkIn(site.sent.at(-1)!.text), r = await b.go(link, { form: { handle, agree: '1' } }); assert.equal(r.status, 303, await r.text()); assert.equal(r.headers.get('location'), '/account');
   const user = (await site.db.one('select user_id from users where handle = $1', [handle]))!.user_id as number; let secret = '', code = '';
   if (strong) { assert.equal((await b.go('/account/security/app/new', { form: {} })).status, 303); secret = /<code>([A-Z2-7]{32})<\/code>/.exec(await (await b.go('/account/security')).text())![1]!; code = await codeAt(unbase32(secret), stepNow()); const on = await b.go('/account/security/app', { form: { code } }); assert.match(await on.text(), /Recovery codes/); }
   return { b, user, email, secret, code };
@@ -37,7 +37,8 @@ test('an account by email: the link works once, opening it does nothing', async 
   const b = site.browser(); await b.go('/sign-in/email', { form: { email: 'New@Example.org', next: '//evil.example' } }); const link = linkIn(site.sent.at(-1)!.text);
   assert.equal(site.sent.at(-1)!.to, 'new@example.org'); assert.match(await text(b.go(link)), /Create account/); assert.equal(b.jar.has('session'), false);
   assert.match(await text(b.go(link, { form: { handle: 'admin' } })), /not available/); assert.match(await text(b.go(link, { form: { handle: 'a b' } })), /letters/);
-  const r = await b.go(link, { form: { handle: 'newcomer' } }); assert.equal(r.headers.get('location'), '/'); assert.ok(b.jar.get('session')); assert.equal((await b.go('/account')).status, 200);
+  assert.match(await text(b.go(link, { form: { handle: 'newcomer' } })), /aged 13 or older/);
+  const r = await b.go(link, { form: { handle: 'newcomer', agree: '1' } }); assert.equal(r.headers.get('location'), '/'); assert.ok(b.jar.get('session')); assert.equal((await b.go('/account')).status, 200);
   const again = await site.browser().go(link); assert.equal(again.status, 404); assert.equal((await site.browser().go('/account')).status, 302);
   assert.equal((await b.go('/sign-out', { form: {} })).status, 303); assert.equal((await b.go('/account')).status, 302);
 });
