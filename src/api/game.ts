@@ -1,5 +1,6 @@
 // The addresses that Vintage Story itself asks for, so that a stock client or server works with modDbUrl set to this site.
 // The behaviour follows the game's requests and the official site's public answers. Tests: test/game.test.ts
+import { SEXUAL_MASK } from '../catalogue/ai.ts';
 import { Hono } from 'hono';
 import { type App, clientIp } from '../http.ts';
 import { sha256, hex } from '../lib/bytes.ts';
@@ -94,7 +95,7 @@ game.get('/api/mods', async (c) => {
   const tags = [...c.req.queries('gv[]') ?? [], ...c.req.queries('gv') ?? []].map(Number).filter((n) => Number.isInteger(n) && Math.abs(n) < 2 ** 31), line = /^v?(\d+\.\d+)/.exec(c.req.query('mv') ?? '')?.[1] ?? null;
   const by = SORTS[(c.req.query('sortBy') ?? c.req.query('orderby') ?? '').toLowerCase()] ?? 'p.trend';
   const mods = await s.db.all(`select ${MOD} from projects p join users u on u.user_id = p.owner_id
-    where p.status = 'published' and p.kind <> 'modpack' and ($1 = '' or p.search @@ websearch_to_tsquery('english', $1) or p.name_key like '%' || regexp_replace(lower($1), '[^[:alnum:]]+', '', 'g') || '%')
+    where p.status = 'published' and p.kind <> 'modpack' and p.labels & ${SEXUAL_MASK} = 0 and ($1 = '' or p.search @@ websearch_to_tsquery('english', $1) or p.name_key like '%' || regexp_replace(lower($1), '[^[:alnum:]]+', '', 'g') || '%')
       and (cardinality($2::int[]) = 0 or exists (select 1 from releases r join release_game_versions g using (release_id) join game_versions v on v.version = g.game_version
            where r.project_id = p.project_id and r.state = 'public' and v.api_id = any ($2::int[])))
       and ($3::text is null or p.game_lines @> array[$3::text])

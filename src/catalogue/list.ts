@@ -1,0 +1,115 @@
+// Lists of mods. One place builds the conditions, so that a count, a page of results and a saved search always agree.
+import type { Prefs } from '../prefs.ts';
+import type { Db } from '../services.ts';
+import { AI_PARTS, ALL_RIGHTS, FILTERS, SEXUAL_FILTER, SEXUAL_MASK } from './ai.ts';
+import { linesOf, words, type Query } from './query.ts';
+
+export interface Card {
+  id: number; slug: string; name: string; summary: string; handle: string; author: string; avatar: string; owner_id: number; category_id: string; kind: string; tags: string[];
+  downloads: number; follows: number; comments: number; updated_at: Date; published_at: Date; side: string | null; lines: string[]; labels: bigint; obsolete: boolean; obsolete_note: string; image: string | null; ids: string[];
+}
+const COLUMNS = `p.project_id as id, p.slug::text, p.name, p.summary, u.handle::text, u.display_name as author, u.avatar, p.owner_id, p.category_id, p.kind::text, p.tags, p.downloads, p.follows, p.comment_count as comments,
+  p.updated_at, p.published_at, p.side::text, p.game_lines as lines, p.labels, p.obsolete, p.obsolete_note, (select i.object_key from project_images i where i.project_id = p.project_id and i.role = 'card') as image,
+  array(select m.identifier from mod_ids m where m.project_id = p.project_id order by 1) as ids`;
+const FROM = 'from projects p join users u on u.user_id = p.owner_id';
+const asCard = (r: any): Card => ({ ...r, labels: BigInt(r.labels) });
+
+const RATE = '(p.follows + 1.0) / (p.downloads + 400)';
+const ORDER: Record<string, string> = {
+  downloads: 'p.downloads desc', trending: 'p.trend desc, p.updated_at desc', followers: 'p.follows desc', rate: `${RATE} desc`, new: 'p.published_at desc', updated: 'p.updated_at desc', comments: 'p.comment_count desc', name: 'lower(p.name)',
+};
+const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const like = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`;
+
+class Where {
+  readonly args: unknown[] = [];
+  readonly parts: string[] = ["p.status = 'published'"];
+  arg(v: unknown): string { this.args.push(v); return `$${this.args.length}`; }
+  add(sql: string): void { this.parts.push(sql); }
+  toString(): string { return this.parts.map((x) => `(${x})`).join(' and '); }
+}
+
+export function conditions(q: Query, prefs: Prefs): { where: Where; text: string } {
+  const w = new Where(), t = words(q.q), low = (l: string[]) => l.map((x) => x.toLowerCase()), lines = linesOf(q, prefs.line);
+  const tags = [...q.tag, ...t.tag], notags = [...q.notag, ...t.notag], by = low([...q.by, ...t.by]), noby = low([...q.noby, ...t.noby]);
+  if (lines.length) w.add(`p.game_lines ${q.allv ? '@>' : '&&'} ${w.arg(lines)}::text[]`);
+  if (q.cat.length) w.add(`p.category_id in (select category_id from categories where category_id = any (${w.arg(q.cat)}::text[]) or parent_id = any (${w.arg(q.cat)}::text[]))`);
+  const tagNames = (l: string[]) => `(select coalesce(array_agg(name), '{}') from tags where lower(name) = any (${w.arg(low(l))}::text[]))`;
+  if (tags.length) w.add(q.any ? `p.tags && ${tagNames(tags)}` : `p.tags @> ${tagNames(tags)} and cardinality(${tagNames(tags)}) = ${w.arg(new Set(low(tags)).size)}::int`);
+  if (notags.length) w.add(`not p.tags && ${tagNames(notags)}`);
+  const people = (l: string[]) => `(lower(u.handle::text) = any (${w.arg(l)}::text[]) or lower(u.display_name) = any (${w.arg(l)}::text[]))`;
+  if (by.length) w.add(people(by));
+  if (noby.length) w.add(`not ${people(noby)}`);
+  if (q.side.length) w.add(`p.side::text = any (${w.arg(q.side)}::text[])`);
+  if (q.kind.length) w.add(`p.kind::text = any (${w.arg(q.kind)}::text[])`);
+  for (const [k, sql] of [['min', 'p.downloads >= $'], ['max', 'p.downloads <= $'], ['followers', 'p.follows >= $'], ['comments', 'p.comment_count >= $']] as const) if (q[k]) w.add(sql.replace('$', `${w.arg(Number(q[k]))}::int`));
+  if (q.updated) w.add(`p.updated_at > now() - make_interval(days => ${w.arg(Number(q.updated))}::int)`);
+  if (q.stale) w.add(`p.updated_at < now() - make_interval(days => ${w.arg(Number(q.stale))}::int)`);
+  if (q.after) w.add(`p.published_at >= ${w.arg(q.after)}::text::date`);
+  if (q.before) w.add(`p.published_at < ${w.arg(q.before)}::text::date + 1`);
+  if (q.image) w.add("exists (select 1 from project_images i where i.project_id = p.project_id and i.role = 'card')");
+  for (const [options, v] of [...AI_PARTS.map((k) => [FILTERS[k].options, q[k]] as const), [SEXUAL_FILTER, q.sexual] as const]) {
+    const t = options.find(([k]) => k === v)?.[2];
+    if (t?.any) w.add(`p.labels & ${t.any} <> 0`);
+    if (t?.none) w.add(`p.labels & ${t.none} = 0`);
+  }
+  if (q.source) w.add(`p.source_access = ${w.arg(q.source)}::text::source_access`);
+  if (q.licence) w.add({ permissive: "p.licence_spdx ~ '^(MIT|Apache|BSD|Unlicense|MPL)'", copyleft: "p.licence_spdx ~ '^[AL]?GPL'", cc: "p.licence_spdx like 'CC%'", reserved: `p.licence_spdx = '${ALL_RIGHTS}'` }[q.licence]!);
+  if (q.obsolete === 'only') w.add('p.obsolete');
+  if (!q.all) {  // asking for an author by name beats having hidden them
+    const own = by.length ? ` or ${people(by)}` : '', mine = (sql: string) => w.add(`${sql}${own}`);
+    if (prefs.hide & ~SEXUAL_MASK) mine(`p.labels & ${prefs.hide & ~SEXUAL_MASK} = 0`);
+    if (prefs.hide & SEXUAL_MASK && !q.sexual) w.add(`p.labels & ${prefs.hide & SEXUAL_MASK} = 0`);  // only asking for it shows it
+    if (prefs.authors.length) mine(`p.owner_id <> all (${w.arg(prefs.authors)}::bigint[])`);
+    const hidden = prefs.tags.filter((x) => !low(tags).includes(x.toLowerCase()));
+    if (hidden.length) mine(`not p.tags && ${w.arg(hidden)}::text[]`);
+    if (prefs.hideObsolete && !q.obsolete) mine('not p.obsolete');
+  }
+  const everything = "(p.name || ' ' || p.summary || ' ' || u.display_name || ' ' || array_to_string(p.tags, ' '))";
+  for (const x of [...t.minus, ...q.not.split(/\s+/).filter(Boolean)]) w.add(`${everything} not ilike ${w.arg(like(x))}`);
+  for (const x of t.phrases) w.add(`${everything} ilike ${w.arg(like(x))}`);
+  return { where: w, text: t.plain.join(' ').slice(0, 120) };
+}
+
+export interface Listing { total: number; cards: Card[]; loose: boolean; where: Where }
+
+export async function list(db: Db, q: Query, prefs: Prefs, { limit = 60, offset = 0, sort = q.sort } = {}): Promise<Listing> {
+  const { where, text } = conditions(q, prefs), key = squash(text), field = q.in;
+  // Postgres wants every argument it is given to be used, so those for the order are added after the conditions and not kept with them.
+  const page = async (where: Where, order: string, more: unknown[] = []) => {
+    const n = where.args.length, rows = await db.all(`select ${COLUMNS}, count(*) over() as total ${FROM} where ${where} order by ${order.replace(/\?(\d)/g, (_, i: string) => `$${n + Number(i)}::text`)}, p.project_id desc limit ${Number(limit)} offset ${Number(offset)}`, [...where.args, ...more]);
+    const total = rows.length ? Number(rows[0]!.total) : offset ? await countWhere(db, where) : 0;
+    return { total, cards: rows.map(asCard), where };
+  };
+  if (!text) return { ...await page(where, ORDER[sort || 'downloads']!), loose: false };
+
+  // Exact name, start of a name, inside a name, then the words anywhere. Popular ones first among equals.
+  where.add(field === 'author' ? `(u.display_name ilike ${where.arg(like(text))} or u.handle::text ilike ${where.arg(like(text))})`
+    : field === 'name' ? `p.name_key like ${where.arg(like(key))}` : field === 'summary' ? `p.summary ilike ${where.arg(like(text))}`
+      : `(p.search @@ websearch_to_tsquery('english', ${where.arg(text)}) or p.search @@ websearch_to_tsquery('simple', ${where.arg(text)})${key ? ` or p.name_key like ${where.arg(like(key))}` : ''} or exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = ${where.arg(text.toLowerCase())}))`);
+  const exact = sort ? await page(where, ORDER[sort]!) : await page(where, `(case when p.name_key = ?1 then 90 when p.name_key like ?1 || '%' then 40 when p.name_key like '%' || ?1 || '%' then 25 else 0 end
+    + ts_rank(p.search, websearch_to_tsquery('english', ?2)) * 20 + ln(p.downloads + 10)) desc`, [key, text]);
+  if (exact.total || field || key.length < 3) return { ...exact, loose: false };
+
+  // Nothing: allow for a slip of the keyboard.
+  const near = conditions(q, prefs).where;
+  near.add(`(p.name % ${near.arg(text)}::text or p.name_key % ${near.arg(key)}::text)`);
+  return { ...sort ? await page(near, ORDER[sort]!) : await page(near, 'greatest(similarity(p.name, ?2), similarity(p.name_key, ?1)) desc', [key, text]), loose: true };
+}
+
+const countWhere = async (db: Db, where: Where): Promise<number> => Number((await db.one(`select count(*) as n ${FROM} where ${where}`, where.args))!.n);
+export const count = async (db: Db, q: Query, prefs: Prefs): Promise<number> => (await list(db, q, prefs, { limit: 1 })).total;
+
+/** How many of these have each tag, side and category. */
+export async function tallies(db: Db, where: Where): Promise<{ tags: [string, number][]; sides: Map<string, number>; categories: Map<string, number> }> {
+  const rows = await db.all<{ kind: string; k: string; n: number }>(`with x as materialized (select p.tags, p.side, p.category_id ${FROM} where ${where})
+    (select 'tag' as kind, t as k, count(*)::int as n from x, unnest(x.tags) t group by t order by n desc, t limit 200)
+    union all select 'side', side::text, count(*)::int from x where side is not null group by side
+    union all select 'cat', category_id, count(*)::int from x group by category_id`, where.args);
+  const of = (kind: string) => rows.filter((r) => r.kind === kind).map((r): [string, number] => [r.k, Number(r.n)]);
+  return { tags: of('tag'), sides: new Map(of('side')), categories: new Map(of('cat')) };
+}
+
+export async function cardsById(db: Db, ids: number[], order = 'p.updated_at desc'): Promise<Card[]> {
+  return (await db.all(`select ${COLUMNS} ${FROM} where p.project_id = any ($1::bigint[]) and p.status in ('published', 'unlisted', 'archived') order by ${order}`, [ids])).map(asCard);
+}

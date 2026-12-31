@@ -45,6 +45,8 @@ export interface Services {
   cache: Cache;
   mail: Mail;
   fetch: typeof fetch;
+  /** The drawings in public/art, by name. Empty where there are none. */
+  art: Set<string>;
   /** One download. Written to the database in batches. */
   count(release: number, source: DownloadSource): void;
 }

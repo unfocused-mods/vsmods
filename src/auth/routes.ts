@@ -1,0 +1,122 @@
+// Signing in and out, and the security page. No passwords: a passkey, or a link sent by email with a two-factor code if there is one.
+import { Hono } from 'hono';
+import { deleteCookie, setCookie } from 'hono/cookie';
+import { renderSVG } from 'uqr';
+import { clientIp, confirmed, cookieName, limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
+import { newSecret, sha256 } from '../lib/bytes.ts';
+import { accountNav, page, viewOf } from '../pages/layout.ts';
+import { ago, html, raw, section, things, type Part } from '../pages/parts.ts';
+import { savePrefs } from '../prefs.ts';
+import { offerRegistration, offerSignIn, register, signInWith } from './passkey.ts';
+import { confirmSession, deviceName, endSession, startSession } from './session.ts';
+import { checkTotp, newRecoveryCodes, newTotp, pendingTotp, useRecoveryCode } from './totp.ts';
+
+export const auth = new Hono<App>();
+/** Only an address on this site. "//evil.example" and "/\evil.example" are addresses on another. */
+export const nextPath = (v: unknown): string => { const p = String(v ?? ''); return /^\/(?![/\\])[^\s\\]*$/.test(p) && p.length < 1000 ? p : '/'; };
+const field = (f: FormData, k: string, max = 200) => String(f.get(k) ?? '').trim().slice(0, max);
+
+async function begin(c: Ctx, user: number, strong: boolean): Promise<void> {
+  const s = c.get('s'), { token, maxAge } = await startSession(s, user, c.req.header('user-agent') ?? '', strong);
+  setCookie(c, cookieName(s), token, { path: '/', httpOnly: true, sameSite: 'Lax', secure: s.config.origin.startsWith('https:'), maxAge });
+  // Choices made before signing in are kept, unless the account has its own.
+  const cookie = c.get('prefs'), has = await s.db.one('select 1 from user_preferences where user_id = $1', [user]);
+  if (!has && c.req.header('cookie')?.includes('prefs=')) await savePrefs(s, { user_id: user } as any, cookie);
+  deleteCookie(c, 'prefs', { path: '/' });
+}
+
+auth.get('/sign-in', async (c) => {
+  const next = nextPath(c.req.query('next')); if (c.get('me')) return c.redirect(next);
+  return page(c, { title: 'Sign in', cls: 'reading narrow', index: false, scripts: ['/passkey.js'], main: html`<h1>Sign in</h1>
+${section('Passkey', html`<p><button class="btn go" type="button" data-passkey="sign-in" data-next="${next}">Use a passkey</button></p>`)}
+${section('Email', html`<form method="post" action="/sign-in/email"><input type="hidden" name="next" value="${next}"><label class="line"><span>Email</span><input type="email" name="email" required autocomplete="email" maxlength="200"></label><p><button class="btn go">Send link</button></p></form>`, 'New here? This creates an account.')}` });
+});
+auth.post('/sign-in/email', async (c) => {
+  const s = c.get('s'), f = await c.req.formData(), email = field(f, 'email').toLowerCase(), next = nextPath(f.get('next'));
+  if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email)) throw new Refused('That is not an email address.');
+  await limit(c, 'email', 10, 3600, clientIp(c));
+  const n = await s.db.one("select count(*)::int as n from email_links where email = $1 and created_at > now() - interval '1 hour'", [email]); if (n!.n >= 5) throw new Refused('Too many links sent. Try again in an hour.', 429);
+  const { secret, hash } = await newSecret(), url = `${s.config.origin}/sign-in/email/${secret}`;
+  await s.db.one("insert into email_links (token_hash, email, next_path, expires_at) values ($1, $2, $3, now() + interval '20 minutes')", [hash, email, next]);
+  await s.mail.send(email, 'Sign in to vsmods', `Sign in to vsmods:\n\n${url}\n\nThe link works once, for 20 minutes. Requested from ${deviceName(c.req.header('user-agent') ?? '')}.\nIf that was not you, ignore this email.`);
+  return page(c, { title: 'Check your email', cls: 'reading narrow', index: false, main: html`<h1>Check your email</h1><p class="intro">Link sent to ${email}. It works once, for 20 minutes.</p>${s.config.dev && html`<p class="ask">Development: <a href="${url}">open the link</a></p>`}` });
+});
+const linkFor = async (c: Ctx) => {
+  const l = await c.get('s').db.one('select l.email::text, l.next_path, u.user_id, t.confirmed_at is not null as two from email_links l left join users u on u.email = l.email and u.deleted_at is null left join totp_factors t on t.user_id = u.user_id where l.token_hash = $1 and l.used_at is null and l.expires_at > now()', [await sha256(c.req.param('token') ?? '')]);
+  if (!l) throw new Refused('This link has expired or has been used. Ask for a new one.', 404); return l;
+};
+// Mail scanners open links, so opening one does nothing. The button signs in.
+auth.get('/sign-in/email/:token', async (c) => {
+  const l = await linkFor(c); c.header('referrer-policy', 'no-referrer');
+  return page(c, { title: l.user_id ? 'Sign in' : 'Create account', cls: 'reading narrow', index: false, main: html`<h1>${l.user_id ? 'Sign in' : 'Create account'}</h1><form method="post">${section('Email', html`<p>${l.email}</p>`)}${!l.user_id && section('Username', html`<label class="line"><span>Username</span><input name="handle" required minlength="2" maxlength="32" pattern="[A-Za-z0-9_\\-]+" autocomplete="username"></label>`, 'Letters, digits, _ and -.')}${l.two && section('Two-factor code', html`<label class="line"><span>Code</span><input name="code" required maxlength="24" autocomplete="one-time-code"></label>`, 'From your app, or a recovery code.')}<p class="act publish"><button class="btn go">${l.user_id ? 'Sign in' : 'Create account'}</button></p></form>` });
+});
+const RESERVED = /^(admin|administrator|moderator|mod|mods|vsmods|anego|anegostudios|vintagestory|official|support|staff|system|root|api|null|undefined)$/i;
+auth.post('/sign-in/email/:token', async (c) => {
+  const s = c.get('s'), l = await linkFor(c), f = await c.req.formData();
+  await limit(c, 'link', 20, 600, `${l.email}`);
+  if (l.two) { const code = field(f, 'code', 40); if (!await checkTotp(s, l.user_id, code.replace(/\s/g, '')) && !await useRecoveryCode(s.db, l.user_id, code)) throw new Refused('Wrong code.', 401); }
+  const handle = field(f, 'handle', 40);
+  if (!l.user_id) { if (!/^[A-Za-z0-9_-]{2,32}$/.test(handle)) throw new Refused('A username is 2 to 32 letters, digits, _ and -.'); if (RESERVED.test(handle)) throw new Refused('That username is not available.', 409); }
+  const user = await s.db.tx(async (t) => {
+    if (!await t.one('update email_links set used_at = now() where token_hash = $1 and used_at is null returning 1', [await sha256(c.req.param('token'))])) throw new Refused('This link has been used.', 404);
+    if (l.user_id) { await t.one('update users set email_verified = coalesce(email_verified, now()) where user_id = $1', [l.user_id]); return l.user_id as number; }
+    const u = await t.one('insert into users (handle, display_name, email, email_verified) values ($1::text, $1::text, $2, now()) on conflict do nothing returning user_id', [handle, l.email]);
+    if (!u) throw new Refused('That username is taken.', 409); return u.user_id as number;
+  });
+  await begin(c, user, l.two);
+  return c.redirect(nextPath(l.next_path), 303);
+});
+auth.post('/sign-in/passkey/options', async (c) => { await limit(c, 'passkey', 60, 600, clientIp(c)); return c.json(await offerSignIn(c.get('s')) as object); });
+auth.post('/sign-in/passkey', async (c) => {
+  const s = c.get('s'), me = c.get('me'), user = await signInWith(s, await c.req.json());
+  if (me) { if (user !== me.user_id) throw new Refused('That passkey belongs to another account.', 403); await confirmSession(s, me.session_id); } else await begin(c, user, true);
+  return c.json({ ok: true });
+});
+auth.post('/sign-out', async (c) => { const me = c.get('me'), s = c.get('s'); if (me) await endSession(s, me.user_id, me.session_id); deleteCookie(c, cookieName(s), { path: '/', secure: s.config.origin.startsWith('https:') }); return c.redirect('/', 303); });
+
+// ---- confirming it is you, before something that matters
+auth.get('/confirm', async (c) => {
+  const me = signedIn(c), next = nextPath(c.req.query('next')), h = await c.get('s').db.one('select exists (select 1 from passkeys where user_id = $1) as passkey, exists (select 1 from totp_factors where user_id = $1 and confirmed_at is not null) as app', [me.user_id]);
+  if (!h!.passkey && !h!.app) return page(c, { title: 'Confirm', cls: 'reading narrow', index: false, main: html`<h1>Add a passkey</h1><p class="intro">Publishing, tokens and transfers need a passkey or two-factor authentication.</p><p><a class="btn go" href="/account/security">Security</a></p>` });
+  return page(c, { title: 'Confirm', cls: 'reading narrow', index: false, scripts: ['/passkey.js'], main: html`<h1>Confirm it is you</h1>${h!.passkey && section('Passkey', html`<p><button class="btn go" type="button" data-passkey="sign-in" data-next="${next}">Use a passkey</button></p>`)}${h!.app && section('Two-factor code', html`<form method="post"><input type="hidden" name="next" value="${next}"><label class="line"><span>Code</span><input name="code" required maxlength="24" autocomplete="one-time-code"></label><p><button class="btn go">Confirm</button></p></form>`)}` });
+});
+auth.post('/confirm', async (c) => {
+  const me = signedIn(c), s = c.get('s'), f = await c.req.formData(), code = field(f, 'code', 40); await limit(c, 'code', 10, 600);
+  if (!await checkTotp(s, me.user_id, code.replace(/\s/g, '')) && !await useRecoveryCode(s.db, me.user_id, code)) throw new Refused('Wrong code.', 401);
+  await confirmSession(s, me.session_id); return c.redirect(nextPath(f.get('next')), 303);
+});
+
+// ---- the security page
+/** The first passkey or app can be added by whoever has the session. After that, changes need one of those already there. */
+async function mayChange(c: Ctx) { const me = signedIn(c), h = await c.get('s').db.one('select 1 from passkeys where user_id = $1 union all select 1 from totp_factors where user_id = $1 and confirmed_at is not null limit 1', [me.user_id]); return h ? confirmed(c) : me; }
+const post = (action: string, label: string, name = '', value: Part = '', cls = 'link') => html`<form method="post" action="${action}">${name && html`<input type="hidden" name="${name}" value="${value}">`}<button class="${cls}">${label}</button></form>`;
+
+async function security(c: Ctx, codes: string[] = []): Promise<Response> {
+  const me = signedIn(c), s = c.get('s'), v = await viewOf(c), [keys, app, left, sessions, secret] = await Promise.all([
+    s.db.all("select encode(credential_id, 'hex') as id, label, created_at, last_used_at from passkeys where user_id = $1 order by created_at", [me.user_id]), s.db.one('select confirmed_at from totp_factors where user_id = $1 and confirmed_at is not null', [me.user_id]),
+    s.db.one('select count(*) filter (where used_at is null)::int as n from recovery_codes where user_id = $1', [me.user_id]), s.db.all('select session_id, label, created_at from sessions where user_id = $1 and expires_at > now() order by created_at desc', [me.user_id]), pendingTotp(s, me.user_id)]);
+  const uri = secret && `otpauth://totp/vsmods:${encodeURIComponent(me.handle)}?secret=${secret}&issuer=vsmods`;
+  return page(c, { v, title: 'Security', cls: 'reading narrow', index: false, side: accountNav(c, v), scripts: ['/passkey.js'], main: html`<h1>Security</h1>
+${codes.length > 0 && html`<section class="ask"><h2>Recovery codes</h2><p>Each works once. They are not shown again.</p><pre>${codes.join('\n')}</pre></section>`}
+${section('Passkeys', html`${keys.length ? things(keys.map((k) => ({ title: k.label || 'Passkey', note: `Added ${ago(k.created_at).toLowerCase()}. ${k.last_used_at ? `Last used ${ago(k.last_used_at).toLowerCase()}.` : 'Not used yet.'}`, action: post('/account/security/passkey/remove', 'Remove', 'id', k.id) }))) : html`<p>None.</p>`}<p><button class="btn" type="button" data-passkey="add">Add passkey</button></p>`, 'Required to publish, create tokens or transfer a mod. Two-factor authentication also counts.')}
+${section('Two-factor authentication', app ? things([{ title: 'Authenticator app', note: 'On', action: post('/account/security/app/remove', 'Turn off') }, { title: 'Recovery codes', note: `${left!.n} of 10 left`, action: post('/account/security/codes', 'Regenerate') }])
+    : uri ? html`<div class="setup">${raw(renderSVG(uri, { border: 2 }))}<div><p>Scan this with an authenticator app, or enter the key:</p><p class="cmd"><code>${secret}</code></p><form method="post" action="/account/security/app"><label class="line"><span>Code</span><input name="code" required inputmode="numeric" maxlength="7" autocomplete="one-time-code"></label><p><button class="btn go">Turn on</button></p></form></div></div>` : html`<p>Off.</p>${post('/account/security/app/new', 'Set up', '', '', 'btn')}`)}
+${section('Email', html`<p>${me.email}</p>`)}
+${section('Sessions', things(sessions.map((x) => ({ title: x.label, note: Number(x.session_id) === me.session_id ? 'This device' : `Signed in ${ago(x.created_at).toLowerCase()}`, action: Number(x.session_id) !== me.session_id && post('/account/security/session/end', 'Sign out', 'id', x.session_id) }))))}` });
+}
+auth.get('/account/security', (c) => security(c));
+auth.post('/account/security/passkey/options', async (c) => c.json(await offerRegistration(c.get('s'), await mayChange(c)) as object));
+auth.post('/account/security/passkey', async (c) => {
+  const me = await mayChange(c), s = c.get('s'); await register(s, me, await c.req.json(), deviceName(c.req.header('user-agent') ?? '')); await confirmSession(s, me.session_id); await note(c, me.user_id, 'passkey.add'); return c.json({ ok: true });
+});
+auth.post('/account/security/passkey/remove', async (c) => { const me = confirmed(c), id = field(await c.req.formData(), 'id', 3000); if (!/^([\da-f]{2})+$/.test(id)) throw new Refused('Passkey not found.', 404); await c.get('s').db.one("delete from passkeys where user_id = $1 and credential_id = decode($2, 'hex')", [me.user_id, id]); await note(c, me.user_id, 'passkey.remove'); return c.redirect('/account/security', 303); });
+auth.post('/account/security/app/new', async (c) => { const me = await mayChange(c); await newTotp(c.get('s'), me.user_id).catch(() => { throw new Refused('Two-factor authentication is already on.', 409); }); return c.redirect('/account/security', 303); });
+auth.post('/account/security/app', async (c) => {
+  const me = await mayChange(c), s = c.get('s'); await limit(c, 'code', 10, 600);
+  if (!await pendingTotp(s, me.user_id) || !await checkTotp(s, me.user_id, field(await c.req.formData(), 'code', 10).replace(/\s/g, ''), true)) throw new Refused('Wrong code.', 401);
+  await confirmSession(s, me.session_id); await note(c, me.user_id, 'totp.on'); return security(c, await newRecoveryCodes(s.db, me.user_id));
+});
+auth.post('/account/security/app/remove', async (c) => { const me = confirmed(c), db = c.get('s').db; await db.one('delete from totp_factors where user_id = $1', [me.user_id]); await db.one('delete from recovery_codes where user_id = $1', [me.user_id]); await note(c, me.user_id, 'totp.off'); return c.redirect('/account/security', 303); });
+auth.post('/account/security/codes', async (c) => { const me = confirmed(c), codes = await newRecoveryCodes(c.get('s').db, me.user_id); await note(c, me.user_id, 'recovery.new'); return security(c, codes); });
+auth.post('/account/security/session/end', async (c) => { const me = signedIn(c), id = Number(field(await c.req.formData(), 'id')); if (Number.isSafeInteger(id)) await endSession(c.get('s'), me.user_id, id); return c.redirect('/account/security', 303); });
+const note = (c: Ctx, user: number, action: string) => c.get('s').db.one("insert into audit_log (actor_id, via, action, subject, subject_id) values ($1, 'session', $2, 'user', $1)", [user, action]);

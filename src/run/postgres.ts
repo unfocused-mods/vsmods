@@ -2,13 +2,13 @@
 import postgres from 'postgres';
 import type { Db, Row } from '../services.ts';
 
-export function openPostgres(url: string, max = 10): { db: Db; close(): Promise<void> } {
+export function openPostgres(url: string, max = 10): { db: Db; exec(script: string): Promise<unknown>; close(): Promise<void> } {
   const sql = postgres(url, {
     max,
     onnotice: () => {},
     types: { int8: { to: 20, from: [20], serialize: (v: unknown) => String(v), parse: (v: string) => { const n = Number(v); return Number.isSafeInteger(n) ? n : BigInt(v); } } },
   });
-  return { db: wrap(sql), close: () => sql.end({ timeout: 5 }) };
+  return { db: wrap(sql), exec: (script) => sql.unsafe(script).simple(), close: () => sql.end({ timeout: 5 }) };
 }
 
 function wrap(on: postgres.Sql<any> | postgres.TransactionSql<any>): Db {

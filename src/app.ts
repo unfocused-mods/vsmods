@@ -1,6 +1,14 @@
 import { Hono } from 'hono';
 import { game } from './api/game.ts';
-import { headers, Refused, sameSite, whoIsAsking, type App } from './http.ts';
+import { auth } from './auth/routes.ts';
+import { headers, Refused, sameSite, whoIsAsking, type App, type Ctx } from './http.ts';
+import { account } from './pages/account.ts';
+import { comments } from './pages/comments.ts';
+import { page } from './pages/layout.ts';
+import { lists } from './pages/lists.ts';
+import { mod, Moved } from './pages/mod.ts';
+import { html } from './pages/parts.ts';
+import { publishing } from './pages/publishing.ts';
 import type { Services } from './services.ts';
 
 export function createApp(s: Services): Hono<App> {
@@ -8,11 +16,20 @@ export function createApp(s: Services): Hono<App> {
   app.use(async (c, next) => { c.set('s', s); c.set('me', null); return next(); });
   app.use(headers, sameSite, whoIsAsking);
   app.route('/', game);
-  app.notFound((c) => c.text('Page not found.', 404));
+  for (const part of [lists, mod, comments, publishing, account, auth]) app.route('/', part);
+  app.notFound((c) => say(c, 'Page not found.', 404));
   app.onError((e, c) => {
-    if (e instanceof Refused) return c.text(e.message, e.status);
+    if (e instanceof Moved) return c.redirect(e.to, 301);
+    if (e instanceof Refused) return say(c, e.message, e.status);
     console.error(e);
-    return c.text('Something went wrong.', 500);
+    return say(c, 'Something went wrong.', 500);
   });
   return app;
+}
+
+/** The same words for a person, as a page, and for a script, as text. */
+async function say(c: Ctx, words: string, status: Refused['status'] | 500): Promise<Response> {
+  if (!c.req.header('accept')?.includes('text/html')) return c.text(words, status);
+  const back = status === 401 && !c.get('me') ? html`<a class="btn go" href="/sign-in?next=${encodeURIComponent(c.req.method === 'GET' ? c.req.path : '/')}">Sign in</a>` : status === 403 && words.startsWith('Confirm') ? html`<a class="btn go" href="/confirm?next=${encodeURIComponent(c.req.path)}">Confirm</a>` : html`<a href="/">Home</a>`;
+  try { return await page(c, { title: words.replace(/\.$/, ''), cls: 'reading', index: false, status, main: html`<h1 class="long">${words.replace(/\.$/, '')}</h1><p class="intro">${back}</p>` }); } catch (e) { console.error(e); return c.text(words, status); }
 }

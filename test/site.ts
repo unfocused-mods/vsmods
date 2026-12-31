@@ -38,6 +38,7 @@ export async function makeSite(official: (url: URL) => Response | Promise<Respon
     mail: { send: async (to, subject, text) => { sent.push({ to, subject, text }); } },
     fetch: (async (url: string) => { asked.push(new URL(url)); return official(new URL(url)); }) as typeof fetch,
     count: (r, source) => counter.add(r, source),
+    art: new Set(['chest', 'lantern']),
   };
   const app = createApp(s);
   return {
@@ -73,7 +74,7 @@ export async function addMod(site: Site, id: string, o: { versions?: { v: string
   await db.one('insert into mod_ids (identifier, state, project_id) values ($1, \'claimed\', $2) on conflict (identifier) do update set state = \'claimed\', project_id = excluded.project_id', [id, p]);
   const files: Record<string, number> = {};
   for (const x of o.versions ?? [{ v: '1.0.0', games: ['1.22.8'] }]) {
-    const r = (await db.one('insert into releases (project_id, identifier, version, version_key) values ($1, $2, $3, $4) returning release_id', [p, id, x.v, parseVersion(x.v)]))!.release_id;
+    const r = (await db.one('insert into releases (project_id, identifier, version, version_key, sexual_content) values ($1, $2, $3, $4, \'{none}\') returning release_id', [p, id, x.v, parseVersion(x.v)]))!.release_id;
     files[x.v] = (await db.one('insert into release_files (release_id, file_name, object_key, size_bytes, sha256, signature) values ($1, $2, $3, 10, $4, $4) returning file_id', [r, `${id}_${x.v}.zip`, `files/${id}/${x.v}.zip`, new Uint8Array(32).fill(1)]))!.file_id;
     for (const g of x.games) {
       await db.one('insert into game_versions (version, version_key, stable) values ($1, $2, $3) on conflict do nothing', [g, parseVersion(g), !g.includes('-')]);

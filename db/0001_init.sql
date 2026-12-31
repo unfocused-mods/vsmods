@@ -254,6 +254,8 @@ create table releases (
   source_ref   text,                                 -- the commit it was built from
   downloads    bigint not null default 0,
   compiled_code boolean,                             -- set by the scan: does the package hold a .dll
+  -- What the mod, its page and its images hold. Null until answered, and a release cannot go public without an answer.
+  sexual_content text[] check (sexual_content is null or sexual_content = '{none}' or (cardinality(sexual_content) > 0 and sexual_content <@ '{sexual,kink}')),
   published_by bigint references users,
   published_via text not null default 'web' check (published_via in ('web', 'token', 'oidc')),
   created_at   timestamptz not null default now(),
@@ -373,7 +375,7 @@ create table ai_answers (
   constraint text_has_no_tools check (category <> 'text' or 'llm_tools' <> all (methods))
 );
 
--- ---------------------------------------------------------------- labels: AI and source, one bit an answer
+-- ---------------------------------------------------------------- labels: AI, source and content, one bit an answer
 
 -- A person's preferences are two masks, and the filter is one comparison. A new thing to filter on is a new bit.
 create table label_bits (
@@ -393,12 +395,14 @@ insert into label_bits (bit, category, method, place) values
   (26, 'audio', 'llm_tools', 'music'), (27, 'audio', 'llm_tools', 'sound_effects'),
   (32, 'provider', 'anthropic', ''), (33, 'provider', 'openai', ''), (34, 'provider', 'google', ''),
   (35, 'provider', 'mistral', ''), (36, 'provider', 'xai', ''), (37, 'provider', 'other', ''),
-  (41, 'source', 'closed', '');
+  (41, 'source', 'closed', ''),
+  (44, 'content', 'sexual', ''), (45, 'content', 'kink', '');
 
-create function ai_labels_of(r bigint) returns bigint language sql stable as $$
+create function release_labels(r bigint) returns bigint language sql stable as $$
   select coalesce((
     select bit_or(1::bigint << b.bit) from label_bits b
     where (b.category = 'code' and b.method = (select d.code::text from ai_disclosures d where d.release_id = r))
+       or (b.category = 'content' and b.method = any (select unnest(x.sexual_content) from releases x where x.release_id = r))
        or (b.category = 'provider' and b.method in
             (select unnest(d.providers)::text from ai_disclosures d where d.release_id = r))
        or exists (select 1 from ai_answers a where a.release_id = r and a.category = b.category
@@ -412,9 +416,9 @@ $$;
 -- A pack carries every label of what it installs.
 create function project_labels(p bigint) returns bigint language sql stable as $$
   select source_labels(pr.kind, pr.source_access)
-       | ai_labels_of(pr.current_release)
+       | release_labels(pr.current_release)
        | case when pr.kind <> 'modpack' then 0::bigint else coalesce((
-           select bit_or(ai_labels_of(e.entry_release) | source_labels(ep.kind, ep.source_access))
+           select bit_or(release_labels(e.entry_release) | source_labels(ep.kind, ep.source_access))
            from pack_entries e join releases er on er.release_id = e.entry_release
                                join projects ep on ep.project_id = er.project_id
            where e.release_id = pr.current_release), 0) end
@@ -451,6 +455,7 @@ begin
   select string_agg(q.category || ': ' || q.place, ', ' order by q.category, q.place) into missing from ai_questions q
     where not exists (select 1 from ai_answers a where a.release_id = r and a.category = q.category and a.place = q.place);
   if missing is not null then raise exception 'AI questions without an answer: %', missing; end if;
+  if (select sexual_content from releases where release_id = r) is null then raise exception 'sexual content has no answer'; end if;
   if k <> 'modpack' and src is null then raise exception 'source is missing: public, in the download or closed'; end if;
   used := d.code <> 'none' or exists (select 1 from ai_answers a where a.release_id = r and a.methods <> '{none}');
   if used and cardinality(d.providers) = 0 then raise exception 'name the AI providers used'; end if;
@@ -489,7 +494,7 @@ end $$;
 
 create table user_preferences (
   user_id        bigint primary key references users on delete cascade,
-  hide_mask      bigint not null default 0,          -- label_bits never shown in lists or search
+  hide_mask      bigint not null default (3::bigint << 44),  -- label_bits never shown in lists or search. Sexual content and kink to begin with
   warn_mask      bigint not null default 0,          -- shown with a label, asks before installing
   apply_in_game  boolean not null default true,
   game_line      text not null default '',           -- '' for any

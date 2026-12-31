@@ -1,5 +1,6 @@
 // What a person wants to see. Kept on the account, or in a cookie for somebody who has not signed in.
 import type { Me } from './auth/session.ts';
+import { SEXUAL_MASK } from './catalogue/ai.ts';
 import type { Services } from './services.ts';
 
 export interface Prefs {
@@ -13,7 +14,7 @@ export interface Prefs {
   authors: number[];        // hidden
   commenters: number[];     // hidden
 }
-const NONE: Prefs = { hide: 0n, warn: 0n, line: '', hideObsolete: true, view: 'list', layout: 'original', tags: [], authors: [], commenters: [] };
+const NONE: Prefs = { hide: SEXUAL_MASK, warn: 0n, line: '', hideObsolete: true, view: 'list', layout: 'original', tags: [], authors: [], commenters: [] };
 const ALL_BITS = (1n << 63n) - 1n;
 
 export async function readPrefs(s: Services, me: Me | null, cookie: string | undefined): Promise<Prefs> {
@@ -45,7 +46,7 @@ function fromCookie(text: string | undefined): Prefs {
   try {
     const j = JSON.parse(text), mask = (v: unknown) => (typeof v === 'string' && /^\d{1,19}$/.test(v) ? BigInt(v) & ALL_BITS : 0n), ids = (v: unknown) => (Array.isArray(v) ? v.filter((x) => Number.isSafeInteger(x)).slice(0, 80) : []);
     return {
-      hide: mask(j.h), warn: mask(j.w), line: /^\d{1,3}\.\d{1,3}$/.test(j.l) ? j.l : '', hideObsolete: j.o !== 0, view: j.v === 'grid' ? 'grid' : 'list', layout: j.b === 'plain' ? 'plain' : 'original',
+      hide: typeof j.h === 'string' ? mask(j.h) : SEXUAL_MASK, warn: mask(j.w), line: /^\d{1,3}\.\d{1,3}$/.test(j.l) ? j.l : '', hideObsolete: j.o !== 0, view: j.v === 'grid' ? 'grid' : 'list', layout: j.b === 'plain' ? 'plain' : 'original',
       tags: Array.isArray(j.t) ? j.t.filter((x: unknown) => typeof x === 'string').slice(0, 40) : [], authors: ids(j.a), commenters: ids(j.c),
     };
   } catch { return NONE; }
