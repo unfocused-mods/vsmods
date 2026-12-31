@@ -42,6 +42,8 @@ async function services(env: Settings, ctx: Context): Promise<{ s: Services; clo
 
 export default {
   async fetch(req: Request, env: Settings, ctx: Context): Promise<Response> {
+    // Before anything is asked or answered: a browser sends the test site's password along with whatever it asks for.
+    if (req.url.startsWith('http:') && env.ORIGIN.startsWith('https:')) return Response.redirect(`https:${req.url.slice(5)}`, 308);
     const { s, close } = await services(env, ctx);
     try { return await createApp(s).fetch(req, { ip: req.headers.get('cf-connecting-ip') ?? '' }, ctx as never); } finally { ctx.waitUntil(close()); }
   },

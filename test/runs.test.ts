@@ -23,6 +23,12 @@ test('the hourly work runs, and removes what is old', async () => {
   await sharedCache(site.db).put('old', 1, 0); const { user_id } = (await site.db.one("select user_id from users where handle = 'guesser'"))!; assert.ok(user_id);
   await hourly(site.s); assert.equal((await site.db.one("select count(*)::int as n from cache where key = 'old'"))!.n, 0);
 });
+test('on Cloudflare, plain http is sent to https before anything else', async () => {
+  const { default: worker } = await import('../src/worker.ts'), ask = (url: string) => worker.fetch(new Request(url, { method: 'POST' }), { ORIGIN: 'https://test.example' } as never, { waitUntil: () => {} });
+  const r = await ask('http://test.example/mods?q=a%20b');
+  assert.equal(r.status, 308); assert.equal(r.headers.get('location'), 'https://test.example/mods?q=a%20b');
+});
+
 test('a test site asks for its password, and stays out of search engines', async () => {
   const { createApp } = await import('../src/app.ts'), { readConfig, newKeys } = await import('../src/config.ts'), env = { ORIGIN: 'https://test.example', TEST_SITE: '1', ...await newKeys() };
   await assert.rejects(readConfig(env), /TEST_PASSWORD is not set/);
