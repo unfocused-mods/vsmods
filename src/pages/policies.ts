@@ -130,7 +130,7 @@ part('report', 'Report infringement', html`<p>The owner of the copyright, or som
 part('after', 'After a report', list(['Receipt is confirmed.', 'If the report is justified, the copy is removed or closed to the public without delay.', 'Its author is told by email what was removed and why, with the content of the report.', 'You are told the decision and the reasons.'])),
 part('objection', 'Object to a removal', html`<p>Write to ${email(c)}:</p>${list(['What was removed, and its address.', 'Why you may publish it: your own work, permission, a licence, or an exception in the law.', 'Proof, where there is any.', 'Your name and email address.'])}<p>The person who reported it is told. If the objection is justified, the content is restored. A court can decide what vsmods cannot.</p>`),
 part('repeat', 'Repeated infringement', html`<p>The account is closed.</p>`),
-part('site', 'The site itself', html`<p>The code is under the ${out(`${SOURCE}/blob/main/LICENSE`, 'MIT licence')}. The typeface Archivo is under the ${link('/fonts/OFL.txt', 'Open Font License')}. Mods belong to their authors. Vintage Story, and the models the category and account drawings show, belong to Anego Studios.</p>`),
+part('site', 'The site itself', html`<p>The code is under the ${out(`${SOURCE}/blob/main/LICENSE`, 'MIT licence')}. The typefaces are under the Open Font License: ${link('/fonts/OFL.txt', 'Archivo')} and ${link('/fonts/OFL-title.txt', 'Jersey 10')}, in which three letters are changed. Mods belong to their authors. Vintage Story, and the models the category and account drawings show, belong to Anego Studios.</p>`),
 changes]));
 
 // ---- cookies
@@ -147,13 +147,13 @@ changes]));
 
 // ---- AI usage: the questions every author answers, answered for the site
 const OURS: Record<string, [method: string, about: string]> = {
-  'imagery:textures': ['none', 'There are none'], 'imagery:ui': ['llm_tools', 'Page design, icons'], 'imagery:mod_page': ['llm_tools', 'Category and account drawings: renders of the game’s own 3D models, made by a script'],
+  'imagery:textures': ['none', 'There are none'], 'imagery:ui': ['llm_tools', 'Page design, logo, icons, and the letters t, r and f of the title typeface'], 'imagery:mod_page': ['llm_tools', 'Category and account drawings: renders of the game’s own 3D models, made by a script'],
   'topology:models': ['none', 'There are none'], 'text:in_game': ['generated', 'Interface text, emails'], 'text:mod_page': ['generated', 'Policies, API reference'], 'text:translations': ['none', 'There are none'],
   'audio:music': ['none', 'There is none'], 'audio:sound_effects': ['none', 'There are none'],
 };
 const answer = (t: string): Part => (t === METHODS[0][1] ? t : html`<b>${t}</b>`);
 policies.get('/policies/ai', (c) => policy(c, 'ai', [['AI provider', title(PROVIDERS, 'anthropic')], ['Model', 'Claude'], ['Directed and reviewed by', 'A person']], [
 part('declaration', 'Declaration', html`${table(['Part of vsmods', 'AI usage', 'Covers'], [['Code', answer(title(CODE, 'entirely_ai')), html`All of it: ${out(SOURCE, 'source')}`], ...QUESTIONS.map((q) => { const [m, about] = OURS[`${q.category}:${q.place}`]!; return [q.title, answer(title(METHODS, m)), about]; })])}`, 'The questions every mod author answers.'),
-part('not', 'Made without AI', html`<p>The typeface, ${link('/fonts/OFL.txt', 'Archivo')}. The 3D models in the drawings, which are the game’s.</p>`),
+part('not', 'Made without AI', html`<p>The typefaces, ${link('/fonts/OFL.txt', 'Archivo')} and ${link('/fonts/OFL-title.txt', 'Jersey 10')}, except the letters t, r and f of the second. The 3D models in the drawings, which are the game’s.</p>`),
 part('running', 'On the running site', list(['No data is sent to an AI.', 'Moderation, search and the order of lists use no AI.', html`The ${link('/api#mcp', 'MCP server')} lets people’s own AI assistants read public listings. It cannot change anything, and it gives out no account data besides authors’ usernames and names.`])),
 part('mods', 'Mods', html`<p>Each mod has its own declaration, under “AI usage” on its page. ${link('/account/preferences', 'Preferences')} hides or marks mods by it.</p>`)]));

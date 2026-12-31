@@ -4,6 +4,7 @@ import { after, before, test } from 'node:test';
 import { AI_PARTS, AI_TICKS, CLOSED, CODE_RULES, PLACE_RULES, QUESTIONS, SEXUAL_RULES, usesOf, type AiPart } from '../src/catalogue/ai.ts';
 import { count, list, tallies } from '../src/catalogue/list.ts';
 import { emptyQuery, every, filtersOn, readQuery, settle, SORTS, TICK_KEYS, words, writeQuery } from '../src/catalogue/query.ts';
+import { files } from '../src/pages/logo.ts';
 import type { Prefs } from '../src/prefs.ts';
 import { addMod, makeSite, type Site } from './site.ts';
 
@@ -37,7 +38,7 @@ test('lists to tick start as the preferences have them, and say what was changed
   const prefs: Prefs = { ...NONE, hide: PLACE_RULES.filter((r) => r.place === 'textures').reduce((m, r) => m | r.bit, CODE_RULES[2]!.bit) }, b = site.browser();
   assert.deepEqual(settle(ask('code=none,majority_human,majority_ai&textures=none&side=client,server,both&status=current&source=closed'), prefs), ask('source=closed'), 'what the preferences say already is not a filter'); assert.equal(settle(ask('textures=none,generated,llm_tools'), prefs).textures?.length, 3);
   const says = (s: string) => filtersOn(ask(s), (x) => x).map((x) => x.text).join(' | '); const places = AI_PARTS.filter((k) => k !== 'code'), without = (m: string) => places.filter((k) => every(k).includes(m)).map((k) => `${k}=${every(k).filter((x) => x !== m).join()}`).join('&');
-  assert.equal(says('noai=1'), 'No AI'); assert.equal(says('ai=any'), 'Any AI usage'); assert.equal(says(without('generated')), 'No AI-generated assets or text'); assert.equal(says(without('llm_tools')), 'No LLM with tools'); assert.equal(says('music=generated&side=-'), 'No LLM with tools: music | With AI: music | Side: Nothing'); assert.equal(says(without('generated').replace('translations=none', 'translations=none,generated')), 'No AI-generated assets or text, except translations');
+  assert.equal(says('noai=1'), 'No AI'); assert.equal(says('ai=any'), 'Any AI usage'); assert.equal(says(without('generated')), 'No AI-generated assets or text'); assert.equal(says(without('llm_tools')), 'No LLM with tools'); assert.equal(says('music=generated&side=-'), 'No LLM with tools: music | With AI: music | Side: Nothing'); assert.equal(says(without('generated').replace('&translations=none', '')), 'No AI-generated assets or text, except translations');
   for (const q of [without('generated'), 'textures=none&ui=none,llm_tools', 'music=generated', 'code=none&ui=none,generated,llm_tools', 'noai=1', 'ai=any']) { let left = ask(q); for (let i = 0; i < 6 && filtersOn(left, (x) => x).length; i++) left = filtersOn(left, (x) => x)[0]!.without; assert.deepEqual(left, emptyQuery(), `taking every filter off ${q}`); }
   // Every option is on the pages, once, and ticked as it should be.
   const page = async (p: string) => (await b.go(p)).text(), boxes = (t: string) => [...t.matchAll(/<input type="(?:checkbox)" name="(\w+)" value="(\w+)"[^>]*?( checked)? *>/g)].map((m) => [`${m[1]}=${m[2]}`, !!m[3]] as const);
@@ -76,6 +77,10 @@ test('the theme follows the system until somebody chooses, and the menu starts c
   const first = await page(); assert.match(first, /<html lang="en-GB" *>/); assert.match(first, /content="light dark"/); assert.match(first, /<body class="shut">/); assert.match(first, /id="menu"[^>]*aria-expanded="false"/);
   await c.go('/preferences/set', { form: { theme: 'dark', next: '/' } }); const dark = await page(); assert.match(dark, /<html lang="en-GB" data-theme="dark">/); assert.match(dark, /<option value="dark" selected>/);
   await c.go('/preferences/set', { form: { theme: 'nonsense', next: '/' } }); assert.match(await page(), /<html lang="en-GB" *>/);
+});
+test('the logo is on every page, and its files are the same drawing', async () => {
+  const home = await (await site.browser().go('/')).text(); assert.match(home, /<a class="mark" href="\/" aria-label="vsmods"><svg /); assert.match(home, /<button id="menu"[^>]* aria-label="Menu"[^>]*><svg /); assert.match(home, /href="\/account\/upload" title="Upload mod" aria-label="Upload mod"><svg /); assert.match(home, /title="Sign in" aria-label="Sign in" href="\/sign-in[^"]*"><svg /);
+  for (const [name, svg] of Object.entries(files())) assert.equal(await readFile(new URL(`../public/${name}`, import.meta.url), 'utf8'), `${svg}\n`, `${name}: run node tools/logo.ts`);
 });
 test('every grey in the style sheet is neutral, and colours are named once', async () => {
   const css = await readFile(new URL('../public/site.css', import.meta.url), 'utf8');
