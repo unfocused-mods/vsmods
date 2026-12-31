@@ -18,30 +18,30 @@ const list = (l: Part[]): Html => html`<ul>${l.map((x) => x && html`<li>${x}</li
 /** On a narrow page each row becomes a block, and each cell says which column it is from. */
 export const table = (heads: string[], rows: Part[][]): Html => html`<table class="stack"><thead><tr>${heads.map((h) => html`<th scope="col">${h}</th>`)}</tr></thead><tbody>${rows.map((r) => html`<tr>${r.map((x, i) => (i ? html`<td data-th="${heads[i]!}">${x}</td>` : html`<th scope="row">${x}</th>`))}</tr>`)}</tbody></table>`;
 const out = (url: string, t: string): Html => html`<a href="${url}" rel="noopener">${t}</a>`;
-const email = (c: Ctx): Part => { const to = c.get('s').config.operator.contact; return to ? html`<a href="mailto:${to}">${to}</a>` : 'Not set'; };
+const email = (c: Ctx, none = 'the contact address (not set)'): Part => { const to = c.get('s').config.operator.contact; return to ? html`<a href="mailto:${to}">${to}</a>` : none; };
 const days = (n: number): string => many(n, 'day');
-const operator = (c: Ctx): (readonly [string, Part])[] => { const o = c.get('s').config.operator; return [['Operator', o.name ?? 'Not set'], ['Country', o.country ?? 'Not set'], ['Contact', email(c)]]; };
+const operator = (c: Ctx): (readonly [string, Part])[] => { const o = c.get('s').config.operator; return [['Operator', o.name ?? 'Not set'], ['Country', o.country ?? 'Not set'], ['Contact', email(c, 'Not set')]]; };
 
 const nav = (path: string): Html => html`<nav class="nav" aria-label="Policies"><div>${([['', 'Policies'], ...POLICIES] as const).map(([k, t]) => { const u = `/policies${k && `/${k}`}`; return html`<a href="${u}" ${attr('aria-current="page"', u === path)}><span>${t}</span></a>`; })}</div><h4>Browse</h4><div><a href="/"><span>Home</span></a><a href="/popular"><span>Most downloaded</span></a><a href="/api"><span>API</span></a></div></nav>`;
 const policy = (c: Ctx, id: Id, about: (readonly [string, Part])[], main: Part): Promise<Response> => page(c, { title: title(POLICIES, id), cls: 'policy', side: nav(`/policies/${id}`), main: html`<h1>${title(POLICIES, id)}</h1>${part('about', 'About', facts([['In force from', day(IN_FORCE[id])], ...about]))}${main}` });
 const changes = part('changes', 'Changes', html`<p>A new version is published on this page 30 days before it takes effect, or sooner where the law or a security problem requires it. ${out(`${SOURCE}/commits/main/src/pages/policies.ts`, 'Earlier versions')}</p>`);
 
 policies.get('/policies', (c) => page(c, { title: 'Policies', cls: 'policy', side: nav('/policies'), main: html`<h1>Policies</h1>
-${part('list', 'Policies', table(['Policy', 'In force from'], POLICIES.map(([k, t]) => [link(`/policies/${k}`, t), day(IN_FORCE[k])])))}
+<div class="wide">${table(['Policy', 'In force from'], POLICIES.map(([k, t]) => [link(`/policies/${k}`, t), day(IN_FORCE[k])]))}</div>
 ${part('contact', 'Contact', facts([...operator(c), ['Language', 'English']]), 'Users, rights holders and authorities.')}
 ${part('security', 'Vulnerabilities', html`<p>${out(`${SOURCE}/security/policy`, 'Report privately on GitHub')}</p>`)}` }));
 
 // ---- privacy
-/** What stays after an account is deleted. The page that deletes it shows the same table. */
-export const KEPT: [string, string, string][] = [
-  ['Mods you leave up', 'Other people use them.', 'No limit. The author is shown as “Deleted user”.'],
-  ['Mods with another maintainer', 'They are that person’s work too.', 'They pass to that maintainer.'],
-  ['Locked mods, and mods with a blocked version', 'Players who have them are warned.', 'No limit. The author is shown as “Deleted user”.'],
-  ['Mod IDs', 'Nobody else can publish under them.', 'No limit.'],
-  ['Account number, dates of creation and deletion', 'Versions, reports and log entries refer to them.', 'No limit.'],
-  ['Log entries about mods and comments', 'Investigating misuse.', `${days(KEEP.log)} from the entry.`],
-  ['Reports you sent', 'Handling them.', `${days(KEEP.closedReport)} from the decision.`],
-  ['Database backups', 'Recovery after a failure.', `${days(ELSEWHERE.backup)}.`],
+/** What stays after an account is deleted, and for whom. The page that deletes it shows the rows that apply. */
+export const KEPT: [who: '' | 'choice' | 'passes' | 'held' | 'mods', data: string, reason: string, long: string][] = [
+  ['choice', 'Mods you leave up', 'Other people use them.', 'No limit. The author is shown as “Deleted user”.'],
+  ['passes', 'Mods with another maintainer', 'They are that person’s work too.', 'They pass to that maintainer.'],
+  ['held', 'Locked mods, and mods with a blocked version', 'Players who have them are warned.', 'No limit. The author is shown as “Deleted user”.'],
+  ['mods', 'Mod IDs', 'Nobody else can publish under them.', 'No limit.'],
+  ['', 'Account number, dates of creation and deletion', 'Versions, reports and log entries refer to them.', 'No limit.'],
+  ['', 'Log entries about mods and comments', 'Investigating misuse.', `${days(KEEP.log)} from the entry.`],
+  ['', 'Reports you sent', 'Handling them.', `${days(KEEP.closedReport)} from the decision.`],
+  ['', 'Database backups', 'Recovery after a failure.', `${days(ELSEWHERE.backup)}.`],
 ];
 const CONTRACT = 'Contract', INTEREST = 'Legitimate interests';
 
@@ -66,7 +66,7 @@ ${part('data', 'Data', html`<h3>Without an account</h3>${table(['Data', 'Purpose
     ['Reports, notices and other email to the contact address', 'Handling them', INTEREST, `${days(KEEP.closedReport)} after the matter is closed`]])}
 <p>Legal basis: GDPR Article 6(1)(b) for contract, Article 6(1)(f) for legitimate interests. Nothing rests on consent.</p><p>Legitimate interests: keeping the site available and secure, correct download counts, tracing misuse of accounts and files, answering complaints.</p>
 <p>An account needs an email address and a username. Everything else is optional. Browsing and downloading need no account.</p><p>No automated decisions about people. No profiling, analytics or advertising.</p>`)}
-${part('public', 'Public data', html`<p>Username, name, avatar, About, website, mods and comments. Mods and their authors’ names are also in the ${link('/api', 'API and MCP server')}. Email addresses are not public.</p><p>Download counts are kept for each version. Who downloaded is not recorded.</p>`)}
+${part('public', 'Public data', html`<p>Username, name, avatar, About, website, mods and comments. Mods and their authors’ names are also in the ${link('/api', 'API and MCP server')}. Email addresses are not public.</p><p>Download counts are kept for each version. Who downloaded is not recorded, apart from the hash above.</p>`)}
 ${part('recipients', 'Recipients', html`${table(['Recipient', 'Data', 'Place'], [
     [out('https://www.cloudflare.com/cloudflare-customer-dpa/', 'Cloudflare, Inc.'), 'Hosting, file storage, email delivery, request log: everything sent to and from the site, uploaded files, email addresses of those who are sent an email', 'Worldwide, company in the USA'],
     [out('https://planetscale.com/legal/data-processing-addendum', 'PlanetScale, Inc.'), 'Database, on Amazon Web Services: everything in the tables above except request logs and files', 'Dublin, Ireland, company in the USA'],
@@ -86,8 +86,8 @@ ${part('rights', 'Your rights', html`${table(['Right', 'How'], [
 <p>Requests are free. They are answered within 20 working days, and never later than one month. Proof that the account is yours may be asked for.</p>`)}
 ${part('object', 'Right to object', html`<p><b>You can object at any time to processing that rests on legitimate interests.</b> Write to ${email(c)} and give the reasons that come from your situation. The processing stops unless there are compelling grounds to go on.</p>`)}
 ${part('complaints', 'Complaints', html`<p>Write to ${email(c)}. Receipt is confirmed within 30 days.</p><p>You can also complain to an authority:</p>${list([
-    nz && html`New Zealand: ${out('https://www.privacy.org.nz/your-rights/making-a-complaint/', 'Office of the Privacy Commissioner')}`, html`EU and EEA: ${out('https://www.edpb.europa.eu/about-edpb/about-edpb/members_en', 'the data protection authority of your country')}`, html`United Kingdom: ${out('https://ico.org.uk/make-a-complaint/', 'Information Commissioner')}`])}`)}
-${part('deleted', 'Deleted accounts', html`<p>Deleted at once: email address, username, name, avatar and its file, About, website, sign-in data, preferences, followed mods, saved searches, unpublished files, comments, and your mods if you choose so. Files leave storage within a day.</p><p>Kept:</p>${table(['Data', 'Reason', 'How long'], KEPT)}<p>Copies that other people have downloaded are not affected.</p>`)}
+    nz && html`New Zealand: ${out('https://www.privacy.org.nz/your-rights/making-a-complaint-to-the-privacy-commissioner/', 'Office of the Privacy Commissioner')}`, html`EU and EEA: ${out('https://www.edpb.europa.eu/about-edpb/our-members_en', 'the data protection authority of your country')}`, html`United Kingdom: ${out('https://ico.org.uk/make-a-complaint/', 'Information Commissioner')}`])}`)}
+${part('deleted', 'Deleted accounts', html`<p>Deleted at once: email address, username, name, avatar and its file, About, website, sign-in data, preferences, followed mods, saved searches, unpublished files, comments, and your mods if you choose so. Files leave storage within a day.</p><p>Kept:</p>${table(['Data', 'Reason', 'How long'], KEPT.map(([, ...r]) => r))}<p>Copies that other people have downloaded are not affected.</p>`)}
 ${part('age', 'Age', html`<p>Accounts are for people aged ${MIN_AGE} or older.</p>`)}
 ${changes}`);
 });
@@ -97,7 +97,7 @@ policies.get('/policies/terms', (c) => {
   const o = c.get('s').config.operator;
   return policy(c, 'terms', operator(c), html`
 ${part('accounts', 'Accounts', list([`You are ${MIN_AGE} or older.`, 'You keep your sign-in to yourself. You are responsible for what is done with your account.', html`You can delete the account at any time: ${link('/account/data', 'Your data')}.`]))}
-${part('uploads', 'What you publish', html`${list(['It stays yours.', 'You have the right to publish it.', 'You allow vsmods to store, copy, scan, sign, show and distribute it worldwide, free of charge, for as long as it is on the site.', 'Players may download and use it. Other authors may list its versions in modpacks. What else they may do is set by the licence you declare.', 'AI usage, source, licence and sexual content are declared truthfully. Moderators can correct a false declaration.', html`It keeps to the ${link('/policies/content', 'Content rules')} and ${link('/policies/copyright', 'Copyright')}.`])}`)}
+${part('uploads', 'What you publish', html`${list(['It stays yours.', 'You have the right to publish it.', 'You allow vsmods to store, copy, scan, sign, show and distribute it worldwide, free of charge, for as long as it is on the site.', 'Players may download and use it. Other authors may list its versions in modpacks. What else they may do is set by the licence you declare.', 'AI usage, source, licence and sexual content are declared truthfully. Moderators can correct a false declaration.', html`It keeps to the ${link('/policies/content', 'Content rules')} and the ${link('/policies/copyright', 'Copyright rules')}.`])}`)}
 ${part('use', 'Not allowed', list(['Attacking the site, or getting around its limits or security.', html`More requests than the ${link('/api', 'API')} allows.`, 'Collecting personal data about users.', 'Raising download, follower or comment counts artificially.', 'Pretending to be another person or project.', 'A new account to get around a closed one.']))}
 ${part('moderation', 'Moderation', html`${list(['Decisions are made by the operator and by moderators whom the operator names. Not by software.', 'They can remove comments, correct declarations, lock or remove mods, block versions and close accounts. Players who have a blocked version are warned in the game.', 'Uploads are checked by software: a zip that is not a valid mod, or that holds programs or scripts, is refused, and the page says why.', 'An author can remove comments from their own mods. No notice is sent.', `Moderators’ actions are logged. The log is kept for ${days(KEEP.log)}.`])}`)}
 ${part('decisions', 'Reasons and objections', html`<p>If vsmods removes or restricts what you posted, or closes your account, you are told by email what, why, and which rule or law it rests on.</p><p>To object, write to ${email(c)} within 6 months. A person decides, and the answer gives the reasons. You can also go to court.</p>`)}
@@ -107,7 +107,7 @@ ${changes}`);
 });
 
 // ---- content rules
-policies.get('/policies/content', (c) => policy(c, 'content', [['Applies to', 'Mods, mod pages, images, comments, profiles'], ['Contact', email(c)]], html`
+policies.get('/policies/content', (c) => policy(c, 'content', [['Applies to', 'Mods, mod pages, images, comments, profiles'], ['Contact', email(c, 'Not set')]], html`
 ${part('sexual', 'Sexual content', html`${table(['Content', 'Rule'], [['Nudity, sexual themes, kink items', 'Allowed if declared'], ['Pornography: explicit depictions of sex', 'Not allowed'], ['Sexual content about minors, real or drawn', 'Not allowed']])}<p>Declared content is hidden until somebody turns it on in ${link('/account/preferences', 'Preferences')}.</p>`)}
 ${part('banned', 'Not allowed', list(['Malware, and code that harms, spies on or takes over a computer, account or server.', 'Code that sends data about players elsewhere without saying so on the mod page.', html`Other people’s work without permission: ${link('/policies/copyright', 'Copyright')}.`, 'False declarations of AI usage, source, licence or sexual content.', 'Threats, harassment, and hatred of people for who they are.', 'Other people’s personal data without their agreement.', 'Spam and advertising. A donation link is allowed.', 'Anything else that is illegal.']))}
 ${part('report', 'Report content', html`<p>Write to ${email(c)}:</p>${list(['The address of the page, and which part of it.', 'What is wrong, and which rule or law it breaks.', 'Your name and email address. Not needed for sexual content about minors.', 'That what you say is correct and complete as far as you know.'])}<p>Receipt is confirmed. A person decides, and you are told the decision, the reasons and how to object. The author is told the reasons, and who reported only where that cannot be avoided.</p><p>${out(`${SOURCE}/security/policy`, 'Vulnerabilities')} are reported on GitHub.</p>`)}
@@ -125,7 +125,7 @@ ${part('site', 'The site itself', html`<p>The code is under the ${out(`${SOURCE}
 ${changes}`));
 
 // ---- cookies
-policies.get('/policies/cookies', (c) => policy(c, 'cookies', [['Contact', email(c)]], html`
+policies.get('/policies/cookies', (c) => policy(c, 'cookies', [['Contact', email(c, 'Not set')]], html`
 ${part('cookies', 'Cookies', table(['Name', 'Purpose', 'Set when', 'Kept'], [
     [html`<code>${cookieName(c.get('s'))}</code>`, 'Keeps you signed in', 'You sign in', `${days(KEEP.session)}, or until you sign out`],
     [html`<code>prefs</code>`, 'Preferences, game version, list or grid, hidden authors, commenters and tags', 'You change one of these without an account', `${days(KEEP.guestCookie)}, or until you sign in`],

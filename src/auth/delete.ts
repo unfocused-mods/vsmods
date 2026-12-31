@@ -13,7 +13,7 @@ export async function ownedMods(db: Db, user: number): Promise<Owned[]> {
     from projects p left join lateral (select u.user_id, u.display_name, u.handle from project_members m join users u using (user_id)
       where m.project_id = p.project_id and m.role = 'maintainer' and m.accepted_at is not null and u.deleted_at is null and u.user_id <> p.owner_id order by m.accepted_at, u.user_id limit 1) h on true
     where p.owner_id = $1 order by lower(p.name), p.project_id`, [user]);
-  // Somebody else's work too: it goes to them. A locked mod or a blocked version has to stay, because players who have it are warned by it. What was never public has nobody to stay for.
+  // Somebody else's work too: it goes to them. A locked mod or a blocked version has to stay, because players who have it are warned by it. A private one is closed to everybody else already, so there is nobody to leave it up for.
   return l.map(({ held, ...m }) => ({ ...m, fate: m.heir ? 'passes' : held ? 'held' : m.status === 'private' || m.status === 'draft' ? 'removed' : 'choice' }));
 }
 

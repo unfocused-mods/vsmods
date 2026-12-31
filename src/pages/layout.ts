@@ -15,11 +15,10 @@ const REPOSITORY = 'https://github.com/unfocused-mods/vsmods';
 /** The foot of every page. Whatever is listed here has to exist. */
 const foot = (signedIn: boolean): Html => html`<nav aria-label="Footer">${([
   ['Browse', [['/popular', 'Most downloaded'], ['/new', 'New'], ['/updated', 'Recently updated'], ['/categories/packs', 'Modpacks'], ['/search', 'Advanced search']]],
-  ['Authors', [['/account/upload', 'Upload mod'], ['/account/mods', 'My mods'], ['/policies/content', 'Content rules'], ['/policies/copyright', 'Copyright']]],
+  ['Account', [...(signedIn ? [] : [['/sign-in', 'Sign in']]), ['/account/upload', 'Upload mod'], ['/account/mods', 'My mods'], ['/account/preferences', 'Preferences'], ...(signedIn ? [['/account/security', 'Security'], ['/account/data', 'Your data']] : [])]],
   ['Developers', [['/api', 'API'], ['/api#mcp', 'MCP server'], [REPOSITORY, 'Source code'], [`${REPOSITORY}/issues`, 'Issues'], [`${REPOSITORY}/security/policy`, 'Report a vulnerability']]],
-  ['Account', signedIn ? [['/account', 'Profile'], ['/account/preferences', 'Preferences'], ['/account/security', 'Security'], ['/account/data', 'Your data']] : [['/sign-in', 'Sign in'], ['/account/preferences', 'Preferences']]],
-  ['Policies', [['/policies/privacy', 'Privacy'], ['/policies/cookies', 'Cookies'], ['/policies/terms', 'Terms of use'], ['/policies/ai', 'AI usage'], ['/policies#contact', 'Contact']]],
-] as const).map(([t, l]) => html`<div><h2>${t}</h2><ul>${l.map(([u, x]) => html`<li><a href="${u}">${x}</a></li>`)}</ul></div>`)}</nav>`;
+  ['Policies', [['/policies/privacy', 'Privacy'], ['/policies/terms', 'Terms of use'], ['/policies/content', 'Content rules'], ['/policies/copyright', 'Copyright'], ['/policies/cookies', 'Cookies'], ['/policies/ai', 'AI usage'], ['/policies#contact', 'Contact']]],
+] as [string, [string, string][]][]).map(([t, l]) => html`<div><h2>${t}</h2><ul>${l.map(([u, x]) => html`<li><a href="${u}">${x}</a></li>`)}</ul></div>`)}</nav>`;
 
 export interface Page { title?: string; cls?: string; main: Part; side?: Part; scripts?: string[]; q?: string; status?: 200 | 400 | 401 | 403 | 404 | 409 | 413 | 429 | 500; v?: View; index?: boolean }
 
@@ -32,7 +31,7 @@ export async function page(c: Ctx, p: Page): Promise<Response> {
 <form role="search" id="find" action="/mods"><input id="q" name="q" type="search" autocomplete="off" placeholder="Search mods" aria-label="Search mods" value="${p.q ?? ''}"><label><span>Version</span><select name="line" form="set-line" aria-label="Game version" data-send>${option('', 'Any', v.prefs.line)}${v.lines.map((l) => option(l, l, v.prefs.line))}</select></label><a href="/search">Advanced</a></form>
 <a class="btn add" href="/account/upload">Upload mod</a>${me ? html`<details id="who"><summary aria-label="Account: ${me.display_name}">${face(v, me.display_name, me.avatar)}<span>${me.display_name}</span></summary><div class="menu">${ACCOUNT.map(([u, t], i) => html`${i === 4 && raw('<hr>')}<a href="${u}">${t}</a>`)}<hr><form method="post" action="/sign-out"><button>Sign out</button></form></div></details>` : html`<a class="btn" href="/sign-in?next=${encodeURIComponent(path === '/' || path.startsWith('/sign-in') ? '/' : here)}">Sign in</a>`}</header>
 <div class="shell"><aside id="side">${side}</aside><div class="col"><main id="main" tabindex="-1" class="${p.cls ?? ''}">${p.main}</main>
-<footer>${foot(!!me)}<p>Not affiliated with Anego Studios.${s.config.sample && html` Sample catalogue, for local use only. AI usage, source, licence and account pictures are made up. Mods, images and text: official Mod DB.`}</p></footer></div></div>
+<footer>${foot(!!me)}<p>vsmods is not affiliated with Anego Studios.${s.config.sample && html` Sample catalogue, for local use only. AI usage, source, licence and account pictures are made up. Mods, images and text: official Mod DB.`}</p></footer></div></div>
 <div id="shade"></div><div class="bar" id="bar" hidden></div><div id="toast" role="status" hidden></div>
 <form id="follow" method="post" action="/follow" hidden></form><form id="set-line" method="post" action="/preferences/set" hidden><input type="hidden" name="next" value="${here}"></form><form id="set-view" method="post" action="/preferences/set" hidden><input type="hidden" name="next" value="${here}"></form></body></html>`;
   c.header('cache-control', 'private, no-cache');

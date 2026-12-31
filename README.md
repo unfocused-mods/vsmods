@@ -79,6 +79,17 @@ Hyperdrive's query cache is off because the site reads its own writes.
 
 `src/pages/policies.ts` has the text, `src/policy.ts` the numbers in it: the minimum age, and how long each kind of data is kept. The code keeps to the same numbers. A change to what is stored, or for how long, changes the privacy policy too. `IN_FORCE` has the date of each policy.
 
+## Moderation
+
+Moderators, set by `users.role`, remove comments on the site. The rest has no page yet and is done in the database, which logs it in `audit_log`. Tell the author the reason by email: the terms promise it.
+
+| | |
+| --- | --- |
+| Lock a mod | `projects.status = 'locked'` |
+| Block a version, so that the game warns those who have it | `releases.state = 'blocked'`, with the reason in `retraction` |
+| Correct a disclosure | the answers, then `ai_disclosures.corrected_by` and `correction` |
+| Close an account | `users.deleted_at = now()` |
+
 ## Drawings
 
 `public/art/` is not in this repository, because the drawings are made from the game's models. Without them the site shows a letter instead.

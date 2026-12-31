@@ -19,10 +19,16 @@ create trigger file_unused after delete on uploads        for each row execute f
 create index on project_images (object_key);
 create index on release_files (object_key);
 
--- Locking a mod, blocking a version and correcting a disclosure are logged by the database, so also when they are done by hand.
+-- What moderators do to mods, versions, disclosures and accounts is logged by the database, so also when it is done by hand.
 create function log_moderation() returns trigger language plpgsql as $$
 begin
-  if tg_table_name = 'projects' then
+  if tg_op = 'DELETE' then
+    insert into audit_log (via, action, subject, subject_id, detail) values ('database', 'project.delete', 'project', old.project_id, jsonb_build_object('slug', old.slug::text));
+  elsif tg_table_name = 'users' then
+    insert into audit_log (via, action, subject, subject_id, detail)
+      values ('database', case when new.role is distinct from old.role then 'user.role' when new.deleted_at is null then 'user.reopen' else 'user.close' end, 'user', new.user_id,
+              case when new.role is distinct from old.role then jsonb_build_object('from', old.role::text, 'to', new.role::text) else '{}' end);
+  elsif tg_table_name = 'projects' then
     insert into audit_log (via, action, subject, subject_id) values ('database', case new.status::text when 'locked' then 'project.lock' else 'project.unlock' end, 'project', new.project_id);
   elsif tg_table_name = 'releases' then
     insert into audit_log (via, action, subject, subject_id, detail)
@@ -35,6 +41,10 @@ begin
 end $$;
 create trigger log_moderation after update of status on projects for each row
   when (old.status is distinct from new.status and (old.status = 'locked' or new.status = 'locked')) execute function log_moderation();
+create trigger log_removal after delete on projects for each row execute function log_moderation();
+-- Somebody deleting their own account changes the username too, and is logged by the site.
+create trigger log_moderation after update of deleted_at, role on users for each row
+  when (old.handle = new.handle and (old.role is distinct from new.role or (old.deleted_at is null) <> (new.deleted_at is null))) execute function log_moderation();
 create trigger log_moderation after update of state on releases for each row
   when (old.state is distinct from new.state and (old.state = 'blocked' or new.state = 'blocked')) execute function log_moderation();
 create trigger log_moderation after update of correction on ai_disclosures for each row
