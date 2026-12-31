@@ -158,7 +158,7 @@ publishing.post('/account/mods/:slug/images/:id/remove', async (c) => { const p 
 // ---- stored files. Their names are their checksums, so they never change and can be kept for ever.
 const keepForever = 'public, max-age=31536000, immutable';
 publishing.get('/images/:key{.+}', async (c) => {
-  const key = c.req.param('key'), type = TYPES[key.split('.').pop() ?? ''], f = type && /^[a-z0-9/]+\.[a-z]+$/.test(key) ? await c.get('s').files.open(`images/${key}`) : null; if (!f) return c.text('Image not found.', 404);
+  const key = c.req.param('key'), type = TYPES[key.split('.').pop() ?? ''], f = type && /^[a-z0-9/-]+\.[a-z]+$/.test(key) ? await c.get('s').files.open(`images/${key}`) : null; if (!f) return c.text('Image not found.', 404);
   return new Response(f.body, { headers: { 'content-type': type!, 'content-length': String(f.size), 'cache-control': keepForever, 'content-security-policy': "default-src 'none'; sandbox" } });
 });
 publishing.get('/files/:sha/:name', async (c) => {

@@ -77,7 +77,10 @@ export async function list(db: Db, q: Query, prefs: Prefs, { limit = 60, offset 
   const { where, text } = conditions(q, prefs), key = squash(text), field = q.in;
   // Postgres wants every argument it is given to be used, so those for the order are added after the conditions and not kept with them.
   const page = async (where: Where, order: string, more: unknown[] = []) => {
-    const n = where.args.length, rows = await db.all(`select ${COLUMNS}, count(*) over() as total ${FROM} where ${where} order by ${order.replace(/\?(\d)/g, (_, i: string) => `$${n + Number(i)}::text`)}, p.project_id desc limit ${Number(limit)} offset ${Number(offset)}`, [...where.args, ...more]);
+    const n = where.args.length, by = `${order.replace(/\?(\d)/g, (_, i: string) => `$${n + Number(i)}::text`)}, p.project_id desc`;
+    // Which ones first, and only then what a card shows of them: pictures and ids of ten thousand mods are not needed to list sixty.
+    const rows = await db.all(`select ${COLUMNS}, h.total from (select p.project_id as hit, count(*) over() as total, row_number() over (order by ${by}) as place ${FROM} where ${where} order by place limit ${Number(limit)} offset ${Number(offset)}) h
+      join projects p on p.project_id = h.hit join users u on u.user_id = p.owner_id order by h.place`, [...where.args, ...more]);
     const total = rows.length ? Number(rows[0]!.total) : offset ? await countWhere(db, where) : 0;
     return { total, cards: rows.map(asCard), where };
   };

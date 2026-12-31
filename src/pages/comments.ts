@@ -30,7 +30,7 @@ ${kids?.length ? html`<div class="kids">${kids.map((k) => say(k, null))}</div>` 
   };
   const url = (o: Record<string, string>) => { const s = new URLSearchParams(Object.entries({ show, sort: oldest ? 'old' : '', ...o }).filter(([, x]) => x)).toString(); return `${base}${s && `?${s}`}#tabs`; };
   return html`${!p.comments_open ? html`<p class="quiet">Comments are closed.</p>` : me ? writer(base, { kinds: true, versions: p.lines }) : html`<p class="ask"><a class="btn go" href="/sign-in?next=${encodeURIComponent(`${base}#tabs`)}">Sign in to comment</a></p>`}
-<div class="tools"><span class="seg" role="group" aria-label="Show">${[['', 'All'], ['question', 'Questions'], ['bug', 'Bug reports']].map(([k, t]) => html`<a href="${url({ show: k! })}" aria-pressed="${k === show}" role="button">${t}</a>`)}</span><a href="${url({ sort: oldest ? '' : 'old' })}">${oldest ? 'Oldest first' : 'Newest first'}</a>${one > 0 && html`<a href="${base}#tabs">All comments</a>`}<span class="count">${many(total, 'thread')}</span></div>
+<div class="tools"><span class="seg" role="group" aria-label="Show">${[['', 'All'], ['question', 'Questions'], ['bug', 'Bug reports']].map(([k, t]) => html`<a href="${url({ show: k! })}" aria-pressed="${String(k === show)}" role="button">${t}</a>`)}</span><a href="${url({ sort: oldest ? '' : 'old' })}">${oldest ? 'Oldest first' : 'Newest first'}</a>${one > 0 && html`<a href="${base}#tabs">All comments</a>`}<span class="count">${many(total, 'thread')}</span></div>
 ${roots.map((r) => say(byId.get(r.id)!, all.filter((k) => k.parent === r.id && !k.hidden)))}${!roots.length && html`<p class="quiet">No comments.</p>`}
 ${total > roots.length && html`<p class="all"><a class="btn" href="${url({ n: String(n + PAGE) })}">Show more</a></p>`}`;
 }

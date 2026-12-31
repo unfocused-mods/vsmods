@@ -46,7 +46,7 @@ export const downloads = (n: number): Html => html`<span class="dl">${raw('<svg 
 const ribbon = raw('<svg viewBox="0 0 16 18" aria-hidden="true"><path d="M2.75 1.75h10.5v14L8 11.6l-5.25 4.15z"/></svg>');
 export const followButton = (v: View, m: { id: number; name: string }, text = false): Html => {
   const on = v.following.has(m.id), say = `${on ? 'Unfollow' : 'Follow'} ${m.name}`;
-  return html`<button class="fol${text ? ' btn' : ''}" form="follow" name="project" value="${m.id}" aria-pressed="${on}" title="${say}" ${text ? '' : html`aria-label="${`Follow ${m.name}`}"`}>${ribbon}${text ? html`<span>${on ? 'Following' : 'Follow'}</span>` : ''}</button>`;
+  return html`<button class="fol${text ? ' btn' : ''}" form="follow" name="project" value="${m.id}" aria-pressed="${String(on)}" title="${say}" ${text ? '' : html`aria-label="${`Follow ${m.name}`}"`}>${ribbon}${text ? html`<span>${on ? 'Following' : 'Follow'}</span>` : ''}</button>`;
 };
 
 /** Game versions in few words: "1.21 to 1.22". */

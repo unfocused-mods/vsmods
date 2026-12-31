@@ -79,7 +79,7 @@ export async function readVersions(db: Db, f: FormData): Promise<string[]> {
   if (!known.length) throw new Refused('Game version has no answer.'); return known;
 }
 
-/** Signed so that a copy from anywhere can be checked: /api/keys has the other half. */
+/** Signed so that a copy from anywhere can be checked: /api/v1/keys has the other half. */
 export const signedText = (id: string, version: string, platform: string, sha: Uint8Array): Uint8Array<ArrayBuffer> => utf8(`vsmods release 1\n${id}\n${version}\n${platform}\n${hex(sha)}\n`);
 
 export async function addRelease(s: Services, db: Db, me: Me, project: number, u: Upload, games: string[], changelog: string, d: Declaration, visibility: string): Promise<number> {

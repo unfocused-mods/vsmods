@@ -1,5 +1,5 @@
 // What an author has to declare: AI, source, licence and sexual content. The questions, their answers, and the label bits they turn into. The same facts are in
-// db/0001_init.sql (ai_questions, label_bits), and test/ai.test.ts checks that the two agree.
+// db/0001_init.sql (ai_questions, label_bits), and test/lists.test.ts checks that the two agree.
 
 export const CODE = [['none', 'No AI'], ['majority_human', 'Majority human'], ['majority_ai', 'Majority AI'], ['entirely_ai', 'Entirely AI']] as const;
 export const METHODS = [['none', 'No AI'], ['generated', 'AI-generated'], ['llm_tools', 'LLM with tools']] as const;
@@ -47,6 +47,12 @@ export const SEXUAL_RULES: Label[] = [label(44, 'content', 'sexual', 'Sexual'), 
 /** Hidden until somebody chooses otherwise, for people with no account and in the game's own list as well. */
 export const SEXUAL_MASK = SEXUAL_RULES.reduce((m, r) => m | r.bit, 0n);
 export const RULES: Label[] = [...CODE_RULES, ...PLACE_RULES];
+
+/** A disclosure for a program to read. */
+export const disclosedAs = (d: { code: string; answers: Map<string, string[]>; providers: string[]; provider_other: string; notes: string; declared_at: Date; correction: string | null }) => ({
+  code: d.code, answers: Object.fromEntries(QUESTIONS.map((q) => [`${q.category}.${q.place}`, d.answers.get(`${q.category}:${q.place}`) ?? []])),
+  providers: d.providers.map((k) => (k === 'other' && d.provider_other ? d.provider_other : k)), notes: d.notes || null, declared_at: new Date(d.declared_at).toISOString(), correction: d.correction,
+});
 
 const maskOf = (g: Group) => RULES.filter((r) => r.group === g).reduce((m, r) => m | r.bit, 0n);
 export const MASK = { code: maskOf('code'), images: maskOf('images'), models: maskOf('models'), text: maskOf('text'), audio: maskOf('audio') };

@@ -1,5 +1,7 @@
 import { Hono } from 'hono';
 import { game } from './api/game.ts';
+import { mcp } from './api/mcp.ts';
+import { v1 } from './api/v1.ts';
 import { auth } from './auth/routes.ts';
 import { headers, Refused, sameSite, whoIsAsking, type App, type Ctx } from './http.ts';
 import { account } from './pages/account.ts';
@@ -9,14 +11,17 @@ import { lists } from './pages/lists.ts';
 import { mod, Moved } from './pages/mod.ts';
 import { html } from './pages/parts.ts';
 import { publishing } from './pages/publishing.ts';
+import { reference } from './pages/reference.ts';
 import type { Services } from './services.ts';
 
 export function createApp(s: Services): Hono<App> {
   const app = new Hono<App>();
   app.use(async (c, next) => { c.set('s', s); c.set('me', null); return next(); });
-  app.use(headers, sameSite, whoIsAsking);
+  app.use(headers);
+  for (const part of [v1, mcp]) app.route('/', part);  // the same for everybody: these never look at who is asking
+  app.use(sameSite, whoIsAsking);
   app.route('/', game);
-  for (const part of [lists, mod, comments, publishing, account, auth]) app.route('/', part);
+  for (const part of [lists, mod, comments, publishing, account, auth, reference]) app.route('/', part);
   app.notFound((c) => say(c, 'Page not found.', 404));
   app.onError((e, c) => {
     if (e instanceof Moved) return c.redirect(e.to, 301);

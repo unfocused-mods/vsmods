@@ -7,8 +7,8 @@ export const SORTS: [string, string][] = [['downloads', 'Most downloaded'], ['tr
 export const LICENCE_GROUPS: [string, string][] = [['permissive', 'MIT, Apache or BSD'], ['copyleft', 'GPL'], ['cc', 'Creative Commons'], ['reserved', 'All rights reserved']];
 export const SPANS: [string, string][] = [['7', 'Last week'], ['31', 'Last month'], ['183', 'Last 6 months'], ['365', 'Last year']];
 
-const MANY = ['cat', 'v', 'tag', 'notag', 'by', 'noby', 'side', 'kind'] as const;
-const ONE = ['q', 'not', 'in', 'any', 'allv', 'min', 'max', 'followers', 'comments', 'updated', 'stale', 'after', 'before', 'image', 'obsolete', 'all', 'source', 'licence', 'sexual', 'sort', ...AI_PARTS] as const;
+export const MANY = ['cat', 'v', 'tag', 'notag', 'by', 'noby', 'side', 'kind'] as const;
+export const ONE = ['q', 'not', 'in', 'any', 'allv', 'min', 'max', 'followers', 'comments', 'updated', 'stale', 'after', 'before', 'image', 'obsolete', 'all', 'source', 'licence', 'sexual', 'sort', ...AI_PARTS] as const;
 type Many = (typeof MANY)[number];
 type One = (typeof ONE)[number];
 export type Query = Record<Many, string[]> & Record<One, string>;

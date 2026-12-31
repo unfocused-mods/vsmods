@@ -64,7 +64,7 @@ mod.get('/mods/:slug/:tab?', async (c) => {
     release ? disclosureOf(db, release.release_id) : null, tab === 'comments' ? commentsTab(c, v, p) : null]);
   const similar = (near?.cards ?? []).filter((m) => m.id !== p.id && m.owner_id !== p.owner_id).map((m) => [m.tags.filter((t) => p.tags.includes(t)).length * 2 + Math.log10(m.downloads + 1), m] as const).sort((a, b) => b[0] - a[0]).slice(0, 12).map((x) => x[1]), others = more.cards.filter((m) => m.id !== p.id).slice(0, 12);
   const listed = (m: { labels: bigint }) => !(m.labels & v.prefs.hide);
-  const body = tab === 'changelog' ? changelog(up) : tab === 'versions' ? versionList(releases, release, !!p.role) : tab === 'comments' ? inner : tab === 'ai' ? aiTable(d, release, p, config.sample) : description(p, v);
+  const body = tab === 'changelog' ? changelog(up) : tab === 'versions' ? versionList(releases, release, !!p.role) : tab === 'comments' ? inner : tab === 'ai' ? aiTable(d, release, p, config.sample && !release?.published_by) : description(p, v);
   return page(c, { v, title: p.name, cls: 'reading', index: p.status === 'published' && !tab, scripts: ['/mod.js'], main: html`<article class="mod" id="mod">${cat && html`<p class="crumb">${top && html`${link(`/categories/${top.id}`, top.title)} / `}${link(`/categories/${cat.id}`, cat.title)}</p>`}<h1 class="${p.name.length > 26 ? 'long' : ''}">${p.name}</h1><p class="say1">${p.summary}</p>
 ${p.status !== 'published' && html`<p><span class="hl">${p.status === 'locked' ? 'Locked by a moderator' : p.status[0]!.toUpperCase() + p.status.slice(1)}</span></p>`}${p.obsolete && html`<p><span class="hl">Obsolete${p.obsolete_note && `: ${p.obsolete_note}`}</span></p>`}
 <div class="two"><div id="show">${gallery(v, p, pictures)}</div><aside class="order" id="order">${order(v, p, release, fits, up, needs)}</aside>
@@ -97,7 +97,7 @@ ${facts([['Author', byline(v, p)], ['AI usage', html`<a href="${modUrl(p, 'ai')}
 function description(p: Project, v: View): Part {
   if (!p.body.trim()) return html`<p class="quiet">No description.</p>`;
   const own = v.prefs.layout === 'original', data = JSON.stringify({ html: descriptionHtml(p.body, p.body_format), layout: v.prefs.layout, name: p.name }).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, ' ');
-  return html`<div class="how"><span class="seg" role="group" aria-label="Description layout"><button form="set-view" name="layout" value="original" aria-pressed="${own}">Original</button><button form="set-view" name="layout" value="plain" aria-pressed="${!own}">Plain</button></span></div>
+  return html`<div class="how"><span class="seg" role="group" aria-label="Description layout"><button form="set-view" name="layout" value="original" aria-pressed="${String(own)}">Original</button><button form="set-view" name="layout" value="plain" aria-pressed="${String(!own)}">Plain</button></span></div>
 <div id="copy" class="copy"><p class="plain">${p.body_text}</p></div><script type="application/json" id="source">${raw(data)}</script>`;
 }
 export const written = (text: string): Html => html`<div class="copy"><div>${raw(safeMarkdown(text))}</div></div>`;
