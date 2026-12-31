@@ -66,24 +66,10 @@ The two sites share the code, the Cloudflare plan and the Postgres server. Each 
 
 Setting one up, once for each site:
 
-1. Database: `create database vsmods_test;` and `revoke connect on database vsmods_test from public;`. Give each site a role of its own that owns only its own database.
-2. Cloudflare:
-
-   ```sh
-   npx wrangler hyperdrive create vsmods-test --connection-string="postgres://…" --caching-disabled
-   npx wrangler r2 bucket create vsmods-test-files
-   npx wrangler queues create vsmods-test-downloads
-   npx wrangler email sending enable vsmods.download
-   npm run keys
-   npx wrangler secret put SEAL_KEY --env test
-   npx wrangler secret put SIGNING_KEY --env test
-   npx wrangler secret put TEST_PASSWORD --env test
-   ```
-
-   Put the Hyperdrive id in `wrangler.jsonc`. `TEST_PASSWORD` is for the test site only.
-3. GitHub, in the site's environment: secrets `DATABASE_URL` and `CLOUDFLARE_API_TOKEN`. The token needs Workers Scripts, Workers R2 Storage, Queues and Hyperdrive on the account, and Workers Routes on this one zone. Nothing else.
-4. GitHub, for the repository: variable `CLOUDFLARE_ACCOUNT_ID`, then `DEPLOY_TEST` or `DEPLOY_LIVE` set to `true`.
-5. After the first deployment, `DATABASE_URL=… npm run sync` adds game versions and reserves the mod ids in use on the official Mod DB. The site repeats this daily.
+1. In Cloudflare: turn on R2 and the Workers Paid plan, and create one Postgres server for both sites (Hyperdrive, "Create database", or any other provider).
+2. `npx wrangler login`, then `npx wrangler email sending enable vsmods.download`.
+3. `npm run setup -- test`, or `live`. It makes the database, Hyperdrive, file storage, queue and keys, and stores the GitHub secrets.
+4. Commit the change it makes to `wrangler.jsonc`.
 
 Hyperdrive's query cache is off because the site reads its own writes.
 

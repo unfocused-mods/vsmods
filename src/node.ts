@@ -49,7 +49,8 @@ const TYPES: Record<string, string> = { '.css': 'text/css; charset=utf-8', '.js'
 async function shelf(url: string): Promise<{ body: Buffer; type: string } | null> {
   const p = url.split('?')[0]!, type = TYPES[path.extname(p)];
   if (!type || !/^\/[a-z0-9_/-]+\.[a-z0-9]+$/i.test(p)) return null;
-  const body = await readFile(path.join(PUBLIC, p)).catch(() => null);
+  const file = path.resolve(PUBLIC, `.${p}`); if (!file.startsWith(PUBLIC + path.sep)) return null;
+  const body = await readFile(file).catch(() => null);
   return body && { body, type };
 }
 const server = createServer(async (req, res) => {

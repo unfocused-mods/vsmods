@@ -42,7 +42,7 @@ export function conditions(q: Query, prefs: Prefs): { where: Where; text: string
   if (noby.length) w.add(`not ${people(noby)}`);
   if (q.side.length) w.add(`p.side::text = any (${w.arg(q.side)}::text[])`);
   if (q.kind.length) w.add(`p.kind::text = any (${w.arg(q.kind)}::text[])`);
-  for (const [k, sql] of [['min', 'p.downloads >= $'], ['max', 'p.downloads <= $'], ['followers', 'p.follows >= $'], ['comments', 'p.comment_count >= $']] as const) if (q[k]) w.add(sql.replace('$', `${w.arg(Number(q[k]))}::int`));
+  for (const [k, sql] of [['min', 'p.downloads >='], ['max', 'p.downloads <='], ['followers', 'p.follows >='], ['comments', 'p.comment_count >=']] as const) if (q[k]) w.add(`${sql} ${w.arg(Number(q[k]))}::int`);
   if (q.updated) w.add(`p.updated_at > now() - make_interval(days => ${w.arg(Number(q.updated))}::int)`);
   if (q.stale) w.add(`p.updated_at < now() - make_interval(days => ${w.arg(Number(q.stale))}::int)`);
   if (q.after) w.add(`p.published_at >= ${w.arg(q.after)}::text::date`);
