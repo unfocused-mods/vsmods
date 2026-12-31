@@ -6,6 +6,7 @@ import { exportAccount, toJson } from '../auth/export.ts';
 import { isFresh } from '../auth/session.ts';
 import { removeFiles } from '../housekeeping.ts';
 import { cookieName, limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
+import { forgetAvatar } from './account.ts';
 import { accountNav, page, viewOf } from './layout.ts';
 import { html, link, modUrl, section, things, userUrl, type Html, type Part } from './parts.ts';
 import { KEPT, table } from './policies.ts';
@@ -51,9 +52,9 @@ data.post(DELETE, async (c) => {
   if (choice !== 'remove' && choice !== 'keep' && (await ownedMods(s.db, me.user_id)).some((m) => m.fate === 'choice')) throw new Refused('Your mods: remove them, or leave them up.');
   const gone = await deleteAccount(s, me.user_id, (choice || 'keep') as Choice); if (!gone) throw new Refused('This account is already deleted.', 404);
   // Done and saved. What fails from here on is tried again by the hourly work, or is only a notice.
-  await removeFiles(s).catch((e: unknown) => console.error('files', e));
+  await forgetAvatar(s, me.avatar).then(() => removeFiles(s)).catch((e: unknown) => console.error('files', e));
   if (gone.email) await s.mail.send(gone.email, 'Your vsmods account was deleted', `The vsmods account ${me.handle} was deleted.${s.config.operator.contact ? `\n\nIf that was not you, write to ${s.config.operator.contact}.` : ''}`).catch((e: unknown) => console.error('mail', e));
   deleteCookie(c, cookieName(s), { path: '/', secure: s.config.origin.startsWith('https:') });
   c.set('me', null);
-  return page(c, { title: 'Account deleted', index: false, main: html`<h1>Account deleted</h1><p class="intro">${link('/policies/privacy#deleted', 'What is kept')}</p>` });
+  return page(c, { title: 'Account deleted', index: false, main: html`<h1>Account deleted</h1><div class="empty"><p>${link('/policies/privacy#deleted', 'What is kept')}</p></div>` });
 });

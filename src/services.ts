@@ -42,6 +42,7 @@ export interface Config {
   signKey: { id: string; secret: CryptoKey; public: CryptoKey };  // Ed25519: every release file
   maxFile: number;                // bytes in one mod
   maxImage: number;
+  maxAvatar: number;
 }
 
 export interface Services {

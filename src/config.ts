@@ -29,7 +29,7 @@ export async function readConfig(env: Env): Promise<Config> {
       public: await crypto.subtle.importKey('jwk', { ...open, key_ops: ['verify'] }, 'Ed25519', true, ['verify']),
     },
     maxFile: Number(env.MAX_FILE_MB ?? 100) * MB,
-    maxImage: 5 * MB,
+    maxImage: 5 * MB, maxAvatar: MB,
   };
 }
 

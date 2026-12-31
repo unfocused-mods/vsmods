@@ -30,7 +30,7 @@ async function forget({ db }: Services): Promise<void> {
 /** Removes stored files that nothing mentions any more. The same file can belong to several mods, so each is looked up first. */
 export async function removeFiles(s: Services, most = 200): Promise<void> {
   const l = await s.db.all<{ object_key: string; used: boolean }>(`select object_key, exists (select 1 from release_files f where f.object_key = r.object_key) or exists (select 1 from uploads u where u.object_key = r.object_key)
-      or (r.object_key like 'avatars/%' and exists (select 1 from users u where u.avatar = r.object_key))
+      or (r.object_key like 'images/avatars/%' and exists (select 1 from users u where u.avatar = substr(r.object_key, 8)))
       or (r.object_key like 'images/%' and exists (select 1 from project_images i where i.object_key = substr(r.object_key, 8))) as used from file_removals r order by since limit $1`, [most]);
   for (const f of l) {
     if (!f.used) await s.files.remove(f.object_key);

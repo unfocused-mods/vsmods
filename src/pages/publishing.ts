@@ -11,7 +11,7 @@ import { addRelease, findUpload, freeSlug, ownershipOf, placeFile, readDeclarati
 import { TooLarge } from '../services.ts';
 import { accountNav, page, viewOf } from './layout.ts';
 import { projectAt } from './mod.ts';
-import { attr, chip, day, html, imageUrl, option, section, things, type Html } from './parts.ts';
+import { attr, chip, day, html, imageUrl, option, section, things, titled, type Html } from './parts.ts';
 
 export const publishing = new Hono<App>();
 const REQUIRED = 'Required.';
@@ -26,11 +26,11 @@ export function declaration(last?: { version: string; d: Disclosure; sexual: str
 ${section('Sexual content', html`<div class="chips" id="sexual" role="group" aria-label="Sexual content">${SEXUAL.map(([k, t]) => chip('sexual', k, t))}</div>`, html`${REQUIRED} The mod, its page and its images. Pornography is not allowed: <a href="/policies/content#sexual">Content rules</a>.`)}`;
 }
 const sourceBox = (p?: Project): Html => html`${section('Source', html`<div class="chips" role="radiogroup" aria-label="Source">${SOURCES.map(([k, t]) => chip('source', k, t, p?.source_access === k, 'radio'))}</div><label class="line" id="repo" ${attr('hidden', p?.source_access !== 'public')}><span>Repository URL</span><input name="source_url" type="url" placeholder="https://" value="${p?.source_url ?? ''}" maxlength="500"></label>`, REQUIRED)}
-${section('Licence', html`<label class="line"><span>Licence</span><select name="licence">${option('', 'Select', p?.licence_spdx ?? '')}${LICENCES.map(([k, t]) => option(k, t, p?.licence_spdx ?? ''))}</select></label>`, REQUIRED)}`;
+${section('Licence', html`<select name="licence" aria-label="Licence">${option('', 'Select', p?.licence_spdx ?? '')}${LICENCES.map(([k, t]) => option(k, t, p?.licence_spdx ?? ''))}</select>`, REQUIRED)}`;
 async function detailBoxes(c: Ctx, p?: Project): Promise<Html> {
   const { db } = c.get('s'), cats = await categories(db), tags = await db.all('select name from tags order by lower(name)'), now = p?.category_id ?? '', line = (k: string, t: string, v: string | null | undefined, type = 'url') => html`<label class="line"><span>${t}</span><input name="${k}" type="${type}" value="${v ?? ''}" ${type === 'url' && html`placeholder="https://"`} maxlength="500"></label>`;
   return html`${section('Name and summary', html`<label class="line"><span>Name</span><input name="name" value="${p?.name ?? ''}" maxlength="80"></label><label class="line"><span>Summary</span><input name="summary" value="${p?.summary ?? ''}" maxlength="160"></label>`, REQUIRED)}
-${section('Category', html`<label class="line"><span>Category</span><select name="category">${option('', 'Select', now)}${cats.sections.map(([t, l]) => html`<optgroup label="${t}">${l.filter((x) => x.id !== 'packs').map((x) => html`${option(x.id, x.title, now)}${cats.parts(x.id).map((s) => option(s.id, `\u2003${s.title}`, now))}`)}</optgroup>`)}</select></label>`, REQUIRED)}
+${section('Category', html`<select name="category" aria-label="Category">${option('', 'Select', now)}${cats.sections.map(([t, l]) => html`<optgroup label="${t}">${l.filter((x) => x.id !== 'packs').map((x) => html`${option(x.id, x.title, now)}${cats.parts(x.id).map((s) => option(s.id, `\u2003${s.title}`, now))}`)}</optgroup>`)}</select>`, REQUIRED)}
 ${section('Tags', html`<div class="add"><input list="l-tags" placeholder="Tag" aria-label="Tag" autocomplete="off" data-adds="tag"><button type="button" class="btn" data-add="tag">Add</button></div><datalist id="l-tags">${tags.map((t) => html`<option value="${t.name}">`)}</datalist><div class="picked">${(p?.tags ?? []).map((t) => html`<label class="lim"><input type="checkbox" name="tag" value="${t}" checked hidden>${t}<span aria-hidden="true">×</span></label>`)}</div>`, 'Up to 12.')}
 ${section('Description', html`<div class="chips" role="radiogroup" aria-label="Format">${chip('format', 'markdown', 'Markdown', p?.body_format !== 'html', 'radio')}${chip('format', 'html', 'HTML', p?.body_format === 'html', 'radio')}</div><textarea name="body" rows="14" aria-label="Description">${p?.body ?? ''}</textarea>`)}
 ${section('Links', html`${line('issues_url', 'Issues', p?.issues_url)}${line('wiki_url', 'Wiki', p?.wiki_url)}${line('website_url', 'Website', p?.website_url)}${line('donate_url', 'Donate', p?.donate_url)}${line('video_url', 'YouTube video', p?.video_url)}`)}`;
@@ -57,7 +57,7 @@ publishing.post('/account/uploads/:id/owner', async (c) => { const me = signedIn
 publishing.get('/account/upload', async (c) => {
   if (!c.get('me')) return c.redirect('/sign-in?next=/account/upload'); if (!isConfirmed(c)) return c.redirect(needsKey(c));
   const v = await viewOf(c);
-  return page(c, { v, title: 'Upload mod', cls: 'reading narrow', index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`<h1>Upload mod</h1><form id="declare" method="post" data-kind="new">
+  return page(c, { v, title: 'Upload mod', index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`<h1>Upload mod</h1><form id="declare" method="post" data-kind="new">
 ${section('File', html`${fileBox}<div id="own" hidden></div>`, `${REQUIRED} ID, version, side and dependencies are read from modinfo.json.`)}
 <div id="rest">${await detailBoxes(c)}${await versionBox(c)}${section('Changelog', html`<textarea name="changelog" rows="4" maxlength="50000" aria-label="Changelog"></textarea>`, 'Markdown.')}
 ${section('Visibility', html`<div class="chips" role="radiogroup" aria-label="Visibility">${[['published', 'Public'], ['unlisted', 'Unlisted'], ['private', 'Private']].map(([k, t]) => chip('visibility', k!, t!, k === 'published', 'radio'))}</div>`)}
@@ -91,7 +91,7 @@ async function mine(c: Ctx, roles = ['owner', 'maintainer']): Promise<Project> {
 publishing.get('/account/mods/:slug/release', async (c) => {
   if (!c.get('me')) return c.redirect(`/sign-in?next=${encodeURIComponent(c.req.path)}`); if (!isConfirmed(c)) return c.redirect(needsKey(c));
   const p = await mine(c), v = await viewOf(c), { db } = c.get('s'), last = (await releasesOf(db, p.id, true))[0], d = last && await disclosureOf(db, last.release_id);
-  return page(c, { v, title: `New version of ${p.name}`, cls: 'reading narrow', index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`<p class="crumb"><a href="/account/mods/${p.slug}">${p.name}</a></p><h1>New version</h1><form id="declare" method="post" data-kind="release" data-id="${p.ids.join(' ')}">
+  return page(c, { v, title: `New version of ${p.name}`, index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`<p class="crumb"><a href="/account/mods/${p.slug}">${p.name}</a></p><h1>New version</h1><form id="declare" method="post" data-kind="release" data-id="${p.ids.join(' ')}">
 ${section('File', html`${fileBox}<div id="own" hidden></div>`, last ? `${REQUIRED} Newest here: ${last.version}.` : REQUIRED)}<div id="rest">${await versionBox(c)}${section('Changelog', html`<textarea name="changelog" rows="6" maxlength="50000" aria-label="Changelog"></textarea>`, 'Markdown.')}${declaration(d && last ? { version: last.version, d, sexual: last.sexual_content } : undefined)}${finish('Publish')}</div></form>` });
 });
 publishing.post('/account/mods/:slug/release', async (c) => {
@@ -108,7 +108,7 @@ publishing.get('/account/mods/:slug', async (c) => {
   if (!c.get('me')) return c.redirect(`/sign-in?next=${encodeURIComponent(c.req.path)}`);
   const p = await mine(c), v = await viewOf(c), { db } = c.get('s'), [pictures, releases] = await Promise.all([db.all('select image_id, object_key, role from project_images where project_id = $1 order by role = \'card\' desc, position, image_id', [p.id]), releasesOf(db, p.id, true)]), here = `/account/mods/${p.slug}`;
   const picture = (x: Record<string, any>) => html`<li><img src="${imageUrl(x.object_key)}" alt=""><span>${x.role === 'card' ? html`<b>Thumbnail</b>` : html`<form method="post" action="${here}/images/${x.image_id}/card"><button class="link">Use as thumbnail</button></form>`}</span><form method="post" action="${here}/images/${x.image_id}/remove"><button class="link">Remove</button></form></li>`;
-  return page(c, { v, title: `Edit ${p.name}`, cls: 'reading narrow', index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`<h1>${p.name}</h1>${c.req.query('new') && html`<p><span class="hl">Published.</span> Add images below.</p>`}<p class="apart"><a class="btn" href="/mods/${p.slug}">View</a><a class="btn go" href="${here}/release">New version</a></p>
+  return page(c, { v, title: `Edit ${p.name}`, index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`${titled(p.name, html`<a class="btn" href="/mods/${p.slug}">View</a><a class="btn go" href="${here}/release">New version</a>`)}${c.req.query('new') && html`<p class="intro"><span class="hl">Published.</span> Add images below.</p>`}
 ${section('Images', html`${pictures.length > 0 && html`<ul class="pictures">${pictures.map(picture)}</ul>`}<input type="file" id="image" accept="image/png,image/jpeg,image/webp,image/gif" multiple aria-label="Images" data-to="${here}/images"><div id="image-out" role="status"></div>`, 'PNG, JPEG, WebP or GIF, up to 5 MB. The first is the thumbnail.')}
 <form id="edit" method="post" action="${here}">${await detailBoxes(c, p)}${sourceBox(p)}
 ${section('Visibility', html`<div class="chips" role="radiogroup" aria-label="Visibility">${[['published', 'Public'], ['unlisted', 'Unlisted'], ['private', 'Private'], ['archived', 'Archived']].map(([k, t]) => chip('visibility', k!, t!, p.status === k, 'radio'))}</div>`)}

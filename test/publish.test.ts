@@ -115,3 +115,14 @@ test('too large, wrong kind, wrong name', async () => {
   const u = await upload(b, { modid: 'fine' }, {}, encodeURIComponent('../../My "Mod".zip')); assert.equal(u.status, 200, u.t); assert.match(u.j.file, /^[A-Za-z0-9][A-Za-z0-9._+-]*\.zip$/);
 });
 void ORIGIN;
+test('avatars: a small square picture, and the old one goes when it is replaced', async () => {
+  const { b, user } = await join('portrait'), other = await join('stranger'), picture = (w: number, h = w) => { const p = new Uint8Array(40); p.set([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]); const v = new DataView(p.buffer); v.setUint32(16, w); v.setUint32(20, h); return p; };
+  const put = (body: Uint8Array, who = b) => who.go('/account/avatar', { method: 'PUT', body: body as BodyInit }), seen = async (key: string) => (await site.browser().go(`/images/${key}`)).status;
+  const first = (await (await put(picture(256))).json() as any).avatar as string; assert.match(first, /^avatars\/[\da-f-]{36}\.png$/); assert.equal(await seen(first), 200); assert.match(await text(site.browser().go('/users/portrait')), new RegExp(`/images/${first}`));
+  for (const [body, status] of [[picture(256, 200), 400], [picture(1024), 400], [strToU8('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'), 400], [new Uint8Array(2 * 1024 ** 2), 413]] as const) assert.equal((await put(body)).status, status);
+  assert.equal(await seen(first), 200); assert.notEqual((await site.browser().go('/account/avatar', { method: 'PUT', body: picture(256) as BodyInit })).status, 200);
+  const second = (await (await put(picture(128))).json() as any).avatar as string; assert.equal(await seen(first), 404); assert.equal(await seen(second), 200);
+  const save = (avatar: string, who = b) => who.go('/account', { form: { name: 'Portrait', avatar, bio: '', website: '' } }); assert.equal((await save(second, other.b)).status, 400);
+  assert.equal((await save(second)).status, 303); assert.equal(await seen(second), 200); assert.equal((await save('')).status, 303); assert.equal(await seen(second), 404);
+  assert.equal((await site.db.one('select avatar from users where user_id = $1', [user]))!.avatar, '');
+});

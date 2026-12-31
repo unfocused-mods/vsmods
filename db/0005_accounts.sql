@@ -56,10 +56,10 @@ create index on audit_log (created_at);
 create index on audit_log (actor_id);
 create index on comments (user_id);
 
--- An uploaded picture of a person: users.avatar is its key in storage, or the name of one of the site's drawings.
+-- An uploaded avatar: users.avatar is its key below images/, or the name of one of the site's drawings.
 create function avatar_unused() returns trigger language plpgsql as $$
 begin
-  insert into file_removals (object_key) values (old.avatar) on conflict do nothing;
+  insert into file_removals (object_key) values ('images/' || old.avatar) on conflict do nothing;
   return null;
 end $$;
 create trigger avatar_unused after update of avatar on users for each row
