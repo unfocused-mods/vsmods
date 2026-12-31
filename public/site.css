@@ -5,7 +5,8 @@
 html{scroll-padding-top:calc(var(--top) + 14px);background:#fff}
 body{margin:0;font:15px/1.4 Archivo,Arial,sans-serif;font-stretch:92%;color:var(--k);font-variant-numeric:tabular-nums;overflow-wrap:break-word}
 a{color:inherit;text-underline-offset:2px;text-decoration-thickness:1px}
-main p a:hover,main dd a:hover,main td a:not(.btn):hover,footer a:hover,.link:hover,.head a:hover,.crumb a:hover{background:var(--y);box-shadow:-4px 0 var(--y),4px 0 var(--y)}
+/* Text links only: what has a box of its own must not be widened. */
+main p a:not(:where(.btn,.tag,.pill)):hover,main dd a:not(:where(.btn,.tag,.pill)):hover,main td a:not(:where(.btn,.tag,.pill)):hover,footer a:not(:where(.btn,.tag,.pill)):hover,.head a:not(:where(.btn,.tag,.pill)):hover,.crumb a:not(:where(.btn,.tag,.pill)):hover,.link:hover{background:var(--y);box-shadow:-4px 0 var(--y),4px 0 var(--y)}
 button,select,input,textarea{font:inherit;font-stretch:inherit;color:inherit;border-radius:0}
 :focus-visible{outline:3px solid var(--k);outline-offset:2px}
 .link{all:unset;cursor:pointer;text-decoration:underline;text-underline-offset:2px;text-decoration-thickness:1px}.link:focus-visible{outline:3px solid var(--k);outline-offset:2px}
