@@ -1,8 +1,8 @@
 // Lists of mods. One place builds the conditions, so that a count, a page of results and a saved search always agree.
 import type { Prefs } from '../prefs.ts';
 import type { Db } from '../services.ts';
-import { AI_PARTS, ALL_RIGHTS, FILTERS, SEXUAL_FILTER, SEXUAL_MASK } from './ai.ts';
-import { linesOf, words, type Query } from './query.ts';
+import { ALL_RIGHTS, SEXUAL_MASK } from './ai.ts';
+import { every, linesOf, TICK_KEYS, TICKS, words, type Query } from './query.ts';
 
 export interface Card {
   id: number; slug: string; name: string; summary: string; handle: string; author: string; avatar: string; owner_id: number; category_id: string; kind: string; tags: string[];
@@ -40,30 +40,37 @@ export function conditions(q: Query, prefs: Prefs): { where: Where; text: string
   const people = (l: string[]) => `(lower(u.handle::text) = any (${w.arg(l)}::text[]) or lower(u.display_name) = any (${w.arg(l)}::text[]))`;
   if (by.length) w.add(people(by));
   if (noby.length) w.add(`not ${people(noby)}`);
-  if (q.side.length) w.add(`p.side::text = any (${w.arg(q.side)}::text[])`);
-  if (q.kind.length) w.add(`p.kind::text = any (${w.arg(q.kind)}::text[])`);
+  for (const k of ['side', 'kind'] as const) if (q[k] && q[k].length < every(k).length) w.add(`p.${k}::text = any (${w.arg(q[k])}::text[])`);
   for (const [k, sql] of [['min', 'p.downloads >='], ['max', 'p.downloads <='], ['followers', 'p.follows >='], ['comments', 'p.comment_count >=']] as const) if (q[k]) w.add(`${sql} ${w.arg(Number(q[k]))}::int`);
   if (q.updated) w.add(`p.updated_at > now() - make_interval(days => ${w.arg(Number(q.updated))}::int)`);
   if (q.stale) w.add(`p.updated_at < now() - make_interval(days => ${w.arg(Number(q.stale))}::int)`);
   if (q.after) w.add(`p.published_at >= ${w.arg(q.after)}::text::date`);
   if (q.before) w.add(`p.published_at < ${w.arg(q.before)}::text::date + 1`);
   if (q.image) w.add("exists (select 1 from project_images i where i.project_id = p.project_id and i.role = 'card')");
-  for (const [options, v] of [...AI_PARTS.map((k) => [FILTERS[k].options, q[k]] as const), [SEXUAL_FILTER, q.sexual] as const]) {
-    const t = options.find(([k]) => k === v)?.[2];
-    if (t?.any) w.add(`p.labels & ${t.any} <> 0`);
-    if (t?.none) w.add(`p.labels & ${t.none} = 0`);
+  // The ticked lists. What is not ticked is left out, whatever else the mod has, and a list that was changed replaces the preferences for it.
+  let off = 0n, asked = 0n;
+  for (const k of TICK_KEYS) {
+    const on = q[k], all = TICKS[k].options.reduce((m, [, , bit]) => m | (bit ?? 0n), 0n); if (!on || !all) continue;
+    asked |= all; if (k === 'source') continue;
+    for (const [v, , bit] of TICKS[k].options) if (bit && !on.includes(v)) off |= bit;
+    if (!on.includes('none')) w.add(`p.labels & ${all} <> 0`);
   }
-  if (q.source) w.add(`p.source_access = ${w.arg(q.source)}::text::source_access`);
-  if (q.licence) w.add({ permissive: "p.licence_spdx ~ '^(MIT|Apache|BSD|Unlicense|MPL)'", copyleft: "p.licence_spdx ~ '^[AL]?GPL'", cc: "p.licence_spdx like 'CC%'", reserved: `p.licence_spdx = '${ALL_RIGHTS}'` }[q.licence]!);
-  if (q.obsolete === 'only') w.add('p.obsolete');
+  if (off) w.add(`p.labels & ${off} = 0`);
+  const oneOf = (k: 'source' | 'licence' | 'status', sql: Record<string, string>) => { if (q[k] && q[k].length < every(k).length) w.add(q[k].map((v) => `(${sql[v]})`).join(' or ') || 'false'); };
+  const LICENCE = { permissive: "p.licence_spdx ~ '^(MIT|Apache|BSD|Unlicense|MPL)'", copyleft: "p.licence_spdx ~ '^[AL]?GPL'", cc: "p.licence_spdx like 'CC%'", reserved: `p.licence_spdx = '${ALL_RIGHTS}'` };
+  oneOf('source', { available: "p.source_access in ('public', 'in_package')", closed: "p.source_access = 'closed'" });
+  oneOf('licence', { ...LICENCE, other: `not coalesce(${Object.values(LICENCE).map((x) => `(${x})`).join(' or ')}, false)` });
+  oneOf('status', { current: 'not p.obsolete', obsolete: 'p.obsolete' });
   if (!q.all) {  // asking for an author by name beats having hidden them
-    const own = by.length ? ` or ${people(by)}` : '', mine = (sql: string) => w.add(`${sql}${own}`);
-    if (prefs.hide & ~SEXUAL_MASK) mine(`p.labels & ${prefs.hide & ~SEXUAL_MASK} = 0`);
-    if (prefs.hide & SEXUAL_MASK && !q.sexual) w.add(`p.labels & ${prefs.hide & SEXUAL_MASK} = 0`);  // only asking for it shows it
-    if (prefs.authors.length) mine(`p.owner_id <> all (${w.arg(prefs.authors)}::bigint[])`);
-    const hidden = prefs.tags.filter((x) => !low(tags).includes(x.toLowerCase()));
-    if (hidden.length) mine(`not p.tags && ${w.arg(hidden)}::text[]`);
-    if (prefs.hideObsolete && !q.obsolete) mine('not p.obsolete');
+    const own = by.length ? ` or ${people(by)}` : '', mine = (sql: string) => w.add(`${sql}${own}`), hide = prefs.hide & ~asked;
+    if (hide & ~SEXUAL_MASK) mine(`p.labels & ${hide & ~SEXUAL_MASK} = 0`);
+    if (hide & SEXUAL_MASK) w.add(`p.labels & ${hide & SEXUAL_MASK} = 0`);  // only asking for it shows it
+    if (prefs.hideObsolete && !q.status) mine('not p.obsolete');
+    if (!q.hidden) {
+      if (prefs.authors.length) mine(`p.owner_id <> all (${w.arg(prefs.authors)}::bigint[])`);
+      const hidden = prefs.tags.filter((x) => !low(tags).includes(x.toLowerCase()));
+      if (hidden.length) mine(`not p.tags && ${w.arg(hidden)}::text[]`);
+    }
   }
   const everything = "(p.name || ' ' || p.summary || ' ' || u.display_name || ' ' || array_to_string(p.tags, ' '))";
   for (const x of [...t.minus, ...q.not.split(/\s+/).filter(Boolean)]) w.add(`${everything} not ilike ${w.arg(like(x))}`);

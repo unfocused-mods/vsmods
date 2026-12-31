@@ -1,6 +1,6 @@
 // The API's reference. The page at /api, the OpenAPI document and the tests all read it, so an endpoint cannot be there without being described.
-import { AI_PARTS, FILTERS, SEXUAL_FILTER, SOURCES } from '../catalogue/ai.ts';
-import { KINDS, LICENCE_GROUPS, SIDES, SORTS } from '../catalogue/query.ts';
+import { AI_PARTS, AI_TICKS } from '../catalogue/ai.ts';
+import { every, KINDS, LICENCE_GROUPS, SIDES, SORTS } from '../catalogue/query.ts';
 
 export interface Param { name: string; in?: 'path' | 'query'; type: 'text' | 'number' | 'date' | '1' | readonly string[]; many?: boolean; about: string }
 export interface Endpoint { path: string; about: string; params: Param[]; example: string; errors?: string }
@@ -12,11 +12,11 @@ const SEARCH: Param[] = [
   { name: 'v', type: 'text', many: true, about: 'Game version line, for example 1.22.' }, { name: 'allv', type: '1', about: 'Match every v, not any.' },
   { name: 'cat', type: 'text', many: true, about: 'Category ID.' }, { name: 'tag', type: 'text', many: true, about: 'Tag.' }, { name: 'any', type: '1', about: 'Match any tag, not every tag.' }, { name: 'notag', type: 'text', many: true, about: 'Tag to exclude.' },
   { name: 'by', type: 'text', many: true, about: 'Author.' }, { name: 'noby', type: 'text', many: true, about: 'Author to exclude.' }, { name: 'side', type: keys(SIDES), many: true, about: 'Where the mod runs.' }, { name: 'kind', type: keys(KINDS), many: true, about: 'Type of project.' },
-  { name: 'noai', type: '1', about: 'No AI anywhere.' }, ...AI_PARTS.map((k): Param => ({ name: k, type: keys(FILTERS[k].options), about: `AI usage: ${FILTERS[k].title.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())}.` })),
-  { name: 'sexual', type: keys(SEXUAL_FILTER), about: 'Sexual content. Excluded unless set.' }, { name: 'source', type: keys(SOURCES), about: 'Source access.' }, { name: 'licence', type: keys(LICENCE_GROUPS), about: 'Licence group.' },
+  { name: 'noai', type: '1', about: 'No AI anywhere.' }, ...AI_PARTS.map((k): Param => ({ name: k, type: every(k), many: true, about: `AI usage allowed in ${AI_TICKS[k].title.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())}. A mod with any other is left out.` })),
+  { name: 'sexual', type: every('sexual'), many: true, about: 'Sexual content allowed. Default: none.' }, { name: 'source', type: every('source'), many: true, about: 'Source access.' }, { name: 'licence', type: keys(LICENCE_GROUPS), many: true, about: 'Licence group.' },
   { name: 'min', type: 'number', about: 'Minimum downloads.' }, { name: 'max', type: 'number', about: 'Maximum downloads.' }, { name: 'followers', type: 'number', about: 'Minimum followers.' }, { name: 'comments', type: 'number', about: 'Minimum comments.' },
   { name: 'updated', type: 'number', about: 'Updated in the last n days.' }, { name: 'stale', type: 'number', about: 'Not updated in the last n days.' }, { name: 'after', type: 'date', about: 'Published on or after.' }, { name: 'before', type: 'date', about: 'Published on or before.' },
-  { name: 'image', type: '1', about: 'Has a thumbnail.' }, { name: 'obsolete', type: ['1', 'only'], about: 'Include obsolete mods, or show only those. Excluded unless set.' },
+  { name: 'image', type: '1', about: 'Has a thumbnail.' }, { name: 'status', type: every('status'), many: true, about: 'Default: current.' },
   { name: 'sort', type: keys(SORTS), about: 'Default: relevance with q, otherwise downloads.' }, { name: 'limit', type: 'number', about: '1 to 100. Default 20.' }, { name: 'page', type: 'number', about: 'Default 1.' },
 ];
 export const ENDPOINTS: Endpoint[] = [

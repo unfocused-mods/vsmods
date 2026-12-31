@@ -1,9 +1,9 @@
 // The public lists: the front page, every list, advanced search, an author's page and comparing.
 import { Hono } from 'hono';
-import { AI_PARTS, contentOf, FILTERS, SEXUAL_FILTER, SOURCES } from '../catalogue/ai.ts';
+import { AI_PARTS, AI_PLACES, AI_TICKS, contentOf, METHODS, SOURCES, type AiPart } from '../catalogue/ai.ts';
 import { categories, type Categories } from '../catalogue/categories.ts';
 import { cardsById, count, list, tallies, type Card } from '../catalogue/list.ts';
-import { emptyQuery, filtersOn, isNoAi, KINDS, LICENCE_GROUPS, linesOf, readQuery, SIDES, SORTS, SPANS, title, words, writeQuery, type Query } from '../catalogue/query.ts';
+import { emptyQuery, every, filtersOn, linesOf, readQuery, settle, SIDES, SORTS, SPANS, ticked, TICKS, title, usual, usualLine, words, writeQuery, type Query, type Tick } from '../catalogue/query.ts';
 import { Refused, type App, type Ctx } from '../http.ts';
 import { browse, page, viewOf } from './layout.ts';
 import { ago, aiSummary, art, attr, byline, chip, day, downloads, face, heading, html, link, many, modUrl, num, option, outLink, rows, thumb, tick, tiles, userUrl, warned, works, type Html, type Part, type View } from './parts.ts';
@@ -17,7 +17,7 @@ lists.get('/', async (c) => {
   const take = (l: Card[], n: number) => { const out = l.filter((m) => !used.has(m.id)).slice(0, n); out.forEach((m) => used.add(m.id)); return out; };
   const [up, fresh, changed, most, liked, whole, week, tally] = await Promise.all([
     list(db, any, prefs, { sort: 'trending', limit: 40 }), list(db, any, prefs, { sort: 'new', limit: 60 }), list(db, any, prefs, { sort: 'updated', limit: 60 }), list(db, any, prefs, { sort: 'downloads', limit: 80 }),
-    list(db, { ...any, min: '400', max: '12000', updated: '200' }, prefs, { sort: 'rate', limit: 40 }), count(db, { ...any, all: '1', obsolete: '1' }, prefs),
+    list(db, { ...any, min: '400', max: '12000', updated: '200' }, prefs, { sort: 'rate', limit: 40 }), count(db, { ...any, all: '1' }, prefs),
     db.one(`select count(*) filter (where published_at > now() - interval '7 days')::int as born, count(*) filter (where updated_at > now() - interval '7 days')::int as changed from projects p where status = 'published' and ($1 = '' or game_lines @> array[$1::text]) and labels & $2::bigint = 0`, [prefs.line, String(prefs.hide)]),
     list(db, any, prefs, { limit: 1 }).then((l) => tallies(db, l.where))]);
   const lead = up.cards.find((m) => m.image) ?? up.cards[0]; if (lead) used.add(lead.id);
@@ -42,7 +42,7 @@ lists.get('/users/:handle', async (c) => {
 });
 
 async function listing(c: Ctx, path: string, o: { cat?: string; by?: string; person?: Record<string, any> } = {}): Promise<Response> {
-  const { db } = c.get('s'), v = await viewOf(c), cats = await categories(db), asked = new URL(c.req.url).searchParams, q = readQuery(asked), named = LISTS[path], from = (Math.max(1, Math.min(500, Number(asked.get('page')) || 1)) - 1) * PAGE;
+  const { db } = c.get('s'), v = await viewOf(c), cats = await categories(db), asked = new URL(c.req.url).searchParams, q = settle(readQuery(asked), v.prefs), named = LISTS[path], from = (Math.max(1, Math.min(500, Number(asked.get('page')) || 1)) - 1) * PAGE;
   const ask: Query = { ...q, cat: o.cat ? [o.cat] : q.cat, by: o.by ? [o.by] : q.by }, sort = q.sort || (q.q ? '' : named?.[1] ?? 'downloads');
   if (path === '/follow-rate') { ask.min ||= '400'; ask.max ||= '12000'; ask.updated ||= '200'; }
   const r = await list(db, ask, v.prefs, { sort, limit: PAGE, offset: from }), url = (change: Partial<Query>, more = '') => { const s = writeQuery({ ...q, ...change }); return `${path}${s}${more && (s ? '&' : '?') + more}`; };
@@ -58,7 +58,7 @@ async function listing(c: Ctx, path: string, o: { cat?: string; by?: string; per
 ${o.person && html`<p class="intro">${many(mine!.n, 'mod')}. ${downloads(mine!.dl)}. ${outLink(o.person.website)} <button class="link" form="set-view" name="author" value="${o.person.user_id}">${v.prefs.authors.includes(Number(o.person.user_id)) ? 'Unhide author' : 'Hide author'}</button></p>${o.person.bio && html`<p class="intro">${o.person.bio}</p>`}`}${path === '/follow-rate' && html`<p class="intro">Followers per download. 400 to 12,000 downloads, updated in the last 200 days.</p>`}
 ${parts.length > 1 && html`<nav class="shelves" aria-label="In ${top!.title}">${parts.map((x) => html`<a href="/categories/${x.id}${writeQuery(q)}" ${attr('aria-current="page"', x.id === o.cat)}><span class="ph art">${art(v, x.art, x.title)}</span><span><b>${x.title}</b><small>${num(partCounts!.categories.get(x.id) ?? 0)}</small></span></a>`)}</nav>`}
 ${people.length > 0 && html`<p class="also">${people.map((a) => html`<a class="pill" href="${userUrl(a.handle)}">Author: ${a.display_name}</a>`)}</p>`}
-<div class="tools"><button class="btn" type="button" data-panel="filters">Filters${on.length > 0 && html`<i class="n">${on.length}</i>`}</button><label>Sort <select form="filters" name="sort" data-send aria-label="Sort">${q.q && option('', 'Relevance', q.sort)}${SORTS.map(([k, x]) => option(k, x, sort))}</select></label>
+<div class="tools"><button class="btn" type="button" data-panel="filters">Filters${on.length > 0 && html`<i class="n">${on.length}</i>`}</button><label>Sort <select form="filters" name="sort" data-usual="${q.q ? '' : named?.[1] ?? 'downloads'}" data-send aria-label="Sort">${q.q && option('', 'Relevance', q.sort)}${SORTS.map(([k, x]) => option(k, x, sort))}</select></label>
 <span class="seg" role="group" aria-label="View"><button form="set-view" name="view" value="list" aria-pressed="${String(v.prefs.view === 'list')}">List</button><button form="set-view" name="view" value="grid" aria-pressed="${String(v.prefs.view === 'grid')}">Grid</button></span>${v.prefs.view === 'list' && html`<button class="btn" type="button" id="picking" aria-pressed="false">Compare</button>`}<span class="count">${many(r.total, 'mod')}</span>${(on.length > 0 || q.q) && (v.signedIn ? html`<form method="post" action="/account/searches"><input type="hidden" name="path" value="${url({})}"><button class="link">Save search</button></form>` : '')}</div>
 ${on.length > 0 && html`<p class="limits">${on.map((f) => html`<a class="lim" href="${path}${writeQuery(f.without)}" title="Remove">${f.text}<span aria-hidden="true">×</span></a>`)}<a class="link" href="${path}${writeQuery({ ...emptyQuery(), q: q.q })}">Clear all</a></p>`}
 ${tagRow.length > 1 && html`<div class="tagline">${tagRow.map(([x, n]) => html`<a class="tag" href="${toggleTag(q, x, url)}">${x} <small>${num(n)}</small></a>`)}<button class="tag all" type="button" data-panel="filters">All tags</button></div>`}
@@ -71,9 +71,30 @@ ${r.total > shown ? html`<p class="all"><a class="btn" id="more" href="${url({},
 }
 const toggleTag = (q: Query, t: string, url: (c: Partial<Query>) => string) => url({ tag: q.tag.includes(t) ? q.tag.filter((x) => x !== t) : [...q.tag, t], notag: q.notag.filter((x) => x !== t) });
 
-const pick = (name: string, options: readonly (readonly [string, string, ...unknown[]])[], q: string, first = 'Any', label = name): Html => html`<select name="${name}" id="f-${name}" aria-label="${label}">${option('', first, q)}${options.map(([k, t]) => option(k, t, q))}</select>`;
-const aiBox = (q: Query): Html => html`<label class="tick"><input type="checkbox" name="noai" value="1" id="f-noai" ${attr('checked', isNoAi(q))}><span>No AI</span></label><div class="pairs">${AI_PARTS.map((k) => html`<label class="line"><span>${FILTERS[k].title}</span>${pick(k, FILTERS[k].options, q[k])}</label>`)}</div>`;
-const versionChips = (v: View, q: Query): Html => { const on = linesOf(q, v.prefs.line); return html`<div class="chips" data-versions>${v.lines.map((l) => chip('v', l, l, on.includes(l)))}${chip('v', 'any', 'Any', !on.length)}</div>`; };
+// A number typed on the advanced page may not be among the choices here. It is listed, or changing something else would lose it.
+const pick = (name: string, options: readonly (readonly [string, string, ...unknown[]])[], q: string, first = 'Any', label = name, say = (v: string) => v): Html => html`<select name="${name}" id="f-${name}" aria-label="${label}">${option('', first, q)}${options.map(([k, t]) => option(k, t, q))}${q && !options.some(([k]) => k === q) && option(q, say(q), q)}</select>`;
+
+/** A list to tick. What is ticked is shown. It starts as the preferences have it. */
+function ticks(v: View, q: Query, k: Tick, n?: Map<string, number>): Html {
+  const on = ticked(q, k, v.prefs), { title: name, options } = TICKS[k];
+  return html`<div class="ticks" data-ticks="${k}" data-usual="${usual(k, v.prefs, q.all).join()}">${options.map(([x, t]) => html`<div>${tick(k, x, t, on.includes(x), n && (on.includes(x) || q[k] === null) ? n.get(x) ?? 0 : undefined)}${options.length > 2 && html`<button type="button" class="only" id="only-${k}-${x}" data-only aria-label="${name}: only ${t}">Only</button>`}</div>`)}</div>`;
+}
+const isUsualAi = (q: Query) => AI_PARTS.every((k) => q[k] === null);
+/** Every part of a mod against every way of making it: the same rows as on the preferences page. */
+function aiBox(v: View, q: Query, open: boolean): Html {
+  const rules = AI_PARTS.some((k) => usual(k, v.prefs, q.all).length < every(k).length), now = AI_PARTS.map((k) => ticked(q, k, v.prefs)), state = rules && isUsualAi(q) ? 'usual' : now.every((l) => l.join() === 'none') ? 'none' : now.every((l, i) => l.length === every(AI_PARTS[i]!).length) ? 'any' : '';
+  const cell = (k: AiPart, x: string) => { const o = AI_TICKS[k].options.find(([y]) => y === x); return html`<td>${o && html`<label><input type="checkbox" name="${k}" value="${x}" id="t-${k}-${x}" aria-label="${AI_TICKS[k].title}: ${o[1]}" ${attr('checked', ticked(q, k, v.prefs).includes(x))}></label>`}</td>`; };
+  const master = (x: string, t: string, words: Part = '') => html`<label class="${words ? 'tick' : ''}"><input type="checkbox" id="all-${x}" data-column="${x}" ${!words && html`aria-label="All: ${t}"`} ${attr('checked', AI_PLACES.every((k) => !every(k).includes(x) || ticked(q, k, v.prefs).includes(x)))}>${words && html`<span>${words}</span>`}</label>`;
+  const table = html`<table><thead><tr><td></td>${METHODS.map(([, t]) => html`<th scope="col">${t}</th>`)}</tr></thead><tbody>${open && html`<tr class="all"><th scope="row">All</th><td></td>${METHODS.slice(1).map(([x, t]) => html`<td>${master(x, t)}</td>`)}</tr>`}
+${AI_PLACES.map((k) => html`<tr data-ticks="${k}" data-usual="${usual(k, v.prefs, q.all).join()}"><th scope="row">${AI_TICKS[k].title}</th>${METHODS.map(([x]) => cell(k, x))}</tr>`)}</tbody></table>`;
+  // In the narrow column the two ticks for everything at once come first, and the table is behind them.
+  const uneven = METHODS.slice(1).some(([x]) => new Set(AI_PLACES.filter((k) => every(k).includes(x)).map((k) => ticked(q, k, v.prefs).includes(x))).size > 1) || AI_PLACES.some((k) => !ticked(q, k, v.prefs).includes('none'));
+  return html`<div class="ai" data-ai><div class="seg" role="group" aria-label="AI usage">${([...(rules ? [['usual', 'Preferences']] : []), ['any', 'Any'], ['none', 'No AI']] as [string, string][]).map(([x, t]) => html`<button type="button" id="ai-${x}" data-preset="${x}" aria-pressed="${String(x === state)}">${t}</button>`)}</div>
+<div class="parts"><div><h3>Code</h3>${ticks(v, q, 'code')}</div><div data-table><h3>Assets and text</h3>${open ? table : html`<div class="masters">${METHODS.slice(1).map(([x, t]) => master(x, t, t))}</div><details id="ai-parts" ${attr('open', uneven)}><summary>By part</summary>${table}</details>`}</div></div></div>`;
+}
+/** What is in force but has no field in this form goes along unseen. */
+const carried = (q: Query, keys: readonly Tick[]): Part => keys.map((k) => q[k] && html`<input type="hidden" name="${k}" value="${q[k].join() || '-'}">`);
+const versionChips = (v: View, q: Query): Html => { const on = linesOf(q, v.prefs.line); return html`<div class="chips" data-versions data-usual="${usualLine(v.prefs)}">${v.lines.map((l) => chip('v', l, l, on.includes(l)))}${chip('v', 'any', 'Any', !on.length)}</div>`; };
 const categoryOptions = (cats: Categories, now: string): Html => html`${option('', 'All', now)}${cats.sections.map(([t, l]) => html`<optgroup label="${t}">${l.map((x) => html`${option(x.id, x.title, now)}${cats.parts(x.id).map((p) => option(p.id, `\u2003${p.title}`, now))}`)}</optgroup>`)}`;
 const AMOUNTS = [['100', '100+'], ['1000', '1,000+'], ['10000', '10,000+'], ['100000', '100,000+']] as const;
 
@@ -81,35 +102,34 @@ function filters(v: View, q: Query, cats: Categories, t: Awaited<ReturnType<type
   const box = (name: string, inner: Part) => html`<fieldset><legend>${name}</legend>${inner}</fieldset>`, n = new Map(t.tags), shown = [...new Set([...q.tag, ...q.notag, ...t.tags.map(([x]) => x)])], here = path.startsWith('/categories/') ? path.slice(12) : q.cat[0] ?? '';
   const off = (x: string) => url({ notag: q.notag.includes(x) ? q.notag.filter((y) => y !== x) : [...q.notag, x], tag: q.tag.filter((y) => y !== x) });
   return html`<form class="filters" id="filters" action="${path.startsWith('/categories/') ? '/mods' : path}" data-live><p class="sum"><b>${many(total, 'mod')}</b>${any && html`<a href="${path}${writeQuery({ ...emptyQuery(), q: q.q })}">Clear all</a>`}</p>
-<input type="hidden" name="q" value="${q.q}">${(['tag', 'notag', 'by', 'noby'] as const).flatMap((k) => q[k].map((x) => html`<input type="hidden" name="${k}" value="${x}">`))}${(['not', 'in', 'any', 'allv', 'max', 'followers', 'comments', 'stale', 'before', 'after', 'all'] as const).map((k) => q[k] && html`<input type="hidden" name="${k}" value="${q[k]}">`)}
-${box('Category', html`<select name="cat" id="f-cat" aria-label="Category">${categoryOptions(cats, here)}</select>`)}
+<input type="hidden" name="q" value="${q.q}">${(['tag', 'notag', 'by', 'noby'] as const).flatMap((k) => q[k].map((x) => html`<input type="hidden" name="${k}" value="${x}">`))}${(['not', 'in', 'any', 'allv', 'max', 'followers', 'comments', 'stale', 'before', 'after', 'hidden', 'all'] as const).map((k) => q[k] && html`<input type="hidden" name="${k}" value="${q[k]}">`)}${carried(q, ['kind', 'licence'])}
+${box('Category', q.cat.length > 1 && here === q.cat[0] ? q.cat.map((x) => tick('cat', x, cats.title(x), true)) : html`<select name="cat" id="f-cat" aria-label="Category">${categoryOptions(cats, here)}</select>`)}
+${box('Game version', versionChips(v, q))}${box('AI usage', aiBox(v, q, false))}
+${box('Side', ticks(v, q, 'side', t.sides))}${box('Source', ticks(v, q, 'source'))}${box('Sexual content', ticks(v, q, 'sexual'))}${box('Status', ticks(v, q, 'status'))}
 ${box('Tags', html`<input id="f-tag" type="search" placeholder="Search tags" autocomplete="off" aria-label="Search tags"><ul class="tags">${shown.map((x, i) => { const state = q.tag.includes(x) ? 'on' : q.notag.includes(x) ? 'off' : i > 11 ? 'more' : '', say = `${state === 'off' ? 'Unhide' : 'Hide'} ${x}`; return html`<li class="${state}"><a href="${toggleTag(q, x, url)}">${x}</a><small>${state === 'off' ? '' : num(n.get(x) ?? 0)}</small><a class="no" href="${off(x)}" title="${say}" aria-label="${say}">${state === 'off' ? '+' : '×'}</a></li>`; })}</ul>${shown.length > 12 && html`<button type="button" class="link" data-moretags>All ${shown.length} tags</button>`}`)}
-${box('Game version', versionChips(v, q))}${box('AI usage', aiBox(q))}
-${box('Side', SIDES.map(([k, x]) => tick('side', k, x, q.side.includes(k), t.sides.get(k) ?? 0)))}
-${box('Source', html`${pick('source', SOURCES, q.source, 'Any', 'Source')}<br>${pick('licence', LICENCE_GROUPS, q.licence, 'Any licence', 'Licence')}`)}
-${box('Sexual content', pick('sexual', SEXUAL_FILTER, q.sexual, 'Preferences', 'Sexual content'))}${box('Updated', pick('updated', SPANS, q.updated, 'Any time', 'Updated'))}${box('Downloads', pick('min', AMOUNTS, q.min, 'Any', 'Downloads'))}
-${box('Other', html`${tick('image', '1', 'Has image', !!q.image)}${tick('obsolete', '1', 'Include obsolete', !!q.obsolete)}`)}
+${box('Updated', pick('updated', SPANS, q.updated, 'Any time', 'Updated', (x) => `Last ${num(Number(x))} days`))}${box('Downloads', pick('min', AMOUNTS, q.min, 'Any', 'Downloads', (x) => `${num(Number(x))}+`))}${box('Image', tick('image', '1', 'Has image', !!q.image))}
 <noscript><p><button class="btn go">Apply</button></p></noscript><p><a class="btn" href="/search${writeQuery({ ...q, cat: here ? [here] : [] })}">Advanced search</a></p></form>`;
 }
 
 lists.get('/search', async (c) => {
-  const { db } = c.get('s'), v = await viewOf(c), cats = await categories(db), q = readQuery(new URL(c.req.url).searchParams), all = await list(db, emptyQuery(), v.prefs, { limit: 1 }), [t, found] = await Promise.all([tallies(db, all.where), list(db, q, v.prefs, { limit: 12 })]), n = cats.sum(t.categories), on = filtersOn(q, cats.title).length + (q.q ? 1 : 0);
+  const { db } = c.get('s'), v = await viewOf(c), cats = await categories(db), q = settle(readQuery(new URL(c.req.url).searchParams), v.prefs), all = await list(db, emptyQuery(), v.prefs, { limit: 1 }), [t, found] = await Promise.all([tallies(db, all.where), list(db, q, v.prefs, { limit: 12 })]), n = cats.sum(t.categories), on = filtersOn(q, cats.title).length + (q.q ? 1 : 0);
   const box = (name: string, inner: Part, cls = '') => html`<fieldset class="${cls}"><legend>${name}</legend>${inner}</fieldset>`, line = (t2: string, inner: Part) => html`<label class="line"><span>${t2}</span>${inner}</label>`, amount = (k: 'min' | 'max' | 'followers' | 'comments', t2: string) => line(t2, html`<input type="number" min="1" name="${k}" value="${q[k]}" inputmode="numeric">`);
   const namesOf = (k: 'tag' | 'notag' | 'by' | 'noby') => q[k].map((x) => html`<label class="lim"><input type="checkbox" name="${k}" value="${x}" checked hidden>${k.startsWith('no') && 'Not '}${x}<span aria-hidden="true">×</span></label>`);
   return page(c, { v, title: 'Advanced search', index: !on, main: html`<h1>Advanced search</h1><form id="advanced" class="adv" action="/mods">
 ${box('Text', html`${line('Contains', html`<input name="q" value="${q.q}" placeholder='lantern or "exact phrase"'>`)}${line('Does not contain', html`<input name="not" value="${q.not}">`)}${line('Search in', pick('in', [['name', 'Name'], ['summary', 'Summary'], ['author', 'Author']], q.in, 'All fields'))}`)}
-${box('Tags', html`<div class="add"><input list="l-tags" placeholder="Tag" aria-label="Tag" autocomplete="off" data-adds="tag"><button type="button" class="btn" data-add="tag">Require</button><button type="button" class="btn" data-add="notag">Hide</button></div><datalist id="l-tags">${t.tags.map(([x]) => html`<option value="${x}">`)}</datalist><div class="picked">${namesOf('tag')}${namesOf('notag')}</div><p class="often">${t.tags.filter(([x]) => !q.tag.includes(x) && !q.notag.includes(x)).slice(0, 18).map(([x]) => html`<button type="button" class="tag" data-add="tag" data-value="${x}">${x}</button>`)}</p>${tick('any', '1', 'Match any tag', !!q.any)}`)}
-${box('AI usage', aiBox(q), 'full')}
-${box('Source and licence', html`${line('Source', pick('source', SOURCES, q.source))}${line('Licence', pick('licence', LICENCE_GROUPS, q.licence))}`)}
-${box('Sexual content', line('Content', pick('sexual', SEXUAL_FILTER, q.sexual, 'Preferences')))}
 ${box('Author', html`<div class="add"><input placeholder="Author" aria-label="Author" autocomplete="off" data-adds="by"><button type="button" class="btn" data-add="by">Require</button><button type="button" class="btn" data-add="noby">Hide</button></div><div class="picked">${namesOf('by')}${namesOf('noby')}</div>`)}
+${box('Tags', html`<div class="add"><input list="l-tags" placeholder="Tag" aria-label="Tag" autocomplete="off" data-adds="tag"><button type="button" class="btn" data-add="tag">Require</button><button type="button" class="btn" data-add="notag">Hide</button></div><datalist id="l-tags">${t.tags.map(([x]) => html`<option value="${x}">`)}</datalist><div class="picked">${namesOf('tag')}${namesOf('notag')}</div><p class="often">${t.tags.filter(([x]) => !q.tag.includes(x) && !q.notag.includes(x)).slice(0, 18).map(([x]) => html`<button type="button" class="tag" data-add="tag" data-value="${x}">${x}</button>`)}</p>${tick('any', '1', 'Match any tag', !!q.any)}`)}
 ${box('Game version', html`${versionChips(v, q)}${tick('allv', '1', 'Match all selected versions', !!q.allv)}`)}
-${box('Side', SIDES.map(([k, x]) => tick('side', k, x, q.side.includes(k), t.sides.get(k) ?? 0)))}
-${box('Type', KINDS.map(([k, x]) => tick('kind', k, x, q.kind.includes(k))))}
-${box('Category', cats.sections.map(([s, l]) => html`<div><h4>${s}</h4>${l.map((x) => html`<div class="branch">${tick('cat', x.id, x.title, q.cat.includes(x.id), n.get(x.id) ?? 0)}${cats.parts(x.id).length > 1 && html`<details ${attr('open', cats.parts(x.id).some((p) => q.cat.includes(p.id)))}><summary>Subcategories</summary>${cats.parts(x.id).map((p) => tick('cat', p.id, p.title, q.cat.includes(p.id), n.get(p.id) ?? 0))}</details>`}</div>`)}</div>`), 'full cols4')}
+${box('Side', ticks(v, q, 'side'))}
+${box('Type', ticks(v, q, 'kind'))}
+${box('AI usage', aiBox(v, q, true), 'full')}
+${box('Source', ticks(v, q, 'source'))}
+${box('Licence', ticks(v, q, 'licence'))}
+${box('Sexual content', ticks(v, q, 'sexual'))}
+${box('Category', html`<label class="tick any"><input type="checkbox" id="any-cat" data-any="cat" ${attr('checked', !q.cat.length)}><span>Any category</span></label>${cats.sections.map(([s, l]) => html`<div><h4>${s}</h4>${l.map((x) => html`<div class="branch">${tick('cat', x.id, x.title, q.cat.includes(x.id), n.get(x.id) ?? 0)}${cats.parts(x.id).length > 1 && html`<details ${attr('open', cats.parts(x.id).some((p) => q.cat.includes(p.id)))}><summary>Subcategories</summary>${cats.parts(x.id).map((p) => tick('cat', p.id, p.title, q.cat.includes(p.id), n.get(p.id) ?? 0))}</details>`}</div>`)}</div>`)}`, 'full cols4')}
 ${box('Popularity', html`${amount('min', 'Min downloads')}${amount('max', 'Max downloads')}${amount('followers', 'Min followers')}${amount('comments', 'Min comments')}`)}
 ${box('Dates', html`${line('Updated', pick('updated', SPANS, q.updated, 'Any time'))}${line('Not updated', pick('stale', [['183', 'Last 6 months'], ['365', 'Last year'], ['730', 'Last 2 years']], q.stale))}${line('Published after', html`<input type="date" name="after" value="${q.after}">`)}${line('Published before', html`<input type="date" name="before" value="${q.before}">`)}`)}
-${box('Other', html`${line('Obsolete mods', pick('obsolete', [['1', 'Show'], ['only', 'Only obsolete']], q.obsolete, 'Hide'))}${tick('image', '1', 'Has image', !!q.image)}${tick('all', '1', html`Ignore <a href="/account/preferences">Preferences</a>`, !!q.all)}`)}
+${box('Other', html`<h3>Status</h3>${ticks(v, q, 'status')}<h3>Image</h3>${tick('image', '1', 'Has image', !!q.image)}${(v.prefs.authors.length > 0 || v.prefs.tags.length > 0 || q.hidden) && html`<h3><a href="/account/preferences">Preferences</a></h3>${tick('hidden', '1', 'Show hidden authors and tags', !!q.hidden)}`}${q.all && html`<input type="hidden" name="all" value="1">`}`)}
 <div class="live full" id="live" aria-live="polite"><b>${many(found.total, 'mod')}</b><button class="btn go">Show results</button>${on > 0 && html`<a href="/search">Reset</a>`}</div></form><div id="sample">${found.total ? tiles(v, found.cards, 1) : html`<p class="quiet">No mods found.</p>`}</div>` });
 });
 
