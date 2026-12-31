@@ -15,6 +15,7 @@ export async function findSession(s: Services, token: string): Promise<Me | null
 export async function startSession(s: Services, user: number, agent: string, strong: boolean): Promise<{ token: string; maxAge: number }> {
   const { secret, hash } = await newSecret();
   await s.db.one(`insert into sessions (token_hash, user_id, label, expires_at, strong_until) values ($1, $2, $3, now() + make_interval(days => ${KEEP.session}), case when $4 then now() + interval '10 minutes' end)`, [hash, user, deviceName(agent), strong]);
+  await s.db.one('update users set signed_in_at = now(), idle_warned_at = null where user_id = $1', [user]);
   return { token: secret, maxAge: KEEP.session * 86400 };
 }
 

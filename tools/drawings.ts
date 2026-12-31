@@ -7,7 +7,7 @@ import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 const [what, site] = process.argv.slice(2), ART = 'public/art', PACK = '.data/drawings.tar';
 if (!['store', 'fetch'].includes(what!) || !['test', 'live'].includes(site!)) { console.error('Usage: node tools/drawings.ts store|fetch test|live'); process.exit(1); }
 const key = `${site === 'test' ? 'vsmods-test' : 'vsmods'}-files/site/drawings.tar`, run = (file: string, args: string[]) => execFileSync(file, args, { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, WRANGLER_HIDE_BANNER: 'true' } });
-const wrangler = (...args: string[]) => run(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'r2', 'object', ...args, `--file=${PACK}`, '--remote']);
+const wrangler = (...args: string[]) => run(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'r2', 'object', ...args, `--file=${PACK}`, '--remote', ...(site === 'live' ? ['--jurisdiction=eu'] : [])]);
 const names = () => readdirSync(ART).filter((f) => /^[a-z0-9-]+\.png$/.test(f));
 
 mkdirSync('.data', { recursive: true }); mkdirSync(ART, { recursive: true });
