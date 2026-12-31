@@ -1,4 +1,5 @@
 // What has to happen every hour: by a timer in Node, by a cron trigger on Cloudflare.
+import { idleAccounts } from './auth/idle.ts';
 import { KEEP } from './policy.ts';
 import type { Services } from './services.ts';
 import { syncOfficial } from './sync.ts';
@@ -11,6 +12,7 @@ export async function hourly(s: Services): Promise<void> {
   for (const table of ['email_links', 'sessions', 'passkey_challenges']) await s.db.one(`delete from ${table} where expires_at < now()`);
   await s.db.one('delete from cache where until < now()');
   await forget(s);
+  await idleAccounts(s);
   await removeFiles(s);
   // Once a day. The official site being down is no reason to fail.
   if (await s.cache.add('sync-official', 86_000) === 1) await syncOfficial(s).catch((e: unknown) => console.error('sync', e));

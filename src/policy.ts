@@ -13,11 +13,13 @@ export const KEEP = {
   closedReport: 365,
   notification: 90,
   guestCookie: 400,
+  idle: 3 * 365,        // an account that nobody signs in to
+  idleNotice: 30,       // the email about it comes this long before
 } as const;
 
 /** Set by the companies that run the servers, and not by this code. Check them when a plan changes. */
 export const ELSEWHERE = {
-  cloudflareLog: 7,     // Workers Logs
+  errorLog: 7,          // Workers Logs. Requests are not logged: "invocation_logs" in wrangler.jsonc
   backup: 2,            // PlanetScale's default backup schedule
 } as const;
 

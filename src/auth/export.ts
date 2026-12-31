@@ -12,7 +12,7 @@ export async function exportAccount(s: Services, user: number, prefs: Prefs): Pr
   const version = `r.version, p.slug::text as mod`;
   return {
     site: config.origin, made_at: new Date(),
-    account: await one(`select user_id as number, handle::text as username, display_name as name, email::text as email, email_verified as email_confirmed_at, bio as about, website, avatar, case when avatar like 'avatars/%' then $2 || '/images/' || avatar end as avatar_url, role::text as role, created_at from users where user_id = $1`, [config.origin]),
+    account: await one(`select user_id as number, handle::text as username, display_name as name, email::text as email, email_verified as email_confirmed_at, bio as about, website, avatar, case when avatar like 'avatars/%' then $2 || '/images/' || avatar end as avatar_url, role::text as role, created_at, signed_in_at as last_sign_in_at from users where user_id = $1`, [config.origin]),
     sign_in: {
       passkeys: await all('select label, created_at, last_used_at from passkeys where user_id = $1 order by created_at'),
       authenticator_app: await one('select confirmed_at as turned_on_at from totp_factors where user_id = $1') ?? null,

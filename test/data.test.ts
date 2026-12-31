@@ -143,3 +143,14 @@ test('moderation is logged, and the author of a comment is told why', async () =
   assert.deepEqual((await site.db.all("select action, subject_id::int as id, detail->>'to' as role from audit_log where via = 'database' and subject = 'user' order by entry_id")), [{ action: 'user.role', id: moderator, role: 'moderator' }, { action: 'user.close', id: user, role: null }, { action: 'user.reopen', id: user, role: null }]);
   assert.ok(await count("audit_log where action = 'project.delete' and detail->>'slug' = 'gonemod'"));
 });
+test('an account that nobody signs in to is deleted, after an email', async () => {
+  const { b, user, email } = await join('sleeper'), { user: author } = await join('oldauthor'), { user: helper } = await join('helper'), { user: warden } = await join('sleepywarden'), { user: awake } = await join('awake'), all = [user, author, helper, warden];
+  const { project } = await addMod(site, 'classic', { owner: author }); await addMod(site, 'unfinished', { owner: user, status: 'draft' }); await site.db.one("insert into project_members (project_id, user_id, role, accepted_at) values ($1, $2, 'maintainer', now())", [project, helper]); await site.db.one("update users set role = 'moderator' where user_id = $1", [warden]);
+  const idle = (days: number, who = all) => site.db.one(`update users set signed_in_at = now() - interval '${days} days' where user_id = any ($1::bigint[])`, [who]), gone = async () => (await site.db.all('select user_id::int as id from users where deleted_at is not null and user_id = any ($1::bigint[])', [[...all, awake]])).map((x) => x.id), sent = () => site.sent.filter((m) => /will be deleted/.test(m.subject)).map((m) => m.to);
+  await idle(1064); await hourly(site.s); assert.deepEqual(sent(), []);
+  await idle(5000); await hourly(site.s); await hourly(site.s); assert.deepEqual(sent(), [email], 'one email, and only to somebody without a published mod'); assert.deepEqual(await gone(), [], 'nobody is deleted before the notice has passed, however long ago they signed in');
+  const notice = (days: number) => site.db.one(`update users set idle_warned_at = now() - interval '${days} days' where user_id = $1`, [user]); await notice(29); await hourly(site.s); assert.deepEqual(await gone(), []);
+  await notice(31); await b.go('/sign-in/email', { form: { email } }); await b.go(lastLink(), { form: {} }); const back = (await site.db.one('select signed_in_at > now() - interval \'1 hour\' as fresh, idle_warned_at as w from users where user_id = $1', [user]))!;
+  assert.deepEqual(back, { fresh: true, w: null }); await hourly(site.s); assert.deepEqual(await gone(), [], 'signing in keeps the account');
+  await idle(5000, [user]); await notice(31); await hourly(site.s); assert.deepEqual(await gone(), [user]); assert.equal(await count("projects where slug = 'unfinished'"), 0);
+});

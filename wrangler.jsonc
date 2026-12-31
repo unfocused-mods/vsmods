@@ -11,14 +11,14 @@
   "assets": { "directory": "./public", "binding": "ASSETS" },
   "placement": { "region": "aws:eu-west-1" },  // beside the database: a page asks it several things in a row
   "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000000" }],
-  "r2_buckets": [{ "binding": "FILES", "bucket_name": "vsmods-files" }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "vsmods-files", "jurisdiction": "eu" }],
   "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["no-reply@vsmods.download"] }],
   "queues": {
     "producers": [{ "binding": "DOWNLOADS", "queue": "vsmods-downloads" }],
     "consumers": [{ "queue": "vsmods-downloads", "max_batch_size": 100, "max_batch_timeout": 30 }]
   },
   "triggers": { "crons": ["17 * * * *"] },
-  "observability": { "enabled": true },
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
 
   // The test site: "wrangler deploy --env test". The same code with a database, files, queue and keys of its own, on the same plan and the same
   // Postgres server. It asks for a password (secret TEST_PASSWORD) and will not start without one.
@@ -39,7 +39,7 @@
         "consumers": [{ "queue": "vsmods-test-downloads", "max_batch_size": 100, "max_batch_timeout": 30 }]
       },
       "triggers": { "crons": ["47 * * * *"] },
-      "observability": { "enabled": true }
+      "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
     }
   }
 }

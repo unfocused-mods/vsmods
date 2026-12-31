@@ -55,7 +55,8 @@ policies.get('/policies/privacy', (c) => {
   const nz = c.get('s').config.operator.country === 'New Zealand';
   return policy(c, 'privacy', [...operator(c), ['Law', html`GDPR, UK GDPR${nz && ', Privacy Act 2020 (New Zealand)'}`]], [
 part('data', 'Data', html`<h3>Without an account</h3>${table(['Data', 'Purpose', 'Legal basis', 'Kept'], [
-    ['IP address, browser, address requested', 'Sending the page, security', INTEREST, `${days(ELSEWHERE.cloudflareLog)}, in Cloudflare’s request log`],
+    ['IP address, browser, address requested', 'Sending the page, security', INTEREST, 'Not stored by vsmods. Cloudflare handles them to deliver the page'],
+    ['Error messages of the site', 'Finding faults', INTEREST, `${days(ELSEWHERE.errorLog)}, in Cloudflare’s log`],
     ['Hash of the IP address, made with a secret key and different each day', 'Rate limits, counting a download once', INTEREST, 'Up to 2 hours'],
     ['Preferences', 'Showing the site as chosen', INTEREST, html`In your browser only: ${link('/policies/cookies', 'Cookies')}`]])}
 <h3>With an account</h3>${table(['Data', 'Purpose', 'Legal basis', 'Kept'], [
@@ -63,6 +64,7 @@ part('data', 'Data', html`<h3>Without an account</h3>${table(['Data', 'Purpose',
     ['Username, name, avatar (drawing or uploaded picture), About, website', 'Public profile', CONTRACT, 'Until changed or the account is deleted'],
     ['Sign-in links: email address, hash of the link', 'Signing in', CONTRACT, `${KEEP.linkMinutes} minutes, then removed within an hour`],
     ['Sessions: browser and system, time of sign-in, hash of the token', 'Staying signed in', CONTRACT, `${days(KEEP.session)}, or until you sign out`],
+    ['Time of the last sign-in', 'Deleting unused accounts', INTEREST, 'Until the account is deleted'],
     ['Public keys of passkeys, encrypted authenticator key, hashes of recovery codes', 'Signing in, confirming changes', CONTRACT, 'Until removed or the account is deleted'],
     ['Preferences, hidden authors, commenters and tags, followed mods, saved searches', 'Showing the site as chosen', CONTRACT, 'Until changed or the account is deleted'],
     ['Mods, versions, images, declarations, and who published them', 'Publishing', CONTRACT, 'Until the account is deleted, or removal is asked for'],
@@ -93,6 +95,7 @@ part('rights', 'Your rights', html`${table(['Right', 'How'], [
 part('object', 'Right to object', html`<p><b>You can object at any time to processing that rests on legitimate interests.</b> Write to ${email(c)} and give the reasons that come from your situation. The processing stops unless there are compelling grounds to go on.</p>`),
 part('complaints', 'Complaints', html`<p>Write to ${email(c)}. Receipt is confirmed within 30 days.</p><p>You can also complain to an authority:</p>${list([
     nz && html`New Zealand: ${out('https://www.privacy.org.nz/your-rights/making-a-complaint-to-the-privacy-commissioner/', 'Office of the Privacy Commissioner')}`, html`EU and EEA: ${out('https://www.edpb.europa.eu/about-edpb/our-members_en', 'the data protection authority of your country')}`, html`United Kingdom: ${out('https://ico.org.uk/make-a-complaint/', 'Information Commissioner')}`])}`),
+part('unused', 'Unused accounts', html`<p>An account that nobody has signed in to for ${KEEP.idle / 365} years is deleted. An email says so ${days(KEEP.idleNotice)} before. Accounts with published mods stay.</p>`),
 part('deleted', 'Deleted accounts', html`<p>Deleted at once: email address, username, name, avatar and its picture, About, website, sign-in data, preferences, followed mods, saved searches, unpublished files, comments, and your mods if you choose so. Files leave storage within a day.</p><p>Kept:</p>${table(['Data', 'Reason', 'How long'], KEPT.map(([, ...r]) => r))}<p>Copies that other people have downloaded are not affected.</p>`),
 part('age', 'Age', html`<p>Accounts are for people aged ${MIN_AGE} or older.</p>`),
 changes]);

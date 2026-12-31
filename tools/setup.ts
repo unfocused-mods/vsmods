@@ -85,7 +85,7 @@ if (/^0{31}/.test(old)) {
   config = config.replace(old, made[1]!); writeFileSync('wrangler.jsonc', config);
 } else await wrangler(['hyperdrive', 'update', old, `--connection-string=${url}`, '--caching-disabled', '--origin-connection-limit', many]);
 console.log('Database connection: ready.');
-await wrangler(['r2', 'bucket', 'create', `${name}-files`, '--location', 'weur'], '', /already (exists|own)/i);  // beside the database in Dublin; it cannot be moved later
+await wrangler(['r2', 'bucket', 'create', `${name}-files`, ...(site === 'live' ? ['--jurisdiction', 'eu'] : ['--location', 'weur'])], '', /already (exists|own)/i);  // beside the database in Dublin, and for the live site by contract inside the EU; neither can be changed later
 console.log('File storage: ready.');
 await wrangler(['queues', 'create', `${name}-downloads`], '', /already (exists|taken)|11009/i);
 console.log('Queue: ready.');
