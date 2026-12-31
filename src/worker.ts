@@ -3,6 +3,7 @@ import { createApp } from './app.ts';
 import { readConfig } from './config.ts';
 import { writeDownloads } from './downloads.ts';
 import { hourly } from './housekeeping.ts';
+import { copyOne } from './moddb.ts';
 import { cloudflareMail, type Sender } from './run/cloudflare-mail.ts';
 import { memoryCache } from './run/memory.ts';
 import { openPostgres } from './run/postgres.ts';
@@ -13,8 +14,9 @@ import type { Cache, Config, DownloadSource, Services } from './services.ts';
 
 interface Context { waitUntil(p: Promise<unknown>): void }
 interface Download { release: number; source: DownloadSource }
+interface Copy { import: number }
 interface Settings {
-  HYPERDRIVE: { connectionString: string }; FILES: Bucket; DOWNLOADS: { send(m: Download): Promise<void> }; ASSETS: { fetch(url: string): Promise<Response> };
+  HYPERDRIVE: { connectionString: string }; FILES: Bucket; DOWNLOADS: { send(m: Download): Promise<void> }; IMPORTS: { sendBatch(l: { body: Copy }[]): Promise<void> }; ASSETS: { fetch(url: string): Promise<Response> };
   ORIGIN: string; SEAL_KEY: string; SIGNING_KEY: string; OPERATOR?: string; OPERATOR_COUNTRY?: string; CONTACT_EMAIL?: string; OFFICIAL?: string; DEV?: string; TEST_SITE?: string; TEST_PASSWORD?: string; MAX_FILE_MB?: string; EMAIL?: Sender; MAIL_KEY?: string; MAIL_FROM?: string;
 }
 
@@ -36,6 +38,7 @@ async function services(env: Settings, ctx: Context): Promise<{ s: Services; clo
       config: await config, art: await art, db, files: bucketFiles(env.FILES), cache: cacheOf(sharedCache(db)), fetch: (...a) => fetch(...a),
       mail: env.EMAIL && env.MAIL_FROM && env.DEV !== '1' ? cloudflareMail(env.EMAIL, env.MAIL_FROM) : env.MAIL_KEY && env.MAIL_FROM ? resend(env.MAIL_KEY, env.MAIL_FROM) : { send: async (to, subject, text) => { if (env.DEV !== '1') throw new Error('There is no EMAIL binding, and MAIL_KEY and MAIL_FROM are not set.'); console.log(`Mail to ${to}: ${subject}\n${text}`); } },
       count: (release, source) => ctx.waitUntil(env.DOWNLOADS.send({ release, source })),
+      copyLater: async (ids) => { for (let i = 0; i < ids.length; i += 100) await env.IMPORTS.sendBatch(ids.slice(i, i + 100).map((x) => ({ body: { import: x } }))); },
     },
   };
 }
@@ -47,9 +50,10 @@ export default {
     const { s, close } = await services(env, ctx);
     try { return await createApp(s).fetch(req, { ip: req.headers.get('cf-connecting-ip') ?? '' }, ctx as never); } finally { ctx.waitUntil(close()); }
   },
-  async queue(batch: { messages: { body: Download }[] }, env: Settings, ctx: Context): Promise<void> {
-    const { s, close } = await services(env, ctx), l = batch.messages.map((m) => m.body);
-    try { await writeDownloads(s.db, l.map((x) => x.release), l.map((x) => x.source), l.map(() => 1)); } finally { ctx.waitUntil(close()); }
+  async queue(batch: { messages: { body: Download | Copy }[] }, env: Settings, ctx: Context): Promise<void> {
+    const { s, close } = await services(env, ctx), all = batch.messages.map((m) => m.body), l = all.filter((x) => 'release' in x);
+    // The queue of copies sends them one at a time, and sends one again that throws.
+    try { for (const x of all) if ('import' in x) await copyOne(s, x.import); if (l.length) await writeDownloads(s.db, l.map((x) => x.release), l.map((x) => x.source), l.map(() => 1)); } finally { ctx.waitUntil(close()); }
   },
   async scheduled(_: unknown, env: Settings, ctx: Context): Promise<void> {
     const { s, close } = await services(env, ctx);

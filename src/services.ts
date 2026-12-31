@@ -56,5 +56,7 @@ export interface Services {
   art: Set<string>;
   /** One download. Written to the database in batches. */
   count(release: number, source: DownloadSource): void;
+  /** Copies files from the official Mod DB in the background: the numbers of rows in `imports`. */
+  copyLater(imports: number[]): Promise<void>;
 }
 export type DownloadSource = 'web' | 'game' | 'server' | 'pack' | 'api';

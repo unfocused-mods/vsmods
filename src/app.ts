@@ -12,6 +12,7 @@ import { lists } from './pages/lists.ts';
 import { mod, Moved } from './pages/mod.ts';
 import { html, titled } from './pages/parts.ts';
 import { policies } from './pages/policies.ts';
+import { importing } from './pages/importing.ts';
 import { publishing } from './pages/publishing.ts';
 import { reference } from './pages/reference.ts';
 import type { Services } from './services.ts';
@@ -24,7 +25,7 @@ export function createApp(s: Services): Hono<App> {
   app.use(sameSite, whoIsAsking);
   app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /account\nDisallow: /sign-in\nDisallow: /search\n'));
   app.route('/', game);
-  for (const part of [lists, mod, comments, publishing, account, data, auth, reference, policies]) app.route('/', part);
+  for (const part of [lists, mod, comments, importing, publishing, account, data, auth, reference, policies]) app.route('/', part);
   app.notFound((c) => say(c, 'Page not found.', 404));
   app.onError((e, c) => {
     if (e instanceof Moved) return c.redirect(e.to, 301);

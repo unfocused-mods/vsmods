@@ -2,6 +2,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,7 @@ import { createApp } from './app.ts';
 import { newKeys, readConfig, type Env } from './config.ts';
 import { Counter } from './downloads.ts';
 import { hourly } from './housekeeping.ts';
+import { copyOne } from './moddb.ts';
 import { diskFiles } from './run/disk.ts';
 import { memoryCache } from './run/memory.ts';
 import { migrate } from './run/migrate.ts';
@@ -18,6 +20,7 @@ import type { Db, Services } from './services.ts';
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), DATA = path.resolve(process.env.DATA ?? path.join(ROOT, '.data')), PUBLIC = path.join(ROOT, 'public');
 const env: Env = { ...process.env }, PORT = Number(env.PORT ?? 8787), HOST = env.HOST ?? '127.0.0.1';
 mkdirSync(DATA, { recursive: true });
+setDefaultAutoSelectFamilyAttemptTimeout(5000);  // Node gives an address 250 ms to answer, and the Mod DB's file server can be on the other side of the world
 if (!env.ORIGIN) { env.ORIGIN = `http://localhost:${PORT}`; env.DEV ??= '1'; }
 if (env.DEV === '1' && !env.SIGNING_KEY) {  // keys made up for this machine
   const file = path.join(DATA, 'keys.json');
@@ -31,6 +34,7 @@ async function openDatabase(): Promise<{ db: Db; close(): Promise<void> }> {
   const { openPglite } = await import('./run/pglite.ts'), p = await openPglite({ folder: path.join(DATA, 'db') }); await migrate(p.db, (q) => p.raw.exec(q)); return p;
 }
 const { db, close } = await openDatabase(), counter = new Counter(db), art = path.join(PUBLIC, 'art');
+let copying = Promise.resolve();
 const s: Services = {
   config: await readConfig(env), db, files: diskFiles(path.join(DATA, 'files')), cache: memoryCache(), fetch,
   mail: env.MAIL_KEY && env.MAIL_FROM ? resend(env.MAIL_KEY, env.MAIL_FROM) : { async send(to, subject, text) {
@@ -38,6 +42,7 @@ const s: Services = {
     mkdirSync(path.join(DATA, 'mail'), { recursive: true }); writeFileSync(path.join(DATA, 'mail', `${Date.now()}.txt`), `To: ${to}\nSubject: ${subject}\n\n${text}\n`);
   } },
   art: new Set(existsSync(art) ? readdirSync(art).filter((f) => f.endsWith('.png')).map((f) => f.slice(0, -4)) : []), count: (r, source) => counter.add(r, source),
+  copyLater: async (ids) => { copying = copying.then(async () => { for (const id of ids) for (let i = 0; i < 3; i++) try { await copyOne(s, id); break; } catch { await new Promise((r) => setTimeout(r, 2000)); } }); },
 };
 const app = createApp(s);
 const every = (ms: number, what: string, work: () => Promise<unknown>) => setInterval(() => void work().catch((e: unknown) => console.error(what, e)), ms).unref();
