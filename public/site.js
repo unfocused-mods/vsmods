@@ -1,6 +1,5 @@
 // What the pages do beyond links and forms. Everything here works without it, apart from uploading and passkeys.
 const $ = (id) => document.getElementById(id), body = document.body, wide = matchMedia('(min-width:1100px)');
-const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* a private window */ } } };
 let toastOff, typing, waiting, asking, panel = 'browse', picked = new Map();
 
 export function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toastOff); toastOff = setTimeout(() => { t.hidden = true; }, 4200); }
@@ -11,7 +10,7 @@ export async function send(url, init = {}) {
 }
 
 // ---- the column at the left
-function showSide(on) { if (wide.matches) { body.classList.toggle('shut', !on); store.set('side', on ? '1' : '0'); } else body.classList.toggle('drawer', on); sideState(); fit(); }
+function showSide(on) { if (wide.matches) { body.classList.toggle('shut', !on); } else body.classList.toggle('drawer', on); sideState(); fit(); }
 const sideOpen = () => (wide.matches ? !body.classList.contains('shut') : body.classList.contains('drawer'));
 function sideState() { $('side').inert = !sideOpen(); $('menu').setAttribute('aria-expanded', sideOpen()); }
 function showPanel(p) {
@@ -68,7 +67,7 @@ function bar() {
 
 // ---- forms that save themselves
 async function autosave(form) {
-  try { const r = await send(form.getAttribute('action') ?? location.pathname, { method: 'POST', body: new FormData(form) }); if (r?.shown && $('shown')) $('shown').innerHTML = r.shown; toast('Saved.'); } catch (e) { toast(e.message); }
+  try { const r = await send(form.getAttribute('action') ?? location.pathname, { method: 'POST', body: new FormData(form) }); if (form.theme) form.theme.value === 'system' ? delete document.documentElement.dataset.theme : document.documentElement.dataset.theme = form.theme.value; if (r?.shown && $('shown')) $('shown').innerHTML = r.shown; toast('Saved.'); } catch (e) { toast(e.message); }
 }
 function threes(form) { for (const x of form.querySelectorAll('[data-all]')) { const l = [...form.querySelectorAll('.three input:checked:not([data-all])')].filter((y) => y.name.endsWith(`-${x.dataset.all}`)); x.checked = l.length > 0 && l.every((y) => y.value === x.value); } }
 
@@ -125,6 +124,6 @@ document.addEventListener('error', (e) => { const t = e.target; if (t.localName 
 addEventListener('popstate', () => location.reload());
 wide.addEventListener('change', () => { body.classList.remove('drawer'); sideState(); fit(); });
 
-if (store.get('side') === '0') body.classList.add('shut'); sideState(); showPanel('browse');
+sideState(); showPanel('browse');
 for (const i of document.querySelectorAll('img[data-art]')) if (i.complete && !i.naturalWidth) i.dispatchEvent(new Event('error'));
 new ResizeObserver(() => { cancelAnimationFrame(waiting); waiting = requestAnimationFrame(fit); }).observe($('main')); fit(); document.fonts?.ready.then(fit);

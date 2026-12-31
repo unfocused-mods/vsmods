@@ -13,7 +13,7 @@ if (view && strip) {
 
 // Links into the official Mod DB stay as they are; links to this site open here.
 const inside = (u) => (u.origin === location.origin ? u.pathname + u.search + u.hash : null), source = $('source');
-if (source) {
+function describe() {
   const { html, layout } = JSON.parse(source.textContent), own = layout === 'original', made = own ? full(html, { link: inside }) : clean(html, { link: inside }), box = $('copy');
   if ((own ? made.node.shadowRoot.querySelector('.page') : made.node).childNodes.length) {
     box.replaceChildren(made.node); if (own) { box.className = ''; readable(made.node); }
@@ -21,5 +21,6 @@ if (source) {
     if (heads.length > 2 && toc) { const h = document.createElement('h4'); h.textContent = 'Contents'; toc.replaceChildren(h, ...heads.map(([node, t, top]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; if (!top) b.className = 'sub'; b.onclick = () => { for (let d = node.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true; node.scrollIntoView(); }; return b; })); }
   }
 }
+if (source) { describe(); matchMedia('(prefers-color-scheme: dark)').addEventListener('change', describe); }
 document.addEventListener('click', (e) => { const f = e.target.closest?.('.film'); if (f) f.replaceWith(player(f.dataset.film)); });
 document.addEventListener('error', (e) => { const t = e.target; if (t.localName === 'img' && t.closest('.copy')) t.replaceWith(lost(t)); }, true);

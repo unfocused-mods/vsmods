@@ -6,9 +6,9 @@ import { categories } from '../catalogue/categories.ts';
 import { cardsById, count, list, tallies } from '../catalogue/list.ts';
 import { emptyQuery, filtersOn, readQuery } from '../catalogue/query.ts';
 import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
-import { savePrefs, toCookie, type Prefs } from '../prefs.ts';
+import { savePrefs, themeOf, THEMES, toCookie, type Prefs } from '../prefs.ts';
 import { accountNav, page, viewOf } from './layout.ts';
-import { ago, attr, chip, face, heading, html, many, num, option, outLink, rows, section, tick, userUrl, type Html, type Part } from './parts.ts';
+import { ago, attr, chip, face, heading, html, many, num, option, outLink, rows, section, tick, titled, userUrl, type Html, type Part } from './parts.ts';
 
 export const account = new Hono<App>();
 const field = (f: FormData, k: string, max: number) => String(f.get(k) ?? '').trim().slice(0, max);
@@ -20,7 +20,7 @@ for (const p of ['/account', '/account/following', '/account/searches', '/accoun
 export const FACES = ['hen', 'fox', 'bear', 'hare', 'raccoon', 'goat', 'wolf', 'elk', 'drifter', 'salmon', 'anvil', 'lantern', 'barrel', 'crock', 'gear', 'saddle', 'helvehammer', 'bookshelf', 'mushroom', 'cabbage'];
 account.get('/account', async (c) => {
   const me = signedIn(c), { db } = c.get('s'), v = await viewOf(c), u = (await db.one("select bio, website, (select count(*)::int from projects where owner_id = $1 and status = 'published') as mods, (select count(*)::int from comments where user_id = $1 and hidden_at is null) as comments from users where user_id = $1", [me.user_id]))!, faces = FACES.filter((f) => v.art.has(f));
-  return page(c, { v, title: 'Profile', cls: 'reading narrow', index: false, side: accountNav(c, v), main: html`<h1>Profile</h1><form method="post">
+  return page(c, { v, title: 'Profile', index: false, side: accountNav(c, v), main: html`<h1>Profile</h1><form method="post">
 ${section('Name and avatar', html`<label class="line"><span>Name</span><input name="name" value="${me.display_name}" required maxlength="40"></label><label class="line"><span>Username</span><input value="${me.handle}" disabled></label>${faces.length > 0 && html`<fieldset class="faces"><legend>Avatar</legend><label><input type="radio" name="avatar" value="" ${attr('checked', !me.avatar)}>${face(v, me.display_name)}</label>${faces.map((f) => html`<label><input type="radio" name="avatar" value="${f}" aria-label="${f}" ${attr('checked', me.avatar === f)}>${face(v, f, f)}</label>`)}</fieldset>`}`)}
 ${section('About', html`<textarea name="bio" rows="3" maxlength="600" aria-label="About">${u.bio}</textarea><label class="line"><span>Website</span><input name="website" type="url" placeholder="https://" value="${u.website}" maxlength="300"></label>`)}
 <p class="act publish"><button class="btn go">Save</button></p></form>
@@ -39,7 +39,7 @@ account.post('/account', async (c) => {
 // ---- following and saved searches
 account.get('/account/following', async (c) => {
   const v = await viewOf(c), ms = await cardsById(c.get('s').db, [...v.following], 'p.updated_at desc'), week = ms.filter((m) => Date.now() - new Date(m.updated_at).getTime() < 7 * 864e5), rest = ms.filter((m) => !week.includes(m));
-  return page(c, { v, title: 'Following', index: false, side: accountNav(c, v), main: html`<h1>Following</h1>${!ms.length && html`<p class="intro">Not following any mods.</p>`}${week.length > 0 && html`${heading('Updated this week')}${rows(v, week)}`}${rest.length > 0 && html`${heading('Older')}${rows(v, rest, { head: !week.length })}`}` });
+  return page(c, { v, title: 'Following', index: false, side: accountNav(c, v), main: html`<h1>Following</h1>${!ms.length && html`<div class="empty"><p>Not following any mods.</p></div>`}${week.length > 0 && html`${heading('Updated this week')}${rows(v, week)}`}${rest.length > 0 && html`${heading('Older')}${rows(v, rest, { head: !week.length })}`}` });
 });
 
 const LISTED = /^\/(mods|popular|trending|new|updated|follow-rate|categories\/[a-z0-9-]+|users\/[A-Za-z0-9_-]+)$/;
@@ -52,7 +52,7 @@ function searchOf(path: string) {
 account.get('/account/searches', async (c) => {
   const me = signedIn(c), { db } = c.get('s'), v = await viewOf(c), cats = await categories(db), l = await db.all('select search_id, name, path from saved_searches where user_id = $1 order by created_at desc', [me.user_id]);
   const found = await Promise.all(l.map((s) => count(db, searchOf(s.path), v.prefs)));
-  return page(c, { v, title: 'Saved searches', cls: 'reading narrow', index: false, side: accountNav(c, v), main: html`<h1>Saved searches</h1>${!l.length && html`<p class="intro">No saved searches.</p><p><a class="btn" href="/search">Advanced search</a></p>`}<ul class="things">${l.map((s, i) => {
+  return page(c, { v, title: 'Saved searches', index: false, side: accountNav(c, v), main: html`${titled('Saved searches', html`<a class="btn" href="/search">Advanced search</a>`)}${!l.length && html`<div class="empty"><p>No saved searches.</p></div>`}<ul class="things" ${attr('hidden', !l.length)}>${l.map((s, i) => {
     const q = searchOf(s.path), what = [q.q && `“${q.q}”`, ...filtersOn(q, cats.title).map((x) => x.text)].filter(Boolean).join(', ');
     return html`<li><span><form method="post" action="/account/searches/${s.search_id}" data-autosave><input name="name" value="${s.name}" aria-label="Name" maxlength="80" required></form><small>${what || 'No filters'}</small></span><a class="btn" href="${s.path}">${many(found[i]!, 'mod')}</a><form method="post" action="/account/searches/${s.search_id}/remove"><button class="link">Delete</button></form></li>`;
   })}</ul>` });
@@ -78,7 +78,7 @@ account.get('/account/mods', async (c) => {
   const l = await db.all(`select p.slug::text, p.name, p.status::text, p.downloads, p.follows, p.comment_count, p.updated_at, r.version, p.owner_id = $1 as mine from projects p left join releases r on r.release_id = p.current_release
     where p.owner_id = $1 or exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = $1 and m.accepted_at is not null) order by p.updated_at desc`, [me.user_id]);
   const status = (s: string) => (s === 'published' ? 'Public' : s[0]!.toUpperCase() + s.slice(1));
-  return page(c, { v, title: 'My mods', cls: 'reading', index: false, side: accountNav(c, v), main: html`<h1>My mods</h1><p class="apart"><a class="btn go" href="/account/upload">Upload mod</a></p>${l.length ? html`<div class="wide"><table class="vers-list"><thead><tr><th>Mod</th><th>Version</th><th>Visibility</th><th class="r">Downloads</th><th class="r">Followers</th><th class="r">Comments</th><th>Updated</th><th></th></tr></thead><tbody>${l.map((p) => html`<tr><td><b><a href="/mods/${p.slug}">${p.name}</a></b></td><td>${p.version ?? ''}</td><td>${status(p.status)}</td><td class="r">${num(p.downloads)}</td><td class="r">${num(p.follows)}</td><td class="r">${num(p.comment_count)}</td><td>${ago(p.updated_at)}</td><td class="r"><a class="btn" href="/account/mods/${p.slug}">Edit</a> <a class="btn" href="/account/mods/${p.slug}/release">New version</a></td></tr>`)}</tbody></table></div>` : html`<p class="quiet">No mods.</p>`}` });
+  return page(c, { v, title: 'My mods', index: false, side: accountNav(c, v), main: html`${titled('My mods', html`<a class="btn go" href="/account/upload">Upload mod</a>`)}${l.length ? html`<div class="wide"><table class="vers-list"><thead><tr><th>Mod</th><th>Version</th><th>Visibility</th><th class="r">Downloads</th><th class="r">Followers</th><th class="r">Comments</th><th>Updated</th><th></th></tr></thead><tbody>${l.map((p) => html`<tr><td><b><a href="/mods/${p.slug}">${p.name}</a></b></td><td>${p.version ?? ''}</td><td>${status(p.status)}</td><td class="r">${num(p.downloads)}</td><td class="r">${num(p.follows)}</td><td class="r">${num(p.comment_count)}</td><td>${ago(p.updated_at)}</td><td class="r"><a class="btn" href="/account/mods/${p.slug}">Edit</a> <a class="btn" href="/account/mods/${p.slug}/release">New version</a></td></tr>`)}</tbody></table></div>` : html`<div class="empty"><p>No mods.</p></div>`}` });
 });
 
 // ---- preferences
@@ -95,17 +95,17 @@ account.get('/account/preferences', async (c) => {
     db.all('select user_id, display_name, handle::text from users where user_id = any ($1::bigint[]) order by lower(display_name)', [[...p.authors, ...p.commenters]])]);
   const often = [...new Set([...p.tags, ...tags.tags.slice(0, 40).map(([t]) => t)])], hidden = (kind: 'author' | 'commenter', ids: number[]) => ids.length ? html`<p class="limits">${people.filter((u) => ids.includes(Number(u.user_id))).map((u) => html`<button class="lim" type="submit" form="set-view" name="${kind}" value="${u.user_id}" title="Unhide">${u.display_name}<span aria-hidden="true">×</span></button>`)}</p>` : html`<p>None.</p>`;
   const generated = PLACE_RULES.filter((r) => r.method === 'generated'), tools = PLACE_RULES.filter((r) => r.method === 'llm_tools'), cell = (r: Label | undefined): Part => (r ? html`<td data-th="${METHODS.find(([m]) => m === r.method)![1]}">${three(r.key, `${r.title}, ${METHODS.find(([m]) => m === r.method)![1]}`, choiceOf(p, r))}</td>` : html`<td class="na"></td>`);
-  return page(c, { v, title: 'Preferences', cls: 'reading narrow', index: false, ...(me ? { side: accountNav(c, v) } : {}), main: html`<h1>Preferences</h1><p class="intro" id="shown">${shown(seen, all, p.line)}</p><form id="prefs" method="post" data-autosave>
+  return page(c, { v, title: 'Preferences', index: false, ...(me ? { side: accountNav(c, v) } : {}), main: html`<h1>Preferences</h1><p class="intro" id="shown">${shown(seen, all, p.line)}</p><form id="prefs" method="post" data-autosave>
 ${section('AI usage', html`<h3>Code</h3><table class="how-made"><tbody>${CODE_RULES.map((r) => html`<tr><th scope="row">${r.title}</th><td colspan="2">${three(r.key, `Code: ${r.title}`, choiceOf(p, r))}</td></tr>`)}</tbody></table>
 <h3>Assets and text</h3><table class="how-made"><thead><tr><th></th><th>AI-generated</th><th>LLM with tools</th></tr></thead><tbody>
 <tr class="every"><th scope="row">All</th><td data-th="AI-generated">${three('all-generated', 'All, AI-generated', common(p, generated), 'generated')}</td><td data-th="LLM with tools">${three('all-llm_tools', 'All, LLM with tools', common(p, tools), 'llm_tools')}</td></tr>
 ${generated.map((r) => html`<tr><th scope="row">${r.title}</th>${cell(r)}${cell(tools.find((x) => x.place === r.place))}</tr>`)}</tbody></table>`)}
 ${section('Source', html`<table class="how-made"><tbody><tr><th scope="row">Closed source</th><td colspan="2">${three(CLOSED.key, 'Closed source', choiceOf(p, CLOSED))}</td></tr></tbody></table>`)}
 ${section('Sexual content', html`<table class="how-made"><tbody>${SEXUAL_RULES.map((r) => html`<tr><th scope="row">${r.title}</th><td colspan="2">${three(r.key, `Sexual content: ${r.title}`, choiceOf(p, r))}</td></tr>`)}</tbody></table>`)}
-${section('Game version', html`<label class="line"><span>Version</span><select name="line">${option('', 'Any', p.line)}${v.lines.map((l) => option(l, l, p.line))}</select></label>`)}
+${section('Game version', html`<select name="line" aria-label="Game version">${option('', 'Any', p.line)}${v.lines.map((l) => option(l, l, p.line))}</select>`)}
 ${section('Hidden tags', html`<div class="chips" id="hidden-tags">${often.map((t) => chip('tag', t, t, p.tags.includes(t)))}</div><div class="add"><input list="l-tags" placeholder="Tag" aria-label="Tag" autocomplete="off" data-adds="tag"><button type="button" class="btn" data-addchip="tag">Hide</button></div><datalist id="l-tags">${tags.tags.map(([t]) => html`<option value="${t}">`)}</datalist>`)}
 ${section('Obsolete mods', tick('hide_obsolete', '1', 'Hide obsolete mods', p.hideObsolete))}
-${section('Display', html`<label class="line"><span>Lists</span><select name="view">${option('list', 'List', p.view)}${option('grid', 'Grid', p.view)}</select></label><label class="line"><span>Descriptions</span><select name="layout">${option('original', 'Original', p.layout)}${option('plain', 'Plain', p.layout)}</select></label>`)}
+${section('Display', html`<label class="line"><span>Theme</span><select name="theme">${THEMES.map(([k, t]) => option(k, t, p.theme))}</select></label><label class="line"><span>Lists</span><select name="view">${option('list', 'List', p.view)}${option('grid', 'Grid', p.view)}</select></label><label class="line"><span>Descriptions</span><select name="layout">${option('original', 'Original', p.layout)}${option('plain', 'Plain', p.layout)}</select></label>`)}
 <noscript><p class="act publish"><button class="btn go">Save</button></p></noscript></form>
 ${section('Hidden authors', hidden('author', p.authors))}${section('Hidden commenters', hidden('commenter', p.commenters))}${!me && html`<p class="quiet">Saved in this browser. <a href="/sign-in?next=/account/preferences">Sign in</a> to save to an account.</p>`}` });
 });
@@ -122,7 +122,7 @@ account.post('/account/preferences', async (c) => {
     if (v === '2') hide |= r.bit; else if (v === '1') warn |= r.bit;
   }
   const line = field(f, 'line', 10), tags = (await db.all('select name from tags where name = any ($1::text[])', [f.getAll('tag').map(String).slice(0, 200)])).map((r) => r.name as string);
-  const p: Prefs = { ...had, hide, warn, line: /^\d{1,3}\.\d{1,3}$/.test(line) ? line : '', tags, hideObsolete: f.get('hide_obsolete') === '1', view: f.get('view') === 'grid' ? 'grid' : 'list', layout: f.get('layout') === 'plain' ? 'plain' : 'original' };
+  const p: Prefs = { ...had, hide, warn, line: /^\d{1,3}\.\d{1,3}$/.test(line) ? line : '', tags, hideObsolete: f.get('hide_obsolete') === '1', view: f.get('view') === 'grid' ? 'grid' : 'list', layout: f.get('layout') === 'plain' ? 'plain' : 'original', theme: themeOf(f.get('theme')) };
   await keep(c, p);
   if (!c.req.header('accept')?.includes('json')) return c.redirect('/account/preferences', 303);
   const [all, seen] = await Promise.all([count(db, { ...emptyQuery(), all: '1', obsolete: '1' }, p), count(db, emptyQuery(), p)]);
@@ -133,6 +133,7 @@ account.post('/preferences/set', async (c) => {
   const f = await c.req.formData(), p = { ...c.get('prefs') }, flip = (l: number[], id: number) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]), id = (k: string) => { const n = Number(f.get(k)); if (!Number.isSafeInteger(n) || n < 1) throw new Refused('User not found.', 404); return n; };
   if (f.has('line')) p.line = /^\d{1,3}\.\d{1,3}$/.test(field(f, 'line', 10)) ? field(f, 'line', 10) : '';
   if (f.has('view')) p.view = f.get('view') === 'grid' ? 'grid' : 'list';
+  if (f.has('theme')) p.theme = themeOf(f.get('theme'));
   if (f.has('layout')) p.layout = f.get('layout') === 'plain' ? 'plain' : 'original';
   if (f.has('author')) p.authors = flip(p.authors, id('author')); if (f.has('commenter')) p.commenters = flip(p.commenters, id('commenter'));
   await keep(c, p);
