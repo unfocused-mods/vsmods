@@ -1,6 +1,6 @@
 // The pieces that pages are made of. The html tag escapes everything put into it.
 import { html, raw } from 'hono/html';
-import { contentOf, SEXUAL_MASK, usesOf, warningsFor } from '../catalogue/ai.ts';
+import { contentOf, PROGRAMS, SEXUAL_MASK, usesOf, warningsFor } from '../catalogue/ai.ts';
 import type { Card } from '../catalogue/list.ts';
 import { drawingFor } from '../catalogue/drawings.ts';
 import { SIDES, title } from '../catalogue/query.ts';
@@ -65,7 +65,7 @@ export function versions(v: View, lines: string[]): Html | string {
   const text = works(lines, v.lines); if (!lines.length) return text;
   return html`<span class="vers" tabindex="0">${text}<span class="pop" role="tooltip" aria-label="${lines.join(', ')}"><span class="lines">${[...v.lines].reverse().map((l) => html`<i class="${lines.includes(l) ? 'y' : ''}">${l}</i>`)}</span></span></span>`;
 }
-export const warned = (v: View, labels: bigint): Part => { const w = [...contentOf(labels), ...warningsFor(labels, v.prefs.warn)]; return w.length > 0 && html`<span class="wl">${w.map((t) => html`<span class="warn">${t}</span>`)}</span>`; };
+export const warned = (v: View, labels: bigint): Part => { const w = [...contentOf(labels), ...(labels & PROGRAMS.bit ? [PROGRAMS.title] : []), ...warningsFor(labels, v.prefs.warn)]; return w.length > 0 && html`<span class="wl">${w.map((t) => html`<span class="warn">${t}</span>`)}</span>`; };
 
 export function row(v: View, m: Card, tagUrl = (t: string) => `/mods?tag=${encodeURIComponent(t)}`, on: string[] = []): Html {
   return html`<li class="row${m.obsolete ? ' gone' : ''}"><div class="in"><label class="cmp" hidden><input type="checkbox" value="${m.slug}" data-pick="${m.name}" aria-label="Compare ${m.name}"></label>

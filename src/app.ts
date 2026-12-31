@@ -12,6 +12,7 @@ import { lists } from './pages/lists.ts';
 import { mod, Moved } from './pages/mod.ts';
 import { html, titled } from './pages/parts.ts';
 import { policies } from './pages/policies.ts';
+import { editing } from './pages/editing.ts';
 import { importing } from './pages/importing.ts';
 import { publishing } from './pages/publishing.ts';
 import { reference } from './pages/reference.ts';
@@ -25,7 +26,7 @@ export function createApp(s: Services): Hono<App> {
   app.use(sameSite, whoIsAsking);
   app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /account\nDisallow: /sign-in\nDisallow: /search\n'));
   app.route('/', game);
-  for (const part of [lists, mod, comments, importing, publishing, account, data, auth, reference, policies]) app.route('/', part);
+  for (const part of [lists, mod, comments, importing, publishing, editing, account, data, auth, reference, policies]) app.route('/', part);
   app.notFound((c) => say(c, 'Page not found.', 404));
   app.onError((e, c) => {
     if (e instanceof Moved) return c.redirect(e.to, 301);
@@ -39,6 +40,8 @@ export function createApp(s: Services): Hono<App> {
 /** The same words for a person, as a page, and for a script, as text. */
 async function say(c: Ctx, words: string, status: Refused['status'] | 500): Promise<Response> {
   if (!c.req.header('accept')?.includes('text/html')) return c.text(words, status);
-  const back = status === 401 && !c.get('me') ? html`<a class="btn go" href="/sign-in?next=${encodeURIComponent(c.req.method === 'GET' ? c.req.path : '/')}">Sign in</a>` : status === 403 && words.startsWith('Confirm') ? html`<a class="btn go" href="/confirm?next=${encodeURIComponent(c.req.path)}">Confirm</a>` : html`<a href="/">Home</a>`;
-  try { return await page(c, { title: words.replace(/\.$/, ''), index: false, status, main: html`${titled(words.replace(/\.$/, ''))}<div class="empty"><p>${back}</p></div>` }); } catch (e) { console.error(e); return c.text(words, status); }
+  // The page a form was sent from. With "again" it puts back what had been filled in (publish.js).
+  const sent = c.req.header('referer'), from = c.req.method === 'POST' && sent?.startsWith(`${c.get('s').config.origin}/`) ? new URL(sent) : null, form = from && (from.pathname === c.req.path ? `${from.pathname}?again=1` : from.pathname + from.search), here = c.req.method === 'GET' ? c.req.path : form ?? '/';
+  const back = status === 401 && !c.get('me') ? html`<a class="btn go" href="/sign-in?next=${encodeURIComponent(here)}">Sign in</a>` : status === 403 && words.startsWith('Confirm') ? html`<a class="btn go" href="/confirm?next=${encodeURIComponent(here)}">Confirm</a>` : form ? html`<a class="btn go" href="${form}">Back</a>` : html`<a href="/">Home</a>`;
+  try { return await page(c, { title: words.replace(/\.$/, ''), index: false, status, main: html`${titled(words.replace(/\.$/, ''))}<div class="empty">${form?.endsWith('?again=1') && html`<p>Your answers are kept.</p>`}<p>${back}</p></div>` }); } catch (e) { console.error(e); return c.text(words, status); }
 }

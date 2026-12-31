@@ -21,13 +21,17 @@ test('reads it the way authors write it', async () => {
   for (const bad of ['', '{', '{"a":1', '{"a" 1}', '[1,,2]', '{"a":1} x', '"\\u12"', '{a:nope}', '/* x', '['.repeat(80)]) assert.throws(() => parseLooseJson(bad), SyntaxError, bad);
   assert.equal(({} as any).x, undefined); assert.equal((parseLooseJson('{"__proto__":{"x":1}}') as any).x, undefined);
 });
+test('lists the programs and scripts in a mod', async () => {
+  const x = await scan(pack({ 'native/Setup.EXE': new Uint8Array(3), 'tools\\warm up.ps1': new Uint8Array(3), 'assets/exe.json': new Uint8Array(3), 'b.exe.txt': new Uint8Array(3) })); assert.deepEqual([...x.programs].sort(), ['native/Setup.EXE', 'tools/warm up.ps1']); assert.equal(x.compiled, true);
+  const y = await scan(pack({ 'run.bat': new Uint8Array(3) })); assert.deepEqual([y.programs, y.compiled], [['run.bat'], false], 'a script is its own source'); assert.deepEqual((await scan(pack())).programs, []);
+});
 test('refuses what it should', async () => {
   const no = (zip: Uint8Array, why: RegExp) => assert.rejects(scan(zip), (e: Error) => { assert.match(e.message, why); return true; });
   await no(strToU8('not a zip at all, only words'), /not a zip/); await no(new Uint8Array(), /not a zip/);
   await no(zipSync({ 'a.txt': strToU8('x') }), /no modinfo\.json/); await no(zipSync({ 'Lanterns/modinfo.json': strToU8('{}') }), /is in Lanterns\. It has to be at the top/);
   await no(pack({}, { ...INFO, version: '1.2' }), /has to look like/); await no(pack({}, { ...INFO, modid: 'Big_Mod' }), /lower-case/); await no(pack({}, '{ nope'), /line 1/);
-  await no(pack({ 'run.exe': new Uint8Array(3) }), /not allowed in a mod/); await no(pack({ '../evil.txt': new Uint8Array(3) }), /not allowed/); await no(pack({ 'a/../../b': new Uint8Array(3) }), /not allowed/); await no(pack({ '/etc/x': new Uint8Array(3) }), /not allowed/);
-  assert.equal((await scan(pack({ 'assets\\old\\': new Uint8Array(0), 'assets\\old\\b.txt': new Uint8Array(3) }))).files, 2, 'some Windows tools pack like this'); for (const x of ['..\\b.txt', 'a\\..\\..\\b.txt', '\\b.txt', 'a\\\\b.txt', 'C:\\b.txt']) await no(pack({ [x]: new Uint8Array(3) }), /not allowed/); await no(pack({ 'a\\b.txt': new Uint8Array(3), 'a/b.txt': new Uint8Array(3) }), /twice/); await no(pack({ 'a\\b.exe': new Uint8Array(3) }), /not allowed in a mod/); await no(pack({ 'c:x': new Uint8Array(3) }), /not allowed/); await no(pack({ 'A.txt': new Uint8Array(3), 'a.txt': new Uint8Array(3) }), /twice/);
+  await no(pack({ '../evil.txt': new Uint8Array(3) }), /not allowed/); await no(pack({ 'a/../../b': new Uint8Array(3) }), /not allowed/); await no(pack({ '/etc/x': new Uint8Array(3) }), /not allowed/);
+  assert.equal((await scan(pack({ 'assets\\old\\': new Uint8Array(0), 'assets\\old\\b.txt': new Uint8Array(3) }))).files, 2, 'some Windows tools pack like this'); for (const x of ['..\\b.txt', 'a\\..\\..\\b.txt', '\\b.txt', 'a\\\\b.txt', 'C:\\b.txt']) await no(pack({ [x]: new Uint8Array(3) }), /not allowed/); await no(pack({ 'a\\b.txt': new Uint8Array(3), 'a/b.txt': new Uint8Array(3) }), /twice/); await no(pack({ 'c:x': new Uint8Array(3) }), /not allowed/); await no(pack({ 'A.txt': new Uint8Array(3), 'a.txt': new Uint8Array(3) }), /twice/);
   await no(pack({ 'zeros.bin': new Uint8Array(60 * 1024 ** 2) }), /far more/);
   const good = pack(), extra = new Uint8Array(good.length + 5); extra.set(good, 5); await no(extra, /extra data/);
   await no(good.subarray(0, good.length - 1), /not a zip/); await no(patched(pack({}, INFO), 'modinfo.json', 'xodinfo.json', 1), /two names/);

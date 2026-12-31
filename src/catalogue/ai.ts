@@ -27,7 +27,7 @@ export const LICENCES: readonly (readonly [string, string])[] = [
 export const licenceName = (id: string | null): string => LICENCES.find(([k]) => k === id)?.[1] ?? id ?? 'None';
 
 const bit = (n: number) => 1n << BigInt(n);
-export type Group = 'code' | 'images' | 'models' | 'text' | 'audio' | 'source' | 'content';
+export type Group = 'code' | 'images' | 'models' | 'text' | 'audio' | 'source' | 'content' | 'package';
 export type Method = 'generated' | 'llm_tools';
 /** One choice on the preferences page, and the one bit it stands for. How a thing was made is a choice of its own. */
 export interface Label { key: string; group: Group; bit: bigint; place: string; title: string; method?: Method }
@@ -46,12 +46,14 @@ export const CLOSED: Label = label(41, 'source', 'closed', 'Closed source');
 export const SEXUAL_RULES: Label[] = [label(44, 'content', 'sexual', 'Sexual'), label(45, 'content', 'kink', 'Kink')];
 /** Hidden until somebody chooses otherwise, for people with no account and in the game's own list as well. */
 export const SEXUAL_MASK = SEXUAL_RULES.reduce((m, r) => m | r.bit, 0n);
+/** Read from the file, not declared. The author says why. */
+export const PROGRAMS: Label = label(48, 'package', 'programs', 'Executable files');
 export const RULES: Label[] = [...CODE_RULES, ...PLACE_RULES];
 
 /** A disclosure for a program to read. */
-export const disclosedAs = (d: { code: string; answers: Map<string, string[]>; providers: string[]; provider_other: string; notes: string; declared_at: Date; correction: string | null }) => ({
+export const disclosedAs = (d: { code: string; answers: Map<string, string[]>; providers: string[]; provider_other: string; notes: string; declared_at: Date; changed_at: Date | null; correction: string | null }) => ({
   code: d.code, answers: Object.fromEntries(QUESTIONS.map((q) => [`${q.category}.${q.place}`, d.answers.get(`${q.category}:${q.place}`) ?? []])),
-  providers: d.providers.map((k) => (k === 'other' && d.provider_other ? d.provider_other : k)), notes: d.notes || null, declared_at: new Date(d.declared_at).toISOString(), correction: d.correction,
+  providers: d.providers.map((k) => (k === 'other' && d.provider_other ? d.provider_other : k)), notes: d.notes || null, declared_at: new Date(d.declared_at).toISOString(), changed_at: d.changed_at && new Date(d.changed_at).toISOString(), correction: d.correction,
 });
 
 const maskOf = (g: Group) => RULES.filter((r) => r.group === g).reduce((m, r) => m | r.bit, 0n);

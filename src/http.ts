@@ -3,7 +3,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { readPrefs, type Prefs } from './prefs.ts';
 import type { Services } from './services.ts';
-import { findSession, type Me } from './auth/session.ts';
+import { findSession, isStrong, type Me } from './auth/session.ts';
 import { hex, sha256, utf8 } from './lib/bytes.ts';
 
 export type App = { Bindings: { ip?: string }; Variables: { s: Services; me: Me | null; prefs: Prefs } };
@@ -67,10 +67,12 @@ export function signedIn(c: Ctx): Me {
   if (!me) throw new Refused('Sign in first.', 401);
   return me;
 }
-/** Publishing, tokens and ownership need a passkey or a two-factor code from the last ten minutes. */
-export function confirmed(c: Ctx): Me {
+/** For how many minutes a passkey or a two-factor code counts for publishing: its forms take a while to fill in. */
+export const PUBLISHING = 60;
+/** Publishing, tokens and ownership need a passkey or a two-factor code. Everything but publishing needs one from the last ten minutes. */
+export function confirmed(c: Ctx, minutes = 10): Me {
   const me = signedIn(c);
-  if (!me.strong_until || me.strong_until < new Date()) throw new Refused('Confirm with a passkey or a two-factor code.', 403);
+  if (!isStrong(me, minutes)) throw new Refused('Confirm with a passkey or a two-factor code.', 403);
   return me;
 }
 

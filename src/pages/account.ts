@@ -6,9 +6,11 @@ import { categories } from '../catalogue/categories.ts';
 import { cardsById, count, list, tallies } from '../catalogue/list.ts';
 import { emptyQuery, filtersOn, readQuery } from '../catalogue/query.ts';
 import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
+import { unfinishedOf } from '../moddb.ts';
 import { savePrefs, themeOf, THEMES, toCookie, type Prefs } from '../prefs.ts';
 import { readPicture } from '../publish/scan.ts';
 import { TooLarge, type Services } from '../services.ts';
+import { doNext, unfinishedLink } from './importing.ts';
 import { accountNav, page, viewOf } from './layout.ts';
 import { ago, attr, chip, face, heading, html, imageUrl, many, num, option, outLink, rows, section, tick, titled, uploaded, userUrl, type Html, type Part } from './parts.ts';
 
@@ -92,10 +94,11 @@ const done = (c: Ctx, to: string, more: object = {}): Response => (c.req.header(
 // ---- somebody's own mods
 account.get('/account/mods', async (c) => {
   const me = signedIn(c), { db } = c.get('s'), v = await viewOf(c);
-  const l = await db.all(`select p.slug::text, p.name, p.status::text, p.downloads, p.follows, p.comment_count, p.updated_at, r.version, p.owner_id = $1 as mine from projects p left join releases r on r.release_id = p.current_release
-    where p.owner_id = $1 or exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = $1 and m.accepted_at is not null) order by p.updated_at desc`, [me.user_id]);
-  const status = (s: string): Part => (s === 'published' ? 'Public' : s === 'draft' ? html`Private <span class="hl">Unfinished</span>` : s[0]!.toUpperCase() + s.slice(1)), open = l.filter((p) => p.status === 'draft' && p.mine).length;
-  return page(c, { v, title: 'My mods', index: false, side: accountNav(c, v), main: html`${titled('My mods', html`${open > 0 && html`<a class="btn" href="/account/import/finish">Finish ${many(open, 'mod')}</a>`}<a class="btn" href="/account/import">Import</a><a class="btn go" href="/account/upload">Upload mod</a>`)}${l.length ? html`<div class="wide"><table class="vers-list"><thead><tr><th>Mod</th><th>Version</th><th>Visibility</th><th class="r">Downloads</th><th class="r">Followers</th><th class="r">Comments</th><th>Updated</th><th></th></tr></thead><tbody>${l.map((p) => html`<tr><td><b><a href="/mods/${p.slug}">${p.name}</a></b></td><td>${p.version ?? ''}</td><td>${status(p.status)}</td><td class="r">${num(p.downloads)}</td><td class="r">${num(p.follows)}</td><td class="r">${num(p.comment_count)}</td><td>${ago(p.updated_at)}</td><td class="r">${p.status === 'draft' ? html`<a class="btn" href="/account/mods/${p.slug}">Finish</a>` : html`<a class="btn" href="/account/mods/${p.slug}">Edit</a> <a class="btn" href="/account/mods/${p.slug}/release">New version</a>`}</td></tr>`)}</tbody></table></div>` : html`<div class="empty"><p>No mods.</p></div>`}` });
+  const [l, unfinished] = await Promise.all([db.all(`select p.slug::text, p.name, p.status::text, p.downloads, p.follows, p.comment_count, p.updated_at, r.version, p.owner_id = $1 as mine from projects p left join releases r on r.release_id = p.current_release
+    where p.owner_id = $1 or exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = $1 and m.accepted_at is not null) order by p.updated_at desc`, [me.user_id]), unfinishedOf(db, me.user_id)]);
+  const status = (s: string): Part => (s === 'published' ? 'Public' : s === 'draft' ? html`<span class="hl">Unfinished</span>` : s[0]!.toUpperCase() + s.slice(1)), left = new Map(unfinished.map((p) => [p.slug, p]));
+  const act = (p: Record<string, any>): Html => { const todo = left.get(p.slug); return html`${todo ? doNext(todo) : p.status === 'draft' ? html`<a class="btn" href="/account/mods/${p.slug}/import">Details</a>` : ''}${p.status !== 'draft' && html`<a class="btn" href="/account/mods/${p.slug}">Edit</a><a class="btn" href="/account/mods/${p.slug}/release">New version</a>`}`; };
+  return page(c, { v, title: 'My mods', index: false, side: accountNav(c, v), main: html`${titled('My mods', html`${unfinishedLink(unfinished)}<a class="btn" href="/account/import">Import</a><a class="btn go" href="/account/upload">Upload mod</a>`)}${l.length ? html`<table class="fold"><thead><tr><th>Mod</th><th>Version</th><th>Visibility</th><th class="r">Downloads</th><th class="r">Followers</th><th class="r">Comments</th><th>Updated</th><th></th></tr></thead><tbody>${l.map((p) => html`<tr><td><b><a href="/mods/${p.slug}">${p.name}</a></b></td><td>${p.version ?? ''}</td><td>${status(p.status)}</td>${([['download', p.downloads], ['follower', p.follows], ['comment', p.comment_count]] as const).map(([t, n]) => html`<td class="r" data-n="${t}${Number(n) !== 1 && 's'}">${p.status !== 'draft' && num(n)}</td>`)}<td>${ago(p.updated_at)}</td><td class="acts">${act(p)}</td></tr>`)}</tbody></table>` : html`<div class="empty"><p>No mods.</p></div>`}` });
 });
 
 // ---- preferences

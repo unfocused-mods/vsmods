@@ -1,6 +1,6 @@
 // What the public API and the MCP server hand out: one shape for both. No reader's preferences apply, only the two defaults: obsolete mods and
 // sexual content are left out unless they are asked for.
-import { CODE_RULES, CODE, disclosedAs, PLACE_RULES, SEXUAL_RULES, SOURCES } from '../catalogue/ai.ts';
+import { CODE_RULES, CODE, disclosedAs, PLACE_RULES, PROGRAMS, SEXUAL_RULES, SOURCES } from '../catalogue/ai.ts';
 import { categories, gameLines } from '../catalogue/categories.ts';
 import { list, type Card } from '../catalogue/list.ts';
 import { disclosureOf, findProject, pickRelease, releasesOf, type Project, type Release } from '../catalogue/project.ts';
@@ -40,7 +40,7 @@ const summary = (s: Services, m: Card | Project) => ({
   slug: m.slug, name: m.name, summary: m.summary, url: `${s.config.origin}/mods/${m.slug}`, mod_ids: m.ids, author: { username: m.handle, name: m.author },
   category: m.category_id, kind: m.kind, side: m.side, tags: m.tags, game_versions: m.lines, downloads: m.downloads, followers: m.follows, comments: m.comments,
   published_at: at(m.published_at), updated_at: at(m.updated_at), obsolete: m.obsolete, thumbnail: m.image && absolute(s, /^https:/.test(m.image) ? m.image : `/images/${m.image}`),
-  ai: ai(m.labels), sexual_content: SEXUAL_RULES.filter((r) => m.labels & r.bit).map((r) => r.place),
+  ai: ai(m.labels), sexual_content: SEXUAL_RULES.filter((r) => m.labels & r.bit).map((r) => r.place), executable_files: !!(m.labels & PROGRAMS.bit),
 });
 
 export async function searchMods(s: Services, p: URLSearchParams) {
@@ -67,7 +67,7 @@ async function needs(s: Services, ids: number[]): Promise<Needs> {
   return out;
 }
 const version = (s: Services, r: Release, n: Needs) => ({
-  version: r.version, mod_id: r.identifier, state: r.state, reason: r.retraction || null, game_versions: r.games, published_at: at(r.public_at), downloads: r.downloads, changelog: r.changelog_md, dependencies: n.get(Number(r.release_id)) ?? [],
+  version: r.version, mod_id: r.identifier, state: r.state, reason: r.retraction || null, game_versions: r.games, published_at: at(r.public_at), downloads: r.downloads, changelog: r.changelog_md, dependencies: n.get(Number(r.release_id)) ?? [], executable_files: r.programs.length ? { files: r.programs, reason: r.program_reason } : null,
   file: r.file_id && r.state !== 'blocked' ? { name: r.file_name, size: r.size_bytes, url: `${s.config.origin}/download/${r.file_id}/${encodeURIComponent(r.file_name!)}`, sha256: r.sha256 && hex(r.sha256), signature: r.signature && toBase64url(r.signature) } : null,
 });
 

@@ -7,7 +7,7 @@ import { html, titled, type Html } from './parts.ts';
 
 export const reference = new Hono<App>();
 const kind = (p: Param) => (Array.isArray(p.type) ? html`${p.type.map((x, i) => html`${i > 0 && ' '}<code>${x}</code>`)}` : p.type === '1' ? html`<code>1</code>` : p.type === 'date' ? '2026-12-31' : p.type === 'number' ? 'Number' : 'Text');
-const table = (heads: string[], rows: (Html | string)[][]) => html`<div class="scroll"><table class="api-table"><thead><tr>${heads.map((h) => html`<th>${h}</th>`)}</tr></thead><tbody>${rows.map((r) => html`<tr>${r.map((x) => html`<td>${x}</td>`)}</tr>`)}</tbody></table></div>`;
+const table = (heads: string[], rows: (Html | string)[][]) => html`<div class="scroll"><table class="api-table"><thead><tr>${heads.map((h) => html`<th>${h}</th>`)}</tr></thead><tbody>${rows.map((r) => html`<tr>${r.map((x, i) => html`<td ${i > 0 && i < r.length - 1 && html`data-th="${heads[i]}"`}>${x}</td>`)}</tr>`)}</tbody></table></div>`;
 
 reference.get('/api', async (c) => {
   const s = c.get('s'), at = s.config.origin, mod = (await s.db.one("select m.identifier from mod_ids m join projects p using (project_id) where p.status = 'published' and p.labels & (3::bigint << 44) = 0 order by p.downloads desc limit 1"))?.identifier ?? 'examplemod';

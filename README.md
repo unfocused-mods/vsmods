@@ -3,9 +3,10 @@
 A mod database for Vintage Story: [vsmods.download](https://vsmods.download). Not affiliated with Anego Studios.
 
 - Works with the game's own mod installer. It answers the same requests as the official Mod DB, and passes on requests for mods it does not have.
-- AI usage, source, licence and sexual content are declared for every release. People choose what to show, warn about or hide.
-- Two-factor authentication is required to publish. Every file is scanned and signed.
-- Imports mods from the official Mod DB, for whoever proves that they own them there. Many can be imported at once. They stay private until the required fields are filled in. Usernames in use there are kept for the people who have them.
+- AI usage, source, licence and sexual content are declared for every release, and can be changed later. People choose what to show, warn about or hide.
+- Two-factor authentication is required to publish. Every file is opened and checked: that it is a sound zip, its `modinfo.json`, and which compiled code and executable files it holds. The code is not analysed, and there is no virus scan. Each file is signed.
+- A mod with executable files is labelled. Its author has to say why it needs them before it can be published.
+- Imports mods from the official Mod DB, for whoever proves that they own them there. Many can be imported at once. Each stays private until its author fills in its required fields. Usernames in use there are kept for the people who have them.
 - An open API and an MCP server, described at `/api`.
 
 TypeScript, Postgres and server-rendered HTML. No build step. It runs on Cloudflare Workers, or as a plain Node server.

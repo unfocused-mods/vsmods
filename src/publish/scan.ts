@@ -5,9 +5,10 @@ import { BadZip, readZip, type ReadAt } from './zip.ts';
 
 export interface PackageInfo {
   id: string; name: string; version: string; side: 'client' | 'server' | 'both'; type: string; description: string; authors: string[];
-  dependencies: { id: string; version: string }[]; game: string; compiled: boolean; files: number; unpacked: number; notes: string[];
+  dependencies: { id: string; version: string }[]; game: string; compiled: boolean; programs: string[]; files: number; unpacked: number; notes: string[];
 }
-const PROGRAMS = /\.(exe|bat|cmd|com|scr|msi|ps1|vbs|vbe|wsf|hta|lnk|jar|reg)$/i, NATIVE = /\.(so|dylib)(\.\d+)*$/i;
+/** What a computer runs by itself. A mod may hold it, with a label and its author's reason. The first kind is compiled code as well. */
+const BINARY = /\.(exe|com|scr|pif|cpl|msi|jar|appimage)$/i, SCRIPT = /\.(bat|cmd|ps1|psm1|vbs|vbe|wsf|wsh|hta|lnk|reg|sh|command)$/i, NATIVE = /\.(so|dylib)(\.\d+)*$/i;
 
 export async function scanPackage(read: ReadAt, size: number): Promise<PackageInfo> {
   const zip = await readZip(read, size), files = zip.entries.filter((e) => !e.folder), info = files.find((e) => e.name.toLowerCase() === 'modinfo.json');
@@ -15,7 +16,6 @@ export async function scanPackage(read: ReadAt, size: number): Promise<PackageIn
     const inner = files.find((e) => /(^|\/)modinfo\.json$/i.test(e.name));
     throw new BadZip(inner ? `modinfo.json is in ${inner.name.slice(0, -'/modinfo.json'.length)}. It has to be at the top of the zip.` : 'The zip has no modinfo.json.');
   }
-  const program = files.find((e) => PROGRAMS.test(e.name)); if (program) throw new BadZip(`${program.name}: programs and scripts are not allowed in a mod.`);
   let raw: unknown;
   try { raw = parseLooseJson(new TextDecoder().decode(await zip.extract(info, 256 * 1024))); } catch (e) { throw e instanceof BadZip ? e : new BadZip(`modinfo.json: ${(e as Error).message}`); }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new BadZip('modinfo.json is not an object.');
@@ -29,7 +29,7 @@ export async function scanPackage(read: ReadAt, size: number): Promise<PackageIn
   return {
     id, name, version, side: side === 'client' || side === 'server' ? side : 'both', type: text('type', 20).toLowerCase() || 'code', description: text('description', 1000), authors: Array.isArray(authors) ? authors.filter((x) => typeof x === 'string').map((x) => x.slice(0, 60)).slice(0, 20) : [],
     dependencies: dependencies.filter((d) => /^[a-z0-9]{1,64}$/.test(d.id) && !['game', 'survival', 'creative'].includes(d.id)), game: dependencies.find((d) => d.id === 'game')?.version ?? '',
-    compiled: files.some((e) => /\.dll$/i.test(e.name)) || native > 0, files: files.length, unpacked: files.reduce((n, e) => n + e.size, 0), notes: native ? [`${native} native ${native === 1 ? 'library' : 'libraries'}`] : [],
+    compiled: files.some((e) => /\.dll$/i.test(e.name) || BINARY.test(e.name)) || native > 0, programs: files.filter((e) => BINARY.test(e.name) || SCRIPT.test(e.name)).map((e) => e.name.slice(0, 200)).slice(0, 100), files: files.length, unpacked: files.reduce((n, e) => n + e.size, 0), notes: native ? [`${native} native ${native === 1 ? 'library' : 'libraries'}`] : [],
   };
 }
 /** The game makes an id from the name when there is none. */
