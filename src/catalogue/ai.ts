@@ -58,23 +58,23 @@ const maskOf = (g: Group) => RULES.filter((r) => r.group === g).reduce((m, r) =>
 export const MASK = { code: maskOf('code'), images: maskOf('images'), models: maskOf('models'), text: maskOf('text'), audio: maskOf('audio') };
 export const AI_MASK = Object.values(MASK).reduce((a, b) => a | b, 0n);
 
-type Test = { all?: bigint; any?: bigint; none?: bigint };
-/** The AI filters, each as a test on the label bits. */
-export const FILTERS: Record<'code' | 'images' | 'models' | 'text' | 'audio', { title: string; options: [string, string, Test][] }> = {
-  code: { title: 'Code', options: [['none', 'No AI', { none: MASK.code }], ['majority_human', 'Majority human', { any: bit(1) }], ['majority_ai', 'Majority AI', { any: bit(2) }], ['entirely_ai', 'Entirely AI', { any: bit(3) }]] },
-  images: { title: 'Images', options: [['none', 'No AI', { none: MASK.images }], ['generated', 'AI-generated', { any: bit(8) | bit(9) | bit(10) }], ['llm_tools', 'LLM with tools', { any: bit(11) | bit(12) | bit(13) }]] },
-  models: { title: '3D models', options: [['none', 'No AI', { none: MASK.models }], ['generated', 'AI-generated', { any: bit(16) }], ['llm_tools', 'LLM with tools', { any: bit(17) }]] },
-  text: { title: 'Text', options: [['none', 'No AI', { none: MASK.text }], ['generated', 'AI-generated', { any: MASK.text }], ['translations', 'Translations only', { any: bit(22), none: bit(20) | bit(21) }]] },
-  audio: { title: 'Audio', options: [['none', 'No AI', { none: MASK.audio }], ['generated', 'AI-generated', { any: bit(24) | bit(25) }], ['llm_tools', 'LLM with tools', { any: bit(26) | bit(27) }]] },
-};
-export const SEXUAL_FILTER: [string, string, Test][] = [['none', 'None', { none: SEXUAL_MASK }], ['any', 'Sexual or kink', { any: SEXUAL_MASK }], ['sexual', 'Sexual', { any: bit(44) }], ['kink', 'Kink', { any: bit(45) }]];
-export type AiPart = keyof typeof FILTERS;
-export const AI_PARTS = Object.keys(FILTERS) as AiPart[];
+/** Something to tick: its value, its words, and the label bit it stands for. "No AI" has none. */
+export type Option = readonly [string, string, bigint?];
+export const AI_PLACES = ['textures', 'ui', 'page_images', 'models', 'in_game_text', 'page_text', 'translations', 'music', 'sound_effects'] as const;
+export type AiPart = 'code' | (typeof AI_PLACES)[number];
+export const AI_PARTS: readonly AiPart[] = ['code', ...AI_PLACES];
+/** The parts of a mod and what can be ticked for each. The preferences page has the same rows. */
+export const AI_TICKS = Object.fromEntries(AI_PARTS.map((k) => {
+  const rules = k === 'code' ? CODE_RULES : PLACE_RULES.filter((r) => r.place === k);
+  return [k, { title: k === 'code' ? 'Code' : rules[0]!.title, options: [['none', 'No AI'], ...(k === 'code' ? CODE.slice(1).map(([v, t], i) => [v, t, rules[i]!.bit]) : rules.map((r) => [r.method, METHODS.find(([m]) => m === r.method)![1], r.bit]))] }];
+})) as unknown as Record<AiPart, { title: string; options: readonly Option[] }>;
 
-const small = (k: AiPart) => (k === 'models' ? '3D models' : k);
+type AiGroup = 'code' | 'images' | 'models' | 'text' | 'audio';
+const AI_GROUPS: readonly AiGroup[] = ['code', 'images', 'models', 'text', 'audio'];
+const small = (k: AiGroup) => (k === 'models' ? '3D models' : k);
 /** What was made with AI and how, in short lines: "Code: Majority AI", "AI-generated: images, text", "LLM with tools: 3D models". */
 export function usesOf(labels: bigint): string[] {
-  const code = CODE_RULES.find((r) => labels & r.bit), by = (m: Method) => AI_PARTS.filter((k) => PLACE_RULES.some((r) => r.group === k && r.method === m && labels & r.bit)).map(small);
+  const code = CODE_RULES.find((r) => labels & r.bit), by = (m: Method) => AI_GROUPS.filter((k) => PLACE_RULES.some((r) => r.group === k && r.method === m && labels & r.bit)).map(small);
   return [...(code ? [`Code: ${code.title}`] : []), ...METHODS.slice(1).flatMap(([m, t]) => { const l = by(m as Method); return l.length ? [`${t}: ${l.join(', ')}`] : []; })];
 }
 /** Always shown, whatever the reader's preferences. */
