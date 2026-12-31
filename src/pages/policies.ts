@@ -55,7 +55,7 @@ part('data', 'Data', html`<h3>Without an account</h3>${table(['Data', 'Purpose',
     ['Preferences', 'Showing the site as chosen', INTEREST, html`In your browser only: ${link('/policies/cookies', 'Cookies')}`]])}
 <h3>With an account</h3>${table(['Data', 'Purpose', 'Legal basis', 'Kept'], [
     ['Email address', 'Signing in, notices about your account and content', CONTRACT, 'Until the account is deleted'],
-    ['Username, name, avatar with any picture you upload, About, website', 'Public profile', CONTRACT, 'Until changed or the account is deleted'],
+    ['Username, name, avatar (drawing or uploaded picture), About, website', 'Public profile', CONTRACT, 'Until changed or the account is deleted'],
     ['Sign-in links: email address, hash of the link', 'Signing in', CONTRACT, `${KEEP.linkMinutes} minutes, then removed within an hour`],
     ['Sessions: browser and system, time of sign-in, hash of the token', 'Staying signed in', CONTRACT, `${days(KEEP.session)}, or until you sign out`],
     ['Public keys of passkeys, encrypted authenticator key, hashes of recovery codes', 'Signing in, confirming changes', CONTRACT, 'Until removed or the account is deleted'],
