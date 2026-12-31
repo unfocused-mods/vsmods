@@ -4,6 +4,8 @@ import { deleteCookie, setCookie } from 'hono/cookie';
 import { renderSVG } from 'uqr';
 import { confirmed, cookieName, limit, masked, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { newSecret, sha256 } from '../lib/bytes.ts';
+import { bioCode, holdersOf, link, whoHas, type Person } from '../moddb.ts';
+import { BIO_NOTE, bioSteps } from '../pages/importing.ts';
 import { accountNav, page, viewOf } from '../pages/layout.ts';
 import { ago, html, raw, section, things, type Part } from '../pages/parts.ts';
 import { KEEP, MIN_AGE } from '../policy.ts';
@@ -48,10 +50,15 @@ const linkFor = async (c: Ctx) => {
   const l = await c.get('s').db.one('select l.email::text, l.next_path, u.user_id, t.confirmed_at is not null as two from email_links l left join users u on u.email = l.email and u.deleted_at is null left join totp_factors t on t.user_id = u.user_id where l.token_hash = $1 and l.used_at is null and l.expires_at > now()', [await sha256(c.req.param('token') ?? '')]);
   if (!l) throw new Refused('This link has expired or has been used. Ask for a new one.', 404); return l;
 };
+const signInPage = (c: Ctx, l: Record<string, any>) => page(c, { title: 'Sign in', index: false, main: html`<h1>Sign in</h1><form method="post">${section('Email', html`<p>${l.email}</p>`)}${l.two && section('Two-factor code', html`<input name="code" aria-label="Two-factor code" required maxlength="24" autocomplete="one-time-code">`, 'From your app, or a recovery code.')}<p class="act publish"><button class="btn go">Sign in</button></p></form>` });
+/** With people: the username is theirs on the official Mod DB, and one of them has to show it. */
+const createPage = async (c: Ctx, l: Record<string, any>, name = '', people: Person[] = [], note: Part = '') => page(c, { title: 'Create account', index: false, status: note ? 409 : 200, main: html`<h1>Create account</h1><form method="post">${people.length > 0 && html`<input type="hidden" name="asked" value="${name.toLowerCase()}">`}${section('Email', html`<p>${l.email}</p>`)}
+${section('Username', html`<input name="handle" aria-label="Username" value="${name}" required minlength="2" maxlength="32" pattern="[A-Za-z0-9_\\-]+" autocomplete="username">${note && html`<p class="under"><span class="hl">${note}</span></p>`}`, 'Letters, digits, _ and -. Public.')}${people.length > 0 && section('Verify', html`<p>If that is you:</p>${bioSteps(c, people, await bioCode(c.get('s'), l.email, name))}<p>If not, choose another username.</p>`, BIO_NOTE)}
+${section('Terms', html`<label class="tick"><input type="checkbox" name="agree" value="1" required ${people.length > 0 && 'checked'}><span>I am ${MIN_AGE} or older and accept the <a href="/policies/terms">Terms of use</a></span></label>`)}<p class="act publish"><button class="btn go">Create account</button></p></form>` });
 // Mail scanners open links, so opening one does nothing. The button signs in.
 auth.get('/sign-in/email/:token', async (c) => {
   const l = await linkFor(c); c.header('referrer-policy', 'no-referrer');
-  return page(c, { title: l.user_id ? 'Sign in' : 'Create account', index: false, main: html`<h1>${l.user_id ? 'Sign in' : 'Create account'}</h1><form method="post">${section('Email', html`<p>${l.email}</p>`)}${!l.user_id && section('Username', html`<input name="handle" aria-label="Username" required minlength="2" maxlength="32" pattern="[A-Za-z0-9_\\-]+" autocomplete="username">`, 'Letters, digits, _ and -. Public.')}${!l.user_id && section('Terms', html`<label class="tick"><input type="checkbox" name="agree" value="1" required><span>I am ${MIN_AGE} or older and accept the <a href="/policies/terms">Terms of use</a></span></label>`)}${l.two && section('Two-factor code', html`<input name="code" aria-label="Two-factor code" required maxlength="24" autocomplete="one-time-code">`, 'From your app, or a recovery code.')}<p class="act publish"><button class="btn go">${l.user_id ? 'Sign in' : 'Create account'}</button></p></form>` });
+  return l.user_id ? signInPage(c, l) : createPage(c, l);
 });
 const RESERVED = /^(admin|administrator|moderator|mod|mods|vsmods|anego|anegostudios|vintagestory|official|support|staff|system|root|api|null|undefined|deleted-.*)$/i;
 auth.post('/sign-in/email/:token', async (c) => {
@@ -60,11 +67,22 @@ auth.post('/sign-in/email/:token', async (c) => {
   if (l.two) { const code = field(f, 'code', 40); if (!await checkTotp(s, l.user_id, code.replace(/\s/g, '')) && !await useRecoveryCode(s.db, l.user_id, code)) throw new Refused('Wrong code.', 401); }
   const handle = field(f, 'handle', 40);
   if (!l.user_id) { if (!/^[A-Za-z0-9_-]{2,32}$/.test(handle)) throw new Refused('A username is 2 to 32 letters, digits, _ and -.'); if (RESERVED.test(handle)) throw new Refused('That username is not available.', 409); if (f.get('agree') !== '1') throw new Refused(`Accounts are for people aged ${MIN_AGE} or older who accept the Terms of use.`); }
+  // A username on the official Mod DB belongs to whoever has it there.
+  let proof: Awaited<ReturnType<typeof whoHas>> = null;
+  if (!l.user_id) {
+    if (await s.db.one('select 1 from users where handle = $1', [handle])) return createPage(c, l, handle, [], 'That username is taken.');
+    const people = await holdersOf(s, handle); if (people === 'unknown') throw new Refused(`${handle} is a username on the official Mod DB, which does not answer now. Try again later, or choose another username.`, 409);
+    if (people.length && !(proof = await whoHas(s, people, await bioCode(s, l.email, handle)))) {
+      // Time to go there and come back. A link lasts two hours at most.
+      await s.db.one(`update email_links set expires_at = least(greatest(expires_at, now() + make_interval(mins => ${KEEP.linkMinutes})), created_at + interval '2 hours') where token_hash = $1`, [await sha256(c.req.param('token'))]);
+      return createPage(c, l, handle, people, f.get('asked') === handle.toLowerCase() ? 'The code is not in the Bio yet.' : `${people[0]!.name} is a username on the official Mod DB.`);
+    }
+  }
   const user = await s.db.tx(async (t) => {
     if (!await t.one('update email_links set used_at = now() where token_hash = $1 and used_at is null returning 1', [await sha256(c.req.param('token'))])) throw new Refused('This link has been used.', 404);
     if (l.user_id) { await t.one('update users set email_verified = coalesce(email_verified, now()) where user_id = $1', [l.user_id]); return l.user_id as number; }
     const u = await t.one('insert into users (handle, display_name, email, email_verified) values ($1::text, $1::text, $2, now()) on conflict do nothing returning user_id', [handle, l.email]);
-    if (!u) throw new Refused('That username is taken.', 409); return u.user_id as number;
+    if (!u) throw new Refused('That username is taken.', 409); if (proof) await link(s, t, u.user_id, proof); return u.user_id as number;
   });
   await begin(c, user, l.two);
   return c.redirect(nextPath(l.next_path), 303);

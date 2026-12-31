@@ -87,7 +87,7 @@ if (/^0{31}/.test(old)) {
 console.log('Database connection: ready.');
 await wrangler(['r2', 'bucket', 'create', `${name}-files`, ...(site === 'live' ? ['--jurisdiction', 'eu'] : ['--location', 'weur'])], '', /already (exists|own)/i);  // beside the database in Dublin, and for the live site by contract inside the EU; neither can be changed later
 console.log('File storage: ready.');
-await wrangler(['queues', 'create', `${name}-downloads`], '', /already (exists|taken)|11009/i);
+for (const q of ['downloads', 'imports']) await wrangler(['queues', 'create', `${name}-${q}`], '', /already (exists|taken)|11009/i);
 console.log('Queue: ready.');
 const secrets: Record<string, string> = password ? { TEST_PASSWORD: password } : {}, file = `.data/keys-${site}.json`;
 if (!has.includes('SEAL_KEY')) {

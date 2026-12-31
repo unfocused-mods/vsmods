@@ -4,11 +4,7 @@ import { CODE, LICENCES, METHODS, methodsFor, PROVIDERS, QUESTIONS, SEXUAL, SOUR
 import { categories } from '../catalogue/categories.ts';
 import { disclosureOf, releasesOf, type Disclosure, type Project } from '../catalogue/project.ts';
 import { confirmed, limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
-import { hex } from '../lib/bytes.ts';
-import { descriptionHtml, plainText } from '../lib/markdown.ts';
-import { readPicture } from '../publish/scan.ts';
-import { addRelease, findUpload, freeSlug, ownershipOf, placeFile, readDeclaration, readDetails, readVersions, receivePackage, type Details } from '../publish/publish.ts';
-import { TooLarge } from '../services.ts';
+import { addPicture, addRelease, columns, findUpload, freeSlug, newProject, ownershipOf, placeFile, readDeclaration, readDetails, readVersions, receivePackage } from '../publish/publish.ts';
 import { accountNav, page, viewOf } from './layout.ts';
 import { projectAt } from './mod.ts';
 import { attr, chip, day, html, imageUrl, option, section, things, titled, type Html } from './parts.ts';
@@ -25,9 +21,9 @@ export function declaration(last?: { version: string; d: Disclosure; sexual: str
 <div id="who-ai" hidden><h3>AI providers</h3><div class="chips">${PROVIDERS.map(([k, t]) => chip('provider', k, t))}</div><label class="line" id="other-ai" hidden><span>Other provider</span><input name="provider_other" maxlength="100"></label></div>`, REQUIRED)}
 ${section('Sexual content', html`<div class="chips" id="sexual" role="group" aria-label="Sexual content">${SEXUAL.map(([k, t]) => chip('sexual', k, t))}</div>`, html`${REQUIRED} The mod, its page and its images. Pornography is not allowed: <a href="/policies/content#sexual">Content rules</a>.`)}`;
 }
-const sourceBox = (p?: Project): Html => html`${section('Source', html`<div class="chips" role="radiogroup" aria-label="Source">${SOURCES.map(([k, t]) => chip('source', k, t, p?.source_access === k, 'radio'))}</div><label class="line" id="repo" ${attr('hidden', p?.source_access !== 'public')}><span>Repository URL</span><input name="source_url" type="url" placeholder="https://" value="${p?.source_url ?? ''}" maxlength="500"></label>`, REQUIRED)}
+export const sourceBox = (p?: Partial<Project>): Html => html`${section('Source', html`<div class="chips" role="radiogroup" aria-label="Source">${SOURCES.map(([k, t]) => chip('source', k, t, p?.source_access === k, 'radio'))}</div><label class="line" id="repo" ${attr('hidden', p?.source_access !== 'public')}><span>Repository URL</span><input name="source_url" type="url" placeholder="https://" value="${p?.source_url ?? ''}" maxlength="500"></label>`, REQUIRED)}
 ${section('Licence', html`<select name="licence" aria-label="Licence">${option('', 'Select', p?.licence_spdx ?? '')}${LICENCES.map(([k, t]) => option(k, t, p?.licence_spdx ?? ''))}</select>`, REQUIRED)}`;
-async function detailBoxes(c: Ctx, p?: Project): Promise<Html> {
+export async function detailBoxes(c: Ctx, p?: Partial<Project>): Promise<Html> {
   const { db } = c.get('s'), cats = await categories(db), tags = await db.all('select name from tags order by lower(name)'), now = p?.category_id ?? '', line = (k: string, t: string, v: string | null | undefined, type = 'url') => html`<label class="line"><span>${t}</span><input name="${k}" type="${type}" value="${v ?? ''}" ${type === 'url' && html`placeholder="https://"`} maxlength="500"></label>`;
   return html`${section('Name and summary', html`<label class="line"><span>Name</span><input name="name" value="${p?.name ?? ''}" maxlength="80"></label><label class="line"><span>Summary</span><input name="summary" value="${p?.summary ?? ''}" maxlength="160"></label>`, REQUIRED)}
 ${section('Category', html`<select name="category" aria-label="Category">${option('', 'Select', now)}${cats.sections.map(([t, l]) => html`<optgroup label="${t}">${l.filter((x) => x.id !== 'packs').map((x) => html`${option(x.id, x.title, now)}${cats.parts(x.id).map((s) => option(s.id, `\u2003${s.title}`, now))}`)}</optgroup>`)}</select>`, REQUIRED)}
@@ -40,9 +36,9 @@ async function versionBox(c: Ctx): Promise<Html> {
   return section('Game version', html`<div id="games">${lines.slice(0, 2).map(block)}<details><summary>Older</summary>${lines.slice(2).map(block)}</details></div>`, REQUIRED);
 }
 const fileBox = html`<input type="file" id="file" accept=".zip,application/zip" aria-label="Mod zip"><input type="hidden" name="upload"><div id="file-out" role="status"></div>`;
-const finish = (label: string): Html => html`<p class="act publish"><button class="btn go" id="publish" disabled>${label}</button><span id="missing" role="status"></span></p>`;
-const needsKey = (c: Ctx): string => `/confirm?next=${encodeURIComponent(new URL(c.req.url).pathname)}`;
-const isConfirmed = (c: Ctx) => { const m = c.get('me'); return !!m?.strong_until && m.strong_until > new Date(Date.now() + 60_000); };
+export const finish = (label: string): Html => html`<p class="act publish"><button class="btn go" id="publish" disabled>${label}</button><span id="missing" role="status"></span></p>`;
+export const needsKey = (c: Ctx): string => `/confirm?next=${encodeURIComponent(new URL(c.req.url).pathname)}`;
+export const isConfirmed = (c: Ctx) => { const m = c.get('me'); return !!m?.strong_until && m.strong_until > new Date(Date.now() + 60_000); };
 
 // ---- uploading a file: it is checked at once, and published later or never
 publishing.put('/account/uploads', async (c) => {
@@ -57,7 +53,7 @@ publishing.post('/account/uploads/:id/owner', async (c) => { const me = signedIn
 publishing.get('/account/upload', async (c) => {
   if (!c.get('me')) return c.redirect('/sign-in?next=/account/upload'); if (!isConfirmed(c)) return c.redirect(needsKey(c));
   const v = await viewOf(c);
-  return page(c, { v, title: 'Upload mod', index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`<h1>Upload mod</h1><form id="declare" method="post" data-kind="new">
+  return page(c, { v, title: 'Upload mod', index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`${titled('Upload mod', html`<a class="btn" href="/account/import">Import from the Mod DB</a>`)}<form id="declare" method="post" data-kind="new">
 ${section('File', html`${fileBox}<div id="own" hidden></div>`, `${REQUIRED} ID, version, side and dependencies are read from modinfo.json.`)}
 <div id="rest">${await detailBoxes(c)}${await versionBox(c)}${section('Changelog', html`<textarea name="changelog" rows="4" maxlength="50000" aria-label="Changelog"></textarea>`, 'Markdown.')}
 ${section('Visibility', html`<div class="chips" role="radiogroup" aria-label="Visibility">${[['published', 'Public'], ['unlisted', 'Unlisted'], ['private', 'Private']].map(([k, t]) => chip('visibility', k!, t!, k === 'published', 'radio'))}</div>`)}
@@ -71,22 +67,20 @@ publishing.post('/account/upload', async (c) => {
   if (own.state === 'taken') throw new Refused(`The mod ID ${u.info.id} belongs to somebody else.`, 409);
   if (own.state === 'yours') throw new Refused(`${u.info.id} is already here. Add a new version to it instead.`, 409);
   if (own.state === 'unknown') throw new Refused(`The official Mod DB did not answer, so it is not known whether ${u.info.id} is in use there. Try again later.`, 409);
-  if (own.state === 'official' && !own.proved) throw new Refused(`${u.info.id} is on the official Mod DB. Add ${own.code} to its description there.`, 409);
+  if (own.state === 'official' && !own.proved) throw new Refused(`${u.info.id} is on the official Mod DB. Link your Mod DB account under Import, or add ${own.code} to its description there.`, 409);
   await placeFile(s, u);
   const slug = await s.db.tx(async (t) => {
-    const slug = await freeSlug(t, details.name, u.info.id), p = await t.one(`insert into projects (kind, owner_id, category_id, slug, name, summary, body, body_format, body_text, tags, side, licence_spdx, source_access, source_url, issues_url, wiki_url, website_url, donate_url, video_url)
-      values ('mod', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::mod_side, $11, $12::text::source_access, $13, $14, $15, $16, $17, $18) returning project_id`, [me.user_id, details.category, slug, ...columns(details), u.info.side, details.licence, details.source, details.sourceUrl, ...Object.values(details.links)]);
-    if (!await t.one("insert into mod_ids (identifier, state, project_id, claimed_at) values ($1, 'claimed', $2, now()) on conflict (identifier) do update set state = 'claimed', project_id = excluded.project_id, claimed_at = now() where mod_ids.state = 'reserved' and mod_ids.project_id is null returning 1", [u.info.id, p!.project_id])) throw new Refused(`The mod ID ${u.info.id} belongs to somebody else.`, 409);
-    await addRelease(s, t, me, p!.project_id, u, games, String(f.get('changelog') ?? ''), d, visibility);
+    const slug = await freeSlug(t, details.name, u.info.id), project = await newProject(t, me, details, u.info.side, slug, own.state === 'official' ? own.official : null);
+    if (!await t.one("insert into mod_ids (identifier, state, project_id, claimed_at) values ($1, 'claimed', $2, now()) on conflict (identifier) do update set state = 'claimed', project_id = excluded.project_id, claimed_at = now() where mod_ids.state = 'reserved' and mod_ids.project_id is null returning 1", [u.info.id, project])) throw new Refused(`The mod ID ${u.info.id} belongs to somebody else.`, 409);
+    await addRelease(s, t, me, project, u, games, String(f.get('changelog') ?? ''), d, visibility);
     return slug;
   });
   await s.files.remove(u.object_key);
   return c.redirect(`/account/mods/${slug}?new=1`, 303);
 });
-const columns = (d: Details) => [d.name, d.summary, d.body, d.format, plainText(descriptionHtml(d.body, d.format)).slice(0, 200_000), d.tags];
 
 // ---- somebody's own mods
-async function mine(c: Ctx, roles = ['owner', 'maintainer']): Promise<Project> { const p = await projectAt(c); if (!p.role || !roles.includes(p.role)) throw new Refused('This is not your mod.', 403); return p; }
+export async function mine(c: Ctx, roles = ['owner', 'maintainer']): Promise<Project> { const p = await projectAt(c); if (!p.role || !roles.includes(p.role)) throw new Refused('This is not your mod.', 403); return p; }
 
 publishing.get('/account/mods/:slug/release', async (c) => {
   if (!c.get('me')) return c.redirect(`/sign-in?next=${encodeURIComponent(c.req.path)}`); if (!isConfirmed(c)) return c.redirect(needsKey(c));
@@ -142,15 +136,7 @@ const confirmedOr = (c: Ctx) => { if (!isConfirmed(c)) throw new Refused('Confir
 const TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 publishing.put('/account/mods/:slug/images', async (c) => {
   const p = await mine(c, ['owner', 'maintainer', 'contributor']), s = c.get('s'); await limit(c, 'image', 120, 3600); if (!c.req.raw.body) throw new Refused('The file is empty.');
-  const n = await s.db.one('select count(*)::int as n from project_images where project_id = $1', [p.id]); if (n!.n >= 30) throw new Refused('30 images at most.');
-  const part = `uploads/${crypto.randomUUID()}`; let got: { size: number; sha256: Uint8Array };
-  try { got = await s.files.put(part, c.req.raw.body, s.config.maxImage, Number(c.req.header('content-length')) || undefined); } catch (e) { if (e instanceof TooLarge) throw new Refused('The image is larger than 5 MB.', 413); throw e; }
-  try {
-    const k = readPicture(await s.files.read(part, 0, Math.min(got.size, 256 * 1024))); if (!k) throw new Refused('That is not a PNG, JPEG, WebP or GIF of a usable size.');
-    const key = `${hex(got.sha256)}.${k.type}`; await s.files.copy(part, `images/${key}`);
-    await s.db.one("insert into project_images (project_id, object_key, role, position, width, height) select $1, $2, case when exists (select 1 from project_images where project_id = $1 and role = 'card') then 'gallery' else 'card' end, coalesce(max(position), 0) + 1, $3, $4 from project_images where project_id = $1", [p.id, key, k.width, k.height]);
-    return c.json({ key });
-  } finally { await s.files.remove(part); }
+  return c.json({ key: await addPicture(s, p.id, c.req.raw.body, Number(c.req.header('content-length')) || undefined) });
 });
 publishing.post('/account/mods/:slug/images/:id/card', async (c) => { const p = await mine(c); await c.get('s').db.tx(async (t) => { if (!await t.one('select 1 from project_images where project_id = $1 and image_id = $2', [p.id, Number(c.req.param('id')) || 0])) throw new Refused('Image not found.', 404); await t.one("update project_images set role = 'gallery' where project_id = $1 and role = 'card'", [p.id]); await t.one("update project_images set role = 'card' where project_id = $1 and image_id = $2", [p.id, Number(c.req.param('id'))]); }); return c.redirect(`/account/mods/${p.slug}`, 303); });
 publishing.post('/account/mods/:slug/images/:id/remove', async (c) => { const p = await mine(c); await c.get('s').db.tx(async (t) => { await t.one('delete from project_images where project_id = $1 and image_id = $2', [p.id, Number(c.req.param('id')) || 0]); await t.one("update project_images set role = 'card' where image_id = (select image_id from project_images where project_id = $1 order by position limit 1) and not exists (select 1 from project_images where project_id = $1 and role = 'card')", [p.id]); }); return c.redirect(`/account/mods/${p.slug}`, 303); });

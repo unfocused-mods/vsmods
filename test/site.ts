@@ -40,7 +40,7 @@ async function onServer(url: string) {
 
 export async function makeSite(official: (url: URL) => Response | Promise<Response> = () => { throw new Error('offline'); }) {
   const { db, close } = await (process.env.TEST_DATABASE_URL ? onServer(process.env.TEST_DATABASE_URL) : openPglite({ from: await readyDatabase() }));
-  const folder = mkdtempSync(path.join(tmpdir(), 'vsmods-')), sent: { to: string; subject: string; text: string }[] = [], asked: URL[] = [], counter = new Counter(db);
+  const folder = mkdtempSync(path.join(tmpdir(), 'vsmods-')), sent: { to: string; subject: string; text: string }[] = [], asked: URL[] = [], counter = new Counter(db), later: number[] = [];
   const s: Services = {
     config: await readConfig({ ORIGIN, DEV: '1', MAX_FILE_MB: '5', ...await newKeys() }),
     db, files: diskFiles(folder), cache: memoryCache(),
@@ -48,10 +48,11 @@ export async function makeSite(official: (url: URL) => Response | Promise<Respon
     fetch: (async (url: string) => { asked.push(new URL(url)); return official(new URL(url)); }) as typeof fetch,
     count: (r, source) => counter.add(r, source),
     art: new Set(['chest', 'lantern']),
+    copyLater: async (ids) => { later.push(...ids); },
   };
   const app = createApp(s);
   return {
-    s, db, app, sent, asked, counter,
+    s, db, app, sent, asked, counter, later,
     /** A browser: keeps its cookies, and says where a change came from. */
     browser() {
       const jar = new Map<string, string>();

@@ -4,9 +4,11 @@ import type { Me } from '../auth/session.ts';
 import { CODE, LICENCES, methodsFor, PROVIDERS, QUESTIONS, SEXUAL, SOURCES } from '../catalogue/ai.ts';
 import { Refused } from '../http.ts';
 import { hex, sha256, utf8 } from '../lib/bytes.ts';
+import { descriptionHtml, plainText } from '../lib/markdown.ts';
 import { formatVersion, parseVersion } from '../lib/version.ts';
+import { isTheirs } from '../moddb.ts';
 import { TooLarge, type Db, type Services } from '../services.ts';
-import { scanPackage, type PackageInfo } from './scan.ts';
+import { readPicture, scanPackage, type PackageInfo } from './scan.ts';
 import { BadZip } from './zip.ts';
 
 export interface Upload { upload_id: string; file_name: string; object_key: string; size_bytes: number; sha256: Uint8Array; info: PackageInfo }
@@ -27,7 +29,7 @@ export async function findUpload(db: Db, me: Me, id: string): Promise<Upload> {
 }
 
 // ---- who may use a mod id
-export type Ownership = { state: 'free' | 'yours' } | { state: 'taken' } | { state: 'official'; code: string; name: string; url: string; proved: boolean } | { state: 'unknown' };
+export type Ownership = { state: 'free' | 'yours' } | { state: 'taken' } | { state: 'official'; official: Official; code: string; name: string; url: string; proved: boolean } | { state: 'unknown' };
 /** What an author puts in the mod's description on the official site to show that both accounts are theirs. */
 export const proofCode = async (user: number, id: string): Promise<string> => `vsmods-${hex(await sha256(`own:${user}:${id}`)).slice(0, 12)}`;
 
@@ -39,7 +41,7 @@ export async function ownershipOf(s: Services, me: Me, id: string): Promise<Owne
   if (o === null) return { state: 'unknown' };
   if (o === 'none') return m ? { state: 'taken' } : { state: 'free' };  // once held there, and removed: not free for anybody
   await s.db.one("insert into mod_ids (identifier, state, official_id) values ($1, 'reserved', $2) on conflict (identifier) do update set official_id = excluded.official_id where mod_ids.official_id is null", [id, o.id]);
-  return { state: 'official', code, name: o.name, url: `${s.config.official}/show/mod/${o.id}`, proved: o.text.includes(code) };
+  return { state: 'official', official: { id: o.id, page: o.page }, code, name: o.name, url: officialUrl(s, o.page), proved: o.text.includes(code) || await isTheirs(s, me.user_id, o.id) };
 }
 
 // ---- the form
@@ -79,10 +81,36 @@ export async function readVersions(db: Db, f: FormData): Promise<string[]> {
   if (!known.length) throw new Refused('Game version has no answer.'); return known;
 }
 
+/** A mod on the official site: its number, and the number of its page. */
+export interface Official { id: number; page: number }
+export const officialUrl = (s: Services, page: number): string => `${s.config.official}/show/mod/${page}`;
+export const columns = (d: Details) => [d.name, d.summary, d.body, d.format, plainText(descriptionHtml(d.body, d.format)).slice(0, 200_000), d.tags];
+/** A draft. Its first release puts it on the site. */
+export async function newProject(t: Db, me: Me, d: Details, side: string, slug: string, official: Official | null): Promise<number> {
+  return (await t.one(`insert into projects (kind, owner_id, category_id, slug, name, summary, body, body_format, body_text, tags, side, licence_spdx, source_access, source_url, issues_url, wiki_url, website_url, donate_url, video_url, official_id, official_page)
+    values ('mod', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::mod_side, $11, $12::text::source_access, $13, $14, $15, $16, $17, $18, case when not exists (select 1 from projects where official_id = $19::int) then $19::int end, $20) returning project_id`, [me.user_id, d.category, slug, ...columns(d), side, d.licence, d.source, d.sourceUrl, ...Object.values(d.links), official?.id ?? null, official?.page ?? null]))!.project_id as number;
+}
+
+const IMAGES = 30;
+export async function addPicture(s: Services, project: number, body: ReadableStream<Uint8Array>, size?: number, position?: number): Promise<string> {
+  const n = await s.db.one('select count(*)::int as n from project_images where project_id = $1', [project]); if (n!.n >= IMAGES) throw new Refused(`${IMAGES} images at most.`);
+  const part = `uploads/${crypto.randomUUID()}`; let got: { size: number; sha256: Uint8Array };
+  try { got = await s.files.put(part, body, s.config.maxImage, size); } catch (e) { if (e instanceof TooLarge) throw new Refused('The image is larger than 5 MB.', 413); throw e; }
+  try {
+    const k = readPicture(await s.files.read(part, 0, Math.min(got.size, 256 * 1024))); if (!k) throw new Refused('That is not a PNG, JPEG, WebP or GIF of a usable size.');
+    const key = `${hex(got.sha256)}.${k.type}`; await s.files.copy(part, `images/${key}`);
+    await s.db.tx(async (t) => {
+      await t.one('select 1 from projects where project_id = $1 for update', [project]);  // so that two sent at once do not both become the thumbnail
+      await t.one("insert into project_images (project_id, object_key, role, position, width, height) select $1, $2, case when exists (select 1 from project_images where project_id = $1 and role = 'card') then 'gallery' else 'card' end, coalesce($5::int, max(position) + 1, 1), $3, $4 from project_images where project_id = $1", [project, key, k.width, k.height, position ?? null]);
+    });
+    return key;
+  } finally { await s.files.remove(part); }
+}
+
 /** Signed so that a copy from anywhere can be checked: /api/v1/keys has the other half. */
 export const signedText = (id: string, version: string, platform: string, sha: Uint8Array): Uint8Array<ArrayBuffer> => utf8(`vsmods release 1\n${id}\n${version}\n${platform}\n${hex(sha)}\n`);
 
-export async function addRelease(s: Services, db: Db, me: Me, project: number, u: Upload, games: string[], changelog: string, d: Declaration, visibility: string): Promise<number> {
+export async function addRelease(s: Services, db: Db, me: Me, project: number, u: Upload, games: string[], changelog: string, d: Declaration, visibility: string, at?: string): Promise<number> {
   const key = parseVersion(u.info.version)!, version = formatVersion(key), file = `files/${hex(u.sha256)}/${u.file_name}`;
   const sign = new Uint8Array(await crypto.subtle.sign('Ed25519', s.config.signKey.secret, signedText(u.info.id, version, 'any', u.sha256)));
   const r = await db.one('insert into releases (project_id, identifier, version, version_key, changelog_md, compiled_code, published_by, sexual_content) values ($1, $2, $3, $4, $5, $6, $7, $8::text[]) on conflict do nothing returning release_id', [project, u.info.id, version, key, changelog.slice(0, 50_000), u.info.compiled, me.user_id, d.sexual]);
@@ -95,6 +123,10 @@ export async function addRelease(s: Services, db: Db, me: Me, project: number, u
   for (const a of d.answers) await db.one('insert into ai_answers values ($1, $2, $3, $4::text[]::ai_method[])', [id, a.category, a.place, a.methods]);
   await db.one("insert into scans (release_id, scanner, verdict) values ($1, 'package', 'pass')", [id]);
   try { await db.one('select make_public($1, $2::text::project_status)', [id, visibility]); } catch (e) { if ((e as { code?: string }).code === 'P0001') throw new Refused(sentence((e as Error).message)); throw e; }
+  if (at) {  // copied from another site: it keeps the day it came out there
+    await db.one('update releases set public_at = $2 where release_id = $1', [id, at]);
+    await db.one("update projects p set (published_at, updated_at) = (select min(public_at), max(public_at) from releases r where r.project_id = p.project_id and r.state = 'public') where project_id = $1", [project]);
+  }
   await db.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', 'release.publish', 'release', $2, $3::text::jsonb)", [me.user_id, id, JSON.stringify({ id: u.info.id, version, sha256: hex(u.sha256) })]);
   await db.one('delete from uploads where upload_id = $1', [u.upload_id]);
   return id;

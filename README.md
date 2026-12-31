@@ -5,6 +5,7 @@ A mod database for Vintage Story: [vsmods.download](https://vsmods.download). No
 - Works with the game's own mod installer. It answers the same requests as the official Mod DB, and passes on requests for mods it does not have.
 - AI usage, source, licence and sexual content are declared for every release. People choose what to show, warn about or hide.
 - Two-factor authentication is required to publish. Every file is scanned and signed.
+- Imports mods from the official Mod DB, for whoever proves that they own them there. Usernames in use there are kept for the people who have them.
 - An open API and an MCP server, described at `/api`.
 
 TypeScript, Postgres and server-rendered HTML. No build step. It runs on Cloudflare Workers, or as a plain Node server.

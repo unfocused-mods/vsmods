@@ -1,4 +1,4 @@
-// What the official Mod DB knows and this site has to: new game versions, and every mod id in use there, so that nobody can take one here.
+// What the official Mod DB knows and this site has to: new game versions, and every mod id and username in use there, so that nobody can take one here.
 import { parseVersion } from './lib/version.ts';
 import type { Services } from './services.ts';
 
@@ -13,7 +13,7 @@ async function ask(s: Needs, path: string): Promise<Record<string, unknown>[]> {
 }
 
 /** Only ever adds. Safe to run at any time. */
-export async function syncOfficial(s: Needs): Promise<{ versions: string[]; ids: number }> {
+export async function syncOfficial(s: Needs): Promise<{ versions: string[]; ids: number; names: number }> {
   const found = (await ask(s, 'gameversions')).map((v) => String(v.name)).map((name) => ({ name, key: parseVersion(name) })).filter((v) => v.key && (v.key[0] > 1 || v.key[1] >= 18));
   const versions = found.length ? await s.db.all<{ version: string }>(`insert into game_versions (version, version_key, stable) select v.name, v.key, v.stable from jsonb_to_recordset($1::text::jsonb) as v(name text, key int[], stable boolean) order by v.key
     on conflict do nothing returning version`, [JSON.stringify(found.map((v) => ({ ...v, stable: v.key![3] === 15 })))]) : [];
@@ -23,5 +23,8 @@ export async function syncOfficial(s: Needs): Promise<{ versions: string[]; ids:
     if (/^[a-z0-9]{1,64}$/.test(id) && Number.isSafeInteger(n) && n < (ids.get(id) ?? Infinity)) ids.set(id, n);
   }
   const added = await s.db.one<{ n: number }>(`with added as (insert into mod_ids (identifier, state, official_id) select i, 'reserved', n from unnest($1::text[], $2::int[]) as t(i, n) on conflict do nothing returning 1) select count(*)::int as n from added`, [[...ids.keys()], [...ids.values()]]);
-  return { versions: versions.map((v) => v.version), ids: added!.n };
+  // Only a checksum is kept of a name: src/moddb.ts asks whether one is there, and nothing here needs to list them.
+  const people = (await ask(s, 'authors')).map((a) => String(a.name ?? '')).filter((x) => /^[A-Za-z0-9_-]{2,32}$/.test(x)); let names = 0;
+  for (let i = 0; i < people.length; i += 20_000) names += (await s.db.one<{ n: number }>("with added as (insert into official_names (name_hash) select distinct sha256(convert_to(lower(x), 'UTF8')) from jsonb_array_elements_text($1::text::jsonb) x on conflict do nothing returning 1) select count(*)::int as n from added", [JSON.stringify(people.slice(i, i + 20_000))]))!.n;
+  return { versions: versions.map((v) => v.version), ids: added!.n, names };
 }

@@ -67,13 +67,13 @@ export function safeFileName(name: string): string | null {
   return /\.(zip|dll|cs)$/i.test(plain) && plain.length <= 200 ? plain : null;
 }
 
-/** Whether the official site has this mod id, and its number there. Null: no answer. */
-export async function officialMod(s: Services, id: string | number): Promise<{ id: number; text: string; name: string } | 'none' | null> {
+/** Whether the official site has this mod id, its number there and the number of its page. Null: no answer. */
+export async function officialMod(s: Services, id: string | number): Promise<{ id: number; page: number; text: string; name: string } | 'none' | null> {
   try {
     const r = await s.fetch(`${s.config.official}/api/mod/${encodeURIComponent(id)}`, { headers: { 'user-agent': 'vsmods' }, signal: AbortSignal.timeout(8000) });
     const body = await r.json() as { statuscode?: string | number; mod?: Record<string, unknown> };
     if (String(body.statuscode) === '404') return 'none';
     const m = body.mod;
-    return m && Number.isInteger(m.modid) ? { id: Number(m.modid), text: String(m.text ?? ''), name: String(m.name ?? '') } : null;
+    return m && Number.isInteger(m.modid) ? { id: Number(m.modid), page: Number(m.assetid), text: String(m.text ?? ''), name: String(m.name ?? '') } : null;
   } catch { return null; }
 }
