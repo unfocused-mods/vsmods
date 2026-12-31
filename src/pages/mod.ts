@@ -9,6 +9,7 @@ import { emptyQuery, SIDES, title } from '../catalogue/query.ts';
 import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { hex, toBase64url } from '../lib/bytes.ts';
 import { descriptionHtml, safeMarkdown } from '../lib/markdown.ts';
+import { isFinished, parseVersion } from '../lib/version.ts';
 import { commentsTab } from './comments.ts';
 import { page, viewOf } from './layout.ts';
 import { ago, aiSummary, attr, byline, bytes, concealed, day, facts, followButton, heading, html, imageUrl, link, modUrl, num, outLink, raw, thumb, tiles, userUrl, versions, warned, type Html, type Part, type View } from './parts.ts';
@@ -85,6 +86,8 @@ export function youtube(url: string): string | null {
 }
 const madeFor = (r: Release): string => (r.games.length > 3 ? `${r.games[0]} to ${r.games.at(-1)}` : r.games.join(', ') || 'Not specified');
 
+/** The game needs the version said: without one it asks for nothing in particular. A pre-release is only given to those who name it. */
+const serverCommand = (id: string, r: Release): string => { const key = parseVersion(r.version); return `/moddb install ${id}${key && isFinished(key) ? '' : `@${r.version}`} ${r.games.at(-1)}`; };
 function order(v: View, p: Project, r: Release | undefined, fits: boolean, up: Release[], needs: Record<string, any>[]): Html {
   const newest = up[0], line = v.prefs.line, need = (kind: string) => needs.filter((x) => x.kind === kind).map((x, i) => html`${i > 0 && ', '}${x.slug ? link(`/mods/${x.slug}`, x.name) : x.identifier}${x.min_version && ` ${x.min_version}+`}`), required = need('required'), clash = need('incompatible'), w = warned(v, p.labels);
   return html`${w && html`<p class="warns">${w}</p>`}${p.role && html`<p class="two-btn"><a class="btn" href="/account/mods/${p.slug}">Edit</a><a class="btn" href="/account/mods/${p.slug}/release">New version</a></p>`}
@@ -92,7 +95,7 @@ ${r?.file_id ? html`<a class="btn big" href="/download/${r.file_id}/${r.file_nam
 <p class="two-btn">${followButton(v, p, true)}</p>
 ${facts([['Author', byline(v, p)], ['AI usage', html`<a href="${modUrl(p, 'ai')}#tabs">${aiSummary(p.labels)}</a>`], ['Sexual content', contentOf(p.labels).join(', ') || 'None'], ['Source', p.source_access === 'public' ? outLink(p.source_url) : title(SOURCES, p.source_access ?? '')], ['Licence', licenceName(p.licence_spdx)], r && ['Game version', madeFor(r)], ['All releases', versions(v, p.lines)], p.side ? ['Side', title(SIDES, p.side)] : null, required.length ? ['Requires', required] : null, clash.length ? ['Incompatible', clash] : null,
     ['Updated', ago(p.updated_at)], p.published_at ? ['Published', day(p.published_at)] : null, r?.size_bytes ? ['Size', bytes(r.size_bytes)] : null, ['Downloads', num(p.downloads)], ['Followers', num(p.follows)], ['Issues', outLink(p.issues_url)], ['Wiki', outLink(p.wiki_url)], ['Website', outLink(p.website_url)], ['Donate', outLink(p.donate_url)]])}
-<p class="tagset">${p.tags.map((t) => html`<a class="tag" href="/mods?tag=${encodeURIComponent(t)}">${t}</a>`)}</p>${p.ids.length > 0 && html`<p class="cmd">Server command<code>/moddb install ${p.ids[0]}</code></p>`}<nav class="toc" id="toc"></nav>`;
+<p class="tagset">${p.tags.map((t) => html`<a class="tag" href="/mods?tag=${encodeURIComponent(t)}">${t}</a>`)}</p>${p.ids.length > 0 && r?.file_id && r.games.length > 0 && html`<p class="cmd">Server command<code>${serverCommand(p.ids[0]!, r)}</code></p>`}<nav class="toc" id="toc"></nav>`;
 }
 function description(p: Project, v: View): Part {
   if (!p.body.trim()) return html`<p class="quiet">No description.</p>`;
