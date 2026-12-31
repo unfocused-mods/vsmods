@@ -4,7 +4,7 @@ import { Refused } from './http.ts';
 import { hex, utf8 } from './lib/bytes.ts';
 import { plainText } from './lib/markdown.ts';
 import { parseVersion } from './lib/version.ts';
-import { addPicture, addRelease, freeSlug, newProject, placeFile, receivePackage, type Declaration, type Details } from './publish/publish.ts';
+import { addPicture, addRelease, columns, freeSlug, newProject, placeFile, receivePackage, type Declaration, type Details } from './publish/publish.ts';
 import type { Db, Services } from './services.ts';
 
 const NO_ANSWER = 'The Mod DB did not answer. Try again later.';
@@ -99,7 +99,18 @@ export async function readMod(s: Services, mine: TheirMod): Promise<TheirPage> {
 }
 
 // ---- copying
-interface FileDetail { id: string; official: number; games: string[]; log: string; at: string; visibility: string; declaration: Declaration }
+interface FileDetail { id: string; official: number; games: string[]; log: string; at: string; visibility?: string; declaration?: Declaration }
+const waitingFor = (mod: TheirPage, r: TheirRelease, answers: { visibility: string; declaration: Declaration } | null) => ({ kind: 'file', url: r.url, file: r.file, detail: { id: r.id, official: mod.id, games: r.games, log: r.log, at: r.at, ...answers } satisfies FileDetail });
+const imagesOf = (mod: TheirPage) => mod.images.map((url, i) => ({ kind: 'image', position: i, url, file: decodeURIComponent(new URL(url).pathname.split('/').pop()!), detail: {} }));
+const ROWS = 'insert into imports (project_id, user_id, kind, position, url, file_name, detail) select $1, $2, x.kind, x.position, x.url, x.file, x.detail from jsonb_to_recordset($3::text::jsonb) as x(kind text, position int, url text, file text, detail jsonb) order by x.kind, x.position returning import_id';
+
+/** What the page there says, as far as it fits here. Category and licence are not on it. */
+export async function detailsOf(db: Db, m: TheirPage): Promise<Details> {
+  const known = new Map((await db.all('select name from tags')).map((r) => [String(r.name).toLowerCase(), r.name as string])), open = m.links.source.startsWith('https://');
+  return { name: shortName(m), summary: shortSummary(m), body: m.text.length > 400_000 ? '' : m.text, format: 'html', tags: m.tags.map((t) => known.get(t.toLowerCase())).filter((t) => t !== undefined).slice(0, 12), category: null, licence: null, source: open ? 'public' : null, sourceUrl: open ? m.links.source : null,
+    links: { issues_url: m.links.issues || null, wiki_url: m.links.wiki || null, website_url: m.links.website || null, donate_url: null, video_url: m.links.video || null } };
+}
+const shortName = (m: { name: string; id: number }) => { const n = m.name.trim().slice(0, 80).trim(); return n.length < 2 ? `Mod ${m.id}` : n; }, shortSummary = (m: { summary: string }) => m.summary.replace(/\s+/g, ' ').trim().slice(0, 160).trim();
 
 /** Writes down what is to be copied. The mod is a draft until its first file is here. Without details, versions are added to the mod that is here already. */
 export async function startImport(s: Services, me: Me, mod: TheirPage, picked: TheirRelease[], details: Details | null, declaration: Declaration, visibility: string): Promise<string> {
@@ -107,13 +118,55 @@ export async function startImport(s: Services, me: Me, mod: TheirPage, picked: T
     const had = await t.one('select project_id, slug::text, owner_id from projects where official_id = $1', [mod.id]);
     if (had ? Number(had.owner_id) !== me.user_id || details : !details) throw new Refused(had ? `${mod.name} is already here.` : 'This mod is not here yet.', 409);
     const slug = had ? had.slug as string : await freeSlug(t, details!.name, picked[0]!.id || 'mod'), project = had ? had.project_id as number : await newProject(t, me, details!, mod.side, slug, { id: mod.id, page: mod.page });
-    const rows = [...picked.map((r, i) => ({ kind: 'file', position: i, url: r.url, file: r.file, detail: { id: r.id, official: mod.id, games: r.games, log: r.log, at: r.at, visibility, declaration } satisfies FileDetail })), ...(had ? [] : mod.images.map((url, i) => ({ kind: 'image', position: i, url, file: decodeURIComponent(new URL(url).pathname.split('/').pop()!), detail: {} })))];
+    const rows = [...picked.map((r, i) => ({ position: i, ...waitingFor(mod, r, { visibility, declaration }) })), ...(had ? [] : imagesOf(mod))];
     await t.one("delete from imports where project_id = $1 and kind = 'file' and state = 'failed' and file_name = any ($2::text[])", [project, picked.map((r) => r.file)]);
-    const added = await t.all('insert into imports (project_id, user_id, kind, position, url, file_name, detail) select $1, $2, x.kind, x.position, x.url, x.file, x.detail from jsonb_to_recordset($3::text::jsonb) as x(kind text, position int, url text, file text, detail jsonb) order by x.kind, x.position returning import_id', [project, me.user_id, JSON.stringify(rows)]);
+    const added = await t.all(ROWS, [project, me.user_id, JSON.stringify(rows)]);
     await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', 'project.import', 'project', $2, $3::text::jsonb)", [me.user_id, project, JSON.stringify({ moddb: mod.id, versions: picked.length })]);
     return { slug, ids: added.map((x) => Number(x.import_id)) };
   });
   await s.copyLater(ids); return slug;
+}
+
+/** Many at once. Each becomes a draft, and its page is read in the background. Those that are here already are left alone. */
+export async function startMany(s: Services, me: Me, mods: TheirMod[]): Promise<number> {
+  const ids: number[] = [];
+  try {
+    for (const m of mods) await s.db.tx(async (t) => {
+      if (await t.one('select 1 from projects where official_id = $1', [m.id])) return;
+      const name = shortName(m), slug = await freeSlug(t, name, m.ids[0] || 'mod'), project = await newProject(t, me, { name, summary: shortSummary(m), category: null, source: null, sourceUrl: null, licence: null, tags: [], body: '', format: 'html', links: { issues_url: null, wiki_url: null, website_url: null, donate_url: null, video_url: null } }, null, slug, { id: m.id, page: m.asset });
+      ids.push(Number((await t.one("insert into imports (project_id, user_id, kind, position, url, file_name, detail) values ($1, $2, 'mod', 0, $3, $4, $5::text::jsonb) returning import_id", [project, me.user_id, `${s.config.official}/show/mod/${m.asset}`, name, JSON.stringify(m)]))!.import_id));
+      await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', 'project.import', 'project', $2, $3::text::jsonb)", [me.user_id, project, JSON.stringify({ moddb: m.id })]);
+    });
+  } finally { if (ids.length) await s.copyLater(ids); }
+  return ids.length;
+}
+async function copyPage(s: Services, project: number, user: number, m: TheirMod): Promise<void> {
+  const page = await readMod(s, m).catch((e: unknown) => { throw e instanceof Refused ? new Error(e.message) : e; }), d = await detailsOf(s.db, page), picked = page.releases.filter((r) => !r.problem);
+  if (!picked.length) throw new Refused('None of its versions can be imported.');
+  const ids = await s.db.tx(async (t) => {
+    await t.one('select 1 from projects where project_id = $1 for update', [project]);
+    const had = await t.all("select import_id from imports where project_id = $1 and kind <> 'mod' and state = 'waiting'", [project]); if (had.length) return had;  // written down before, and not sent on
+    await t.one(`update projects set name = $2, summary = $3, body = $4, body_format = $5, body_text = $6, tags = $7, source_access = $8::text::source_access, source_url = $9, issues_url = $10, wiki_url = $11, website_url = $12, donate_url = $13, video_url = $14, side = $15::text::mod_side where project_id = $1`, [project, ...columns(d), d.source, d.sourceUrl, ...Object.values(d.links), page.side]);
+    return t.all(ROWS, [project, user, JSON.stringify([...picked.map((r, i) => ({ position: i, ...waitingFor(page, r, null) })), ...imagesOf(page)])]);
+  });
+  await s.copyLater(ids.map((x) => Number(x.import_id)));
+}
+
+/** Mods whose author still has to answer something. Nobody else can open them. */
+export interface Unfinished { id: number; slug: string; name: string; category_id: string | null; source_access: string | null; source_url: string | null; licence_spdx: string | null; held: number; compiled: boolean; files: number; done: number; failed: number; coming: number; reading: boolean; unread: string | null }
+export const unfinishedOf = (db: Db, user: number): Promise<Unfinished[]> => db.all<Unfinished>(`select p.project_id as id, p.slug::text, p.name, p.category_id, p.source_access::text, p.source_url, p.licence_spdx, r.held, r.compiled, i.files, i.done, i.failed, i.coming, i.reading, i.unread
+  from projects p, lateral (select count(*)::int as held, coalesce(bool_or(compiled_code is distinct from false), false) as compiled from releases where project_id = p.project_id and state = 'held') r,
+    lateral (select count(*) filter (where kind <> 'mod')::int as files, count(*) filter (where kind <> 'mod' and state = 'done')::int as done, count(*) filter (where kind <> 'mod' and state = 'failed')::int as failed, count(*) filter (where kind = 'file' and state = 'waiting')::int as coming,
+      coalesce(bool_or(kind = 'mod' and state = 'waiting'), false) as reading, max(problem) filter (where kind = 'mod' and state = 'failed') as unread, coalesce(bool_or(kind = 'file' and state <> 'done' and detail ? 'declaration'), false) as answered from imports where project_id = p.project_id) i
+  where p.owner_id = $1 and p.status = 'draft' and not i.answered order by lower(p.name), p.project_id`, [user]);
+
+/** Takes back an import that was never finished. The mod can be imported again. */
+export async function discard(s: Services, me: Me, project: number): Promise<void> {
+  await s.db.tx(async (t) => {
+    if (!await t.one("select 1 from projects where project_id = $1 and status = 'draft' for update", [project])) throw new Refused('Only an unfinished mod can be removed.', 409);
+    await t.one("update mod_ids set state = 'reserved', project_id = null, claimed_at = null where project_id = $1", [project]); await t.one('delete from projects where project_id = $1', [project]);
+    await t.one("insert into audit_log (actor_id, via, action, subject, subject_id) values ($1, 'session', 'project.discard', 'project', $2)", [me.user_id, project]);
+  });
 }
 
 const TRIES = 3;
@@ -121,29 +174,31 @@ const TRIES = 3;
 export async function copyOne(s: Services, id: number): Promise<void> {
   const j = await s.db.one("update imports set tries = tries + 1, started_at = now() where import_id = $1 and state = 'waiting' and (started_at is null or started_at < now() - interval '15 minutes') returning project_id, user_id, kind, position, url, file_name, detail, tries", [id]); if (!j) return;
   try {
+    if (j.kind === 'mod') { await copyPage(s, j.project_id, j.user_id, j.detail); await s.db.one("update imports set state = 'done', problem = '', detail = '{}' where import_id = $1", [id]); return; }
     const r = await s.fetch(j.url, { headers: { 'user-agent': 'vsmods', 'accept-encoding': 'identity' }, signal: AbortSignal.timeout(10 * 60_000) }).catch(() => null); if (!r?.ok || !r.body) throw new Error('The Mod DB did not send the file.');
     const size = Number(r.headers.get('content-length')) || undefined;
     if (j.kind === 'image') await addPicture(s, j.project_id, r.body, size, j.position);
-    else await copyFile(s, j.project_id, j.user_id, j.file_name, r.body, size, j.detail);
+    else await copyFile(s, id, j.project_id, j.user_id, j.file_name, r.body, size);
     await s.db.one("update imports set state = 'done', detail = '{}' where import_id = $1", [id]);
   } catch (e) {
     const last = e instanceof Refused || j.tries >= TRIES; if (!(e instanceof Refused)) console.error('import', id, e);
-    await s.db.one("update imports set state = $2, problem = $3, started_at = null where import_id = $1", [id, last ? 'failed' : 'waiting', last ? (e instanceof Refused ? e.message : 'The file could not be copied.') : '']);
+    await s.db.one("update imports set state = $2, problem = $3, started_at = null where import_id = $1", [id, last ? 'failed' : 'waiting', last ? (e instanceof Refused ? e.message : j.kind === 'mod' ? NO_ANSWER : 'The file could not be copied.') : '']);
     if (!last) throw e;
   }
 }
-async function copyFile(s: Services, project: number, user: number, name: string, body: ReadableStream<Uint8Array>, size: number | undefined, d: FileDetail): Promise<void> {
+async function copyFile(s: Services, job: number, project: number, user: number, name: string, body: ReadableStream<Uint8Array>, size: number | undefined): Promise<void> {
   const me = { user_id: user } as Me, u = await receivePackage(s, me, name, body, size);
   try {
     await placeFile(s, u);
     await s.db.tx(async (t) => {
       await t.one('select 1 from projects where project_id = $1 for update', [project]);  // the files of one mod go in one after another
+      const d = (await t.one('select detail from imports where import_id = $1', [job]))?.detail as FileDetail | undefined; if (!d) throw new Refused('This import was removed.');  // read only now: the author may have answered while the file came in
       const held = await t.one('select state::text, project_id, official_id from mod_ids where identifier = $1', [u.info.id]);
       if (Number(held?.project_id) !== project) {
         if (held ? held.state !== 'reserved' || held.project_id || (held.official_id !== null && held.official_id !== d.official) : u.info.id !== d.id) throw new Refused(`The mod ID ${u.info.id} belongs to another mod.`, 409);
         await t.one("insert into mod_ids (identifier, state, project_id, official_id, claimed_at) values ($1, 'claimed', $2, $3, now()) on conflict (identifier) do update set state = 'claimed', project_id = excluded.project_id, claimed_at = now()", [u.info.id, project, d.official]);
       }
-      await addRelease(s, t, me, project, u, d.games, d.log, d.declaration, d.visibility, d.at);
+      await addRelease(s, t, me, project, u, d.games, d.log, d.declaration ?? null, d.visibility ?? 'private', d.at);
     });
   } finally { await s.files.remove(u.object_key); await s.db.one('delete from uploads where upload_id = $1', [u.upload_id]); }
 }

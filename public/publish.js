@@ -9,13 +9,18 @@ function put(url, file, onProgress) {
 }
 
 if (form) {
-  const values = (n) => [...form.querySelectorAll(`[name="${CSS.escape(n)}"]`)].filter((x) => (x.type === 'checkbox' || x.type === 'radio' ? x.checked : x.value.trim())).map((x) => x.value), one = (n) => values(n)[0] ?? '', copies = form.dataset.kind === 'import', rows = [...form.querySelectorAll('[data-row]')], isNew = form.dataset.kind === 'new';
-  let owned = false;
+  const values = (n) => [...form.querySelectorAll(`[name="${CSS.escape(n)}"]`)].filter((x) => (x.type === 'checkbox' || x.type === 'radio' ? x.checked : x.value.trim())).map((x) => x.value), one = (n) => values(n)[0] ?? '', copies = form.dataset.kind === 'import', many = form.dataset.kind === 'many', fileless = copies || many || form.dataset.kind === 'finish', rows = [...form.querySelectorAll('[data-row]')], isNew = form.dataset.kind === 'new';
+  const link = (t) => /^https:\/\/[^\s/]+\.[^\s]+/.test(t.trim()); let owned = false;
+  if ('compiled' in form.dataset) { const x = form.querySelector('[name=source][value=in_package]'); x.disabled = true; x.closest('label').title = 'Not available: the file holds compiled code.'; }
   const check = () => {
     const answered = (r) => r.querySelector('input:checked'), open = rows.filter((r) => !answered(r)), ai = !['', 'none'].includes(one('code')) || rows.some((r) => [...r.querySelectorAll('input:checked')].some((x) => x.value !== 'none'));
     for (const r of rows) r.classList.toggle('open', open.includes(r)); $('who-ai').hidden = !ai; $('other-ai').hidden = !values('provider').includes('other'); if ($('repo')) $('repo').hidden = one('source') !== 'public';
-    let n = open.length + !one('sexual') + !one('code') + (copies ? !values('release').length : !one('upload') + !values('game').length + (!!one('upload') && !owned)) + (ai && !values('provider').length) + (ai && values('provider').includes('other') && !one('provider_other'));
-    if (form.elements.name) n += !one('name') + !one('summary') + !one('category') + !one('source') + !one('licence') + (one('source') === 'public' && !/^https:\/\/[^\s/]+\.[^\s]+/.test(one('source_url')));
+    let n = open.length + !one('sexual') + !one('code') + (fileless ? copies && !values('release').length : !one('upload') + !values('game').length + (!!one('upload') && !owned)) + (ai && !values('provider').length) + (ai && values('provider').includes('other') && !one('provider_other'));
+    if (form.elements.name) n += !one('name') + !one('summary') + !one('category') + !one('source') + !one('licence') + (one('source') === 'public' && !link(one('source_url')));
+    if (many) { const l = [...form.querySelectorAll('[data-mod]')]; for (const m of l) { const u = m.querySelector('[type=url]'); if (u) u.hidden = m.querySelector('[name^="source:"]').value !== 'public'; }
+      const on = l.filter((m) => m.querySelector('[name=mod]').checked), of = on.map((m) => [...m.querySelectorAll('select')].filter((x) => !x.value).length + (m.querySelector('[name^="source:"]').value === 'public' && !link(m.querySelector('[type=url]').value)));
+      on.forEach((m, i) => m.classList.toggle('open', of[i] > 0)); for (const m of l) if (!on.includes(m)) m.classList.remove('open'); $('publish').textContent = on.length > 1 ? `Finish ${on.length} mods` : 'Finish';
+      if (!on.length) { $('publish').disabled = true; $('missing').textContent = 'No mods selected'; return; } n += of.reduce((a, b) => a + b, 0); }
     $('publish').disabled = n > 0; $('missing').textContent = n ? `${n} required ${n === 1 ? 'field' : 'fields'} missing` : 'Complete';
   };
   const showOwner = (o, up) => {
@@ -41,14 +46,16 @@ if (form) {
       showOwner(up.owner, up);
     } catch (x) { out.replaceChildren(el('p', {}, el('span', { className: 'hl', textContent: x.message }))); $('file').value = ''; check(); }
   });
-  form.addEventListener('change', (e) => { const t = e.target, r = t.closest('[data-row]'); if (r && t.checked) for (const x of r.querySelectorAll('input')) if (x !== t && (t.value === 'none' || x.value === 'none')) x.checked = false; if (t.name === 'sexual' && t.checked) for (const x of form.querySelectorAll('[name=sexual]')) if (x !== t && (t.value === 'none' || x.value === 'none')) x.checked = false; check(); });
+  form.addEventListener('change', (e) => { const t = e.target, r = t.closest('[data-row]');
+    if (t.dataset.all && t.value) for (const x of form.querySelectorAll(`[name^="${t.dataset.all}:"]`)) if (x.closest('[data-mod]').querySelector('[name=mod]').checked && !x.querySelector(`[value="${CSS.escape(t.value)}"]`)?.disabled) x.value = t.value;
+    if (r && t.checked) for (const x of r.querySelectorAll('input')) if (x !== t && (t.value === 'none' || x.value === 'none')) x.checked = false; if (t.name === 'sexual' && t.checked) for (const x of form.querySelectorAll('[name=sexual]')) if (x !== t && (t.value === 'none' || x.value === 'none')) x.checked = false; check(); });
   form.addEventListener('input', check);
   form.addEventListener('click', (e) => {
     const t = e.target.closest('button'); if (!t) return;
     if ('noneai' in t.dataset) { form.querySelector('[name=code][value=none]').checked = true; for (const r of rows) for (const x of r.querySelectorAll('input')) x.checked = x.value === 'none'; check(); }
     else if (t.dataset.lastai) { const l = JSON.parse(t.dataset.lastai); for (const x of form.querySelectorAll('[name=code]')) x.checked = x.value === l.code; for (const r of rows) for (const x of r.querySelectorAll('input')) x.checked = (l.answers[x.name.slice(3)] ?? []).includes(x.value); for (const x of form.querySelectorAll('[name=provider]')) x.checked = l.provider.includes(x.value); form.elements.provider_other.value = l.provider_other; for (const x of form.querySelectorAll('[name=sexual]')) x.checked = (l.sexual ?? []).includes(x.value); check(); }
   });
-  form.addEventListener('submit', () => { $('publish').disabled = true; $('missing').textContent = copies ? 'Starting…' : 'Publishing…'; }); check();
+  form.addEventListener('submit', (e) => { if (e.submitter && e.submitter !== $('publish')) return; $('publish').disabled = true; $('missing').textContent = copies ? 'Starting…' : 'Publishing…'; }); check();
 }
 
 const image = document.getElementById('image');

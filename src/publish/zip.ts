@@ -4,7 +4,8 @@ import { inflateSync } from 'fflate';
 
 export class BadZip extends Error {}
 export type ReadAt = (start: number, length: number) => Promise<Uint8Array>;
-export interface Entry { name: string; folder: boolean; method: number; packed: number; size: number; crc: number; at: number }
+/** `stored` is the name as it is written in the zip. Some Windows tools write \ between folders, and `name` always has /. */
+export interface Entry { name: string; stored: string; folder: boolean; method: number; packed: number; size: number; crc: number; at: number }
 
 const MAX_ENTRIES = 50_000, MAX_LIST = 16 * 1024 ** 2, MAX_TOTAL = 2 * 1024 ** 3;
 const view = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength);
@@ -25,9 +26,9 @@ export async function readZip(read: ReadAt, size: number): Promise<{ entries: En
   for (let i = 0; i < count; i++) {
     if (p + 46 > list.length || l.getUint32(p, true) !== 0x02014b50) throw new BadZip('The zip is damaged.');
     const flags = l.getUint16(p + 8, true), nameLength = l.getUint16(p + 28, true), next = p + 46 + nameLength + l.getUint16(p + 30, true) + l.getUint16(p + 32, true);
-    let name: string;
-    try { name = utf8.decode(list.subarray(p + 46, p + 46 + nameLength)); } catch { throw new BadZip('A file name in the zip is not UTF-8.'); }
-    const e: Entry = { name, folder: name.endsWith('/'), method: l.getUint16(p + 10, true), crc: l.getUint32(p + 16, true), packed: l.getUint32(p + 20, true), size: l.getUint32(p + 24, true), at: l.getUint32(p + 42, true) };
+    let stored: string;
+    try { stored = utf8.decode(list.subarray(p + 46, p + 46 + nameLength)); } catch { throw new BadZip('A file name in the zip is not UTF-8.'); }
+    const name = stored.replaceAll('\\', '/'), e: Entry = { name, stored, folder: name.endsWith('/'), method: l.getUint16(p + 10, true), crc: l.getUint32(p + 16, true), packed: l.getUint32(p + 20, true), size: l.getUint32(p + 24, true), at: l.getUint32(p + 42, true) };
     const plain = checkName(name), kind = l.getUint32(p + 38, true) >>> 28;
     if (flags & 1) throw new BadZip('The zip has a password.');
     if (kind === 0xa) throw new BadZip(`${name} is a link to another file.`);
@@ -49,7 +50,7 @@ export async function readZip(read: ReadAt, size: number): Promise<{ entries: En
       const head = await read(e.at, 30), h = view(head);
       if (head.length < 30 || h.getUint32(0, true) !== 0x04034b50) throw new BadZip('The zip is damaged.');
       const nameLength = h.getUint16(26, true), rest = await read(e.at + 30, nameLength + h.getUint16(28, true) + e.packed), packed = rest.subarray(rest.length - e.packed);
-      if (new TextDecoder().decode(rest.subarray(0, nameLength)) !== e.name) throw new BadZip(`${e.name} has two names in the zip.`);
+      if (new TextDecoder().decode(rest.subarray(0, nameLength)) !== e.stored) throw new BadZip(`${e.name} has two names in the zip.`);
       let out: Uint8Array;
       try { out = e.method ? inflateSync(packed, { out: new Uint8Array(e.size) }) : packed; } catch { throw new BadZip(`${e.name} is damaged.`); }
       if (out.length !== e.size || crc32(out) !== e.crc) throw new BadZip(`${e.name} is damaged.`);
@@ -61,7 +62,7 @@ export async function readZip(read: ReadAt, size: number): Promise<{ entries: En
 /** Refuses a name that could be written outside the folder it is unpacked into. Returns the form that counts as "the same file" on Windows. */
 function checkName(name: string): string {
   const parts = name.replace(/\/$/, '').split('/');
-  if (!name || name.length > 400 || /[\\:*?"<>|\x00-\x1f]/.test(name) || parts.some((x) => !x || x === '.' || x === '..' || /[. ]$/.test(x))) throw new BadZip(`A file in the zip has a name that is not allowed: ${JSON.stringify(name.slice(0, 80))}`);
+  if (!name || name.length > 400 || /[:*?"<>|\x00-\x1f]/.test(name) || parts.some((x) => !x || x === '.' || x === '..' || /[. ]$/.test(x))) throw new BadZip(`A file in the zip has a name that is not allowed: ${JSON.stringify(name.slice(0, 80))}`);
   return parts.join('/').normalize('NFC').toLowerCase();
 }
 
