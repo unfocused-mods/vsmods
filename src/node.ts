@@ -44,7 +44,7 @@ const every = (ms: number, what: string, work: () => Promise<unknown>) => setInt
 every(10_000, 'downloads', () => counter.flush());
 every(3600_000, 'hourly', () => hourly(s));
 
-const TYPES: Record<string, string> = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
+const TYPES: Record<string, string> = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
 /** A file from public/, if that is what was asked for. */
 async function shelf(url: string): Promise<{ body: Buffer; type: string } | null> {
   const p = url.split('?')[0]!, type = TYPES[path.extname(p)];
