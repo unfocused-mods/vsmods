@@ -7,8 +7,10 @@ import { cardsById, count, list, tallies } from '../catalogue/list.ts';
 import { emptyQuery, filtersOn, readQuery } from '../catalogue/query.ts';
 import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { savePrefs, themeOf, THEMES, toCookie, type Prefs } from '../prefs.ts';
+import { readPicture } from '../publish/scan.ts';
+import { TooLarge, type Services } from '../services.ts';
 import { accountNav, page, viewOf } from './layout.ts';
-import { ago, attr, chip, face, heading, html, many, num, option, outLink, rows, section, tick, titled, userUrl, type Html, type Part } from './parts.ts';
+import { ago, attr, chip, face, heading, html, imageUrl, many, num, option, outLink, rows, section, tick, titled, uploaded, userUrl, type Html, type Part } from './parts.ts';
 
 export const account = new Hono<App>();
 const field = (f: FormData, k: string, max: number) => String(f.get(k) ?? '').trim().slice(0, max);
@@ -20,20 +22,35 @@ for (const p of ['/account', '/account/following', '/account/searches', '/accoun
 export const FACES = ['hen', 'fox', 'bear', 'hare', 'raccoon', 'goat', 'wolf', 'elk', 'drifter', 'salmon', 'anvil', 'lantern', 'barrel', 'crock', 'gear', 'saddle', 'helvehammer', 'bookshelf', 'mushroom', 'cabbage'];
 account.get('/account', async (c) => {
   const me = signedIn(c), { db } = c.get('s'), v = await viewOf(c), u = (await db.one("select bio, website, (select count(*)::int from projects where owner_id = $1 and status = 'published') as mods, (select count(*)::int from comments where user_id = $1 and hidden_at is null) as comments from users where user_id = $1", [me.user_id]))!, faces = FACES.filter((f) => v.art.has(f));
-  return page(c, { v, title: 'Profile', index: false, side: accountNav(c, v), main: html`<h1>Profile</h1><form method="post">
-${section('Name and avatar', html`<label class="line"><span>Name</span><input name="name" value="${me.display_name}" required maxlength="40"></label><label class="line"><span>Username</span><input value="${me.handle}" disabled></label>${faces.length > 0 && html`<fieldset class="faces"><legend>Avatar</legend><label><input type="radio" name="avatar" value="" ${attr('checked', !me.avatar)}>${face(v, me.display_name)}</label>${faces.map((f) => html`<label><input type="radio" name="avatar" value="${f}" aria-label="${f}" ${attr('checked', me.avatar === f)}>${face(v, f, f)}</label>`)}</fieldset>`}`)}
+  return page(c, { v, title: 'Profile', index: false, scripts: ['/profile.js'], side: accountNav(c, v), main: html`<h1>Profile</h1><form method="post">
+${section('Name and avatar', html`<label class="line"><span>Name</span><input name="name" value="${me.display_name}" required maxlength="40"></label><label class="line"><span>Username</span><input value="${me.handle}" disabled></label><fieldset class="faces" id="faces"><legend>Avatar</legend>${uploaded(me.avatar) && html`<label><input type="radio" name="avatar" value="${me.avatar}" aria-label="Uploaded" checked>${face(v, me.display_name, me.avatar)}</label>`}<label><input type="radio" name="avatar" value="" aria-label="Initial" ${attr('checked', !me.avatar)}>${face(v, me.display_name)}</label>${faces.map((f) => html`<label><input type="radio" name="avatar" value="${f}" aria-label="${f}" ${attr('checked', me.avatar === f)}>${face(v, f, f)}</label>`)}</fieldset><input type="file" id="avatar" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Upload avatar">`, 'Uploads are cropped to a square.')}
 ${section('About', html`<textarea name="bio" rows="3" maxlength="600" aria-label="About">${u.bio}</textarea><label class="line"><span>Website</span><input name="website" type="url" placeholder="https://" value="${u.website}" maxlength="300"></label>`)}
 <p class="act publish"><button class="btn go">Save</button></p></form>
 ${section('Preview', html`<div class="card">${face(v, me.display_name, me.avatar)}<div><b><a href="${userUrl(me.handle)}">${me.display_name}</a></b><p>${u.bio}</p><small>${many(u.mods, 'mod')}. ${many(u.comments, 'comment')}. ${outLink(u.website)}</small></div></div>`)}` });
 });
 account.post('/account', async (c) => {
-  const me = signedIn(c), s = c.get('s'), f = await c.req.formData(), name = field(f, 'name', 40).replace(/\s+/g, ' '), avatar = field(f, 'avatar', 40), site = field(f, 'website', 300);
+  const me = signedIn(c), s = c.get('s'), f = await c.req.formData(), name = field(f, 'name', 40).replace(/\s+/g, ' '), avatar = field(f, 'avatar', 80), site = field(f, 'website', 300);
   if (!name) throw new Refused('Name is missing.');
   if (/[\p{Cc}\p{Cf}]/u.test(name)) throw new Refused('The name has characters in it that cannot be seen.');
-  if (avatar && !(FACES.includes(avatar) && s.art.has(avatar))) throw new Refused('Unknown avatar.');
+  if (avatar && avatar !== me.avatar && !(FACES.includes(avatar) && s.art.has(avatar))) throw new Refused('Unknown avatar.');
   if (site && !(URL.canParse(site) && /^https?:$/.test(new URL(site).protocol))) throw new Refused('Website has to be an address that starts with https://.');
   await s.db.one('update users set display_name = $2, avatar = $3, bio = $4, website = $5 where user_id = $1', [me.user_id, name, avatar, field(f, 'bio', 600), site && new URL(site).href]);
+  if (avatar !== me.avatar) await forgetAvatar(s, me.avatar);
   return c.redirect('/account', 303);
+});
+/** An uploaded avatar is one person's, under a name of its own, so it goes as soon as it is replaced. */
+export const forgetAvatar = async (s: Services, avatar: string): Promise<void> => { if (uploaded(avatar)) await s.files.remove(`images/${avatar}`); };
+account.put('/account/avatar', async (c) => {
+  const me = signedIn(c), s = c.get('s'); await limit(c, 'avatar', 20, 3600); if (!c.req.raw.body) throw new Refused('The file is empty.');
+  const part = `uploads/${crypto.randomUUID()}`; let size: number;
+  try { size = (await s.files.put(part, c.req.raw.body, s.config.maxAvatar, Number(c.req.header('content-length')) || undefined)).size; } catch (e) { if (e instanceof TooLarge) throw new Refused('The avatar is larger than 1 MB.', 413); throw e; }
+  try {
+    const k = readPicture(await s.files.read(part, 0, Math.min(size, 256 * 1024))); if (!k || k.type === 'gif') throw new Refused('That is not a PNG, JPEG or WebP of a usable size.');
+    if (k.width > 512 || k.height !== k.width) throw new Refused('An avatar is square, and 512 pixels at most.');
+    const key = `avatars/${crypto.randomUUID()}.${k.type}`; await s.files.copy(part, `images/${key}`);
+    await s.db.one('update users set avatar = $2 where user_id = $1', [me.user_id, key]); await forgetAvatar(s, me.avatar);
+    return c.json({ avatar: key, url: imageUrl(key) });
+  } finally { await s.files.remove(part); }
 });
 
 // ---- following and saved searches
