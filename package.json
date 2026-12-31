@@ -1,0 +1,38 @@
+{
+  "name": "vsmods",
+  "version": "0.1.0",
+  "description": "A mod database for Vintage Story",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --watch src/node.ts",
+    "start": "node src/node.ts",
+    "test": "node --test --test-reporter=dot test/*.test.ts",
+    "check": "tsc --noEmit",
+    "sync": "node tools/sync-official.ts",
+    "bundle": "wrangler deploy --dry-run --outdir .data/worker",
+    "sample": "node tools/sample.ts"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "^14.2.1",
+    "fflate": "^0.8.4",
+    "hono": "^5.0.7",
+    "marked": "^18.4.5",
+    "postgres": "^4.4.0",
+    "uqr": "^0.1.3"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@electric-sql/pglite-socket": "^0.3.5",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  },
+  "overrides": {
+    "ws": "^8.23.4"
+  }
+}

@@ -1,0 +1,7 @@
+node_modules/
+# The local database, uploaded files, keys and builds
+.data/
+.wrangler/
+.dev.vars
+# Drawings made from the game's models. Not ours to publish: tools/README.md
+public/art/

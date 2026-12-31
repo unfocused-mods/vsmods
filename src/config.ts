@@ -1,0 +1,34 @@
+import { fromBase64url, sha256, toBase64url } from './lib/bytes.ts';
+import type { Config } from './services.ts';
+
+export type Env = Record<string, string | undefined>;
+const MB = 1024 * 1024;
+
+export async function readConfig(env: Env): Promise<Config> {
+  const need = (k: string) => { const v = env[k]; if (!v) throw new Error(`${k} is not set. See README.md.`); return v; };
+  const origin = need('ORIGIN').replace(/\/$/, '');
+  if (!/^https:\/\//.test(origin) && env.DEV !== '1') throw new Error('ORIGIN has to be https unless DEV=1.');
+  const jwk = JSON.parse(need('SIGNING_KEY')) as JsonWebKey, { d: _secret, key_ops: _ops, ...open } = jwk;
+  return {
+    origin,
+    official: (env.OFFICIAL ?? 'https://mods.vintagestory.at').replace(/\/$/, ''),
+    dev: env.DEV === '1',
+    sample: env.SAMPLE === '1',
+    sealKey: await crypto.subtle.importKey('raw', fromBase64url(need('SEAL_KEY')), 'AES-GCM', false, ['encrypt', 'decrypt']),
+    signKey: {
+      id: toBase64url(await sha256(jwk.x!)).slice(0, 12),
+      secret: await crypto.subtle.importKey('jwk', { ...jwk, key_ops: ['sign'] }, 'Ed25519', false, ['sign']),
+      public: await crypto.subtle.importKey('jwk', { ...open, key_ops: ['verify'] }, 'Ed25519', true, ['verify']),
+    },
+    maxFile: Number(env.MAX_FILE_MB ?? 100) * MB,
+    maxImage: 5 * MB,
+  };
+}
+
+export async function newKeys(): Promise<{ SEAL_KEY: string; SIGNING_KEY: string }> {
+  const pair = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as CryptoKeyPair;
+  return {
+    SEAL_KEY: toBase64url(crypto.getRandomValues(new Uint8Array(32))),
+    SIGNING_KEY: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)),
+  };
+}

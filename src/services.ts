@@ -1,0 +1,51 @@
+// What the site needs from the machine it runs on. Node and Cloudflare Workers each supply these; nothing else differs.
+
+export type Row = Record<string, any>;
+
+export interface Db {
+  all<T = Row>(sql: string, args?: unknown[]): Promise<T[]>;
+  one<T = Row>(sql: string, args?: unknown[]): Promise<T | undefined>;
+  /** Everything in `work` happens, or none of it. */
+  tx<T>(work: (db: Db) => Promise<T>): Promise<T>;
+}
+
+export interface Files {
+  /** Stores the body as it arrives. Throws TooLarge once it passes `max` bytes, and keeps nothing. */
+  put(key: string, body: ReadableStream<Uint8Array> | Uint8Array, max: number, size?: number): Promise<{ size: number; sha256: Uint8Array }>;
+  /** Part of a file, so that a large zip is never held in memory. */
+  read(key: string, start: number, length: number): Promise<Uint8Array>;
+  open(key: string): Promise<{ size: number; body: ReadableStream<Uint8Array> } | null>;
+  copy(from: string, to: string): Promise<void>;
+  remove(key: string): Promise<void>;
+}
+export class TooLarge extends Error {}
+
+export interface Cache {
+  get<T>(key: string): Promise<T | undefined>;
+  put(key: string, value: unknown, seconds: number): Promise<void>;
+}
+
+export interface Mail { send(to: string, subject: string, text: string): Promise<void> }
+
+export interface Config {
+  origin: string;                 // https://vsmods.download
+  official: string;               // the official Mod DB, asked for mods that are not here
+  dev: boolean;                   // shows sent mail in the browser
+  sample: boolean;                // the catalogue is sample data, and every page says so
+  sealKey: CryptoKey;             // AES-GCM: two-factor secrets
+  signKey: { id: string; secret: CryptoKey; public: CryptoKey };  // Ed25519: every release file
+  maxFile: number;                // bytes in one mod
+  maxImage: number;
+}
+
+export interface Services {
+  config: Config;
+  db: Db;
+  files: Files;
+  cache: Cache;
+  mail: Mail;
+  fetch: typeof fetch;
+  /** One download. Written to the database in batches. */
+  count(release: number, source: DownloadSource): void;
+}
+export type DownloadSource = 'web' | 'game' | 'server' | 'pack' | 'api';
