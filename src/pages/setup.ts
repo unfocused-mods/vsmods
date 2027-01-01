@@ -9,7 +9,7 @@ export const setup = new Hono<App>();
 const HIDDEN = 'setup', cmd = (text: string): Html => html`<p class="cmd copyable"><code>${text}</code><button type="button" class="btn" data-copy="${text}">Copy</button></p>`, steps = (l: Html[]): Html => html`<ol class="steps">${l.map((x) => html`<li>${x}</li>`)}</ol>`;
 
 /** On the front page, until somebody hides it. */
-export const setupBanner = (c: Ctx): Html | false => getCookie(c, HIDDEN) !== 'hidden' && html`<form class="setup-banner" method="post" action="/setup/hide"><p><b>Install mods from vsmods in the game</b> <span>1-click install, joining servers, /moddb</span></p><a class="btn go" href="/setup">Set up</a><button class="link">Hide</button></form>`;
+export const setupBanner = (c: Ctx): Html | false => getCookie(c, HIDDEN) !== 'hidden' && html`<form class="notice" method="post" action="/setup/hide"><p><b>Configure Vintage Story to use vsmods as its mod DB</b> <span>1-click install, joining servers, /moddb</span></p><a class="btn go" href="/setup">Set up</a><button class="link">Hide</button></form>`;
 setup.post('/setup/hide', (c) => { setCookie(c, HIDDEN, 'hidden', { path: '/', httpOnly: true, sameSite: 'Lax', secure: c.get('s').config.origin.startsWith('https:'), maxAge: 400 * 86400 }); return c.redirect('/', 303); });
 
 setup.get('/setup', (c) => {

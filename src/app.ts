@@ -21,6 +21,7 @@ import { editing } from './pages/editing.ts';
 import { importing } from './pages/importing.ts';
 import { publishing } from './pages/publishing.ts';
 import { reference } from './pages/reference.ts';
+import { polls } from './pages/polls.ts';
 import { reporting } from './pages/reporting.ts';
 import { setup } from './pages/setup.ts';
 import { team } from './pages/team.ts';
@@ -39,7 +40,7 @@ export function createApp(s?: Services): Hono<App> {
   app.use(sameSite, changed, whoIsAsking);
   app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /account\nDisallow: /sign-in\nDisallow: /search\nDisallow: /report\nDisallow: /emails\nDisallow: /oauth\n'));
   app.route('/', game);
-  for (const part of [lists, mod, comments, reporting, moderation, importing, notifications, publishing, team, editing, account, access, connecting, identity, data, auth, reference, policies, setup]) app.route('/', part);
+  for (const part of [lists, mod, comments, reporting, moderation, importing, notifications, publishing, team, editing, account, access, connecting, identity, data, auth, reference, policies, setup, polls]) app.route('/', part);
   app.notFound((c) => say(c, 'Page not found.', 404));
   app.onError((e, c) => {
     if (e instanceof Moved) return c.redirect(e.to, 301);
