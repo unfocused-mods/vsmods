@@ -1,0 +1,49 @@
+name: Role
+
+# Makes the first admin of a site. Started by hand, by somebody who can write to this repository. The live site needs an approval, as a deployment does.
+
+on:
+  workflow_dispatch:
+    inputs:
+      site:
+        description: Site
+        type: choice
+        options: [test, live]
+        required: true
+      username:
+        description: Username on that site
+        type: string
+        required: true
+      role:
+        description: Role
+        type: choice
+        options: [admin, moderator, user]
+        required: true
+
+permissions: {}
+
+jobs:
+  role:
+    name: Set the role
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    environment:
+      name: ${{ inputs.site }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: Set the role
+        run: node tools/role.ts "$NAME" "$ROLE"
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NAME: ${{ inputs.username }}
+          ROLE: ${{ inputs.role }}

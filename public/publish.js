@@ -21,7 +21,8 @@ if (form) {
     if ($('repo')) $('repo').hidden = one('source') !== 'public'; if ($('who-ai')) { $('who-ai').hidden = !ai; $('other-ai').hidden = !values('provider').includes('other'); }
     if ($('file')) need(one('upload') && owned, $('file'), one('upload') ? 'Mod ID' : 'File');
     if ($('programs') && !$('programs').hidden) need(one('program_reason'), 'program_reason', 'Reason for executable files');
-    if (has('name')) { need(one('name'), 'name', 'Name'); need(one('summary'), 'summary', 'Summary'); need(one('category'), 'category', 'Category'); need(one('source'), 'source', 'Source'); if (one('source') === 'public') need(link(one('source_url')), 'source_url', 'Repository URL'); need(one('licence'), 'licence', 'Licence'); }
+    if (has('name')) { need(one('name'), 'name', 'Name'); need(one('summary'), 'summary', 'Summary'); need(one('category'), 'category', 'Category'); }
+    if (has('source')) { need(one('source'), 'source', 'Source'); if (one('source') === 'public') need(link(one('source_url')), 'source_url', 'Repository URL'); need(one('licence'), 'licence', 'Licence'); }
     if (has('game')) need(one('game'), 'game', 'Game version');
     if (has('code')) {
       need(one('code'), 'code', 'Code'); for (const r of rows) { const ok = !!r.querySelector('input:checked'); r.classList.toggle('open', !ok); need(ok, r.querySelector('input'), r.dataset.row); }

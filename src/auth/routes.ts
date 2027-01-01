@@ -48,7 +48,9 @@ auth.post('/sign-in/email', async (c) => {
 });
 const linkFor = async (c: Ctx) => {
   const l = await c.get('s').db.one('select l.email::text, l.next_path, u.user_id, t.confirmed_at is not null as two from email_links l left join users u on u.email = l.email and u.deleted_at is null left join totp_factors t on t.user_id = u.user_id where l.token_hash = $1 and l.used_at is null and l.expires_at > now()', [await sha256(c.req.param('token') ?? '')]);
-  if (!l) throw new Refused('This link has expired or has been used. Ask for a new one.', 404); return l;
+  if (!l) throw new Refused('This link has expired or has been used. Ask for a new one.', 404);
+  const shut = l.user_id ? undefined : await c.get('s').db.one('select closure from users where email = $1 and deleted_at is not null', [l.email]); if (shut) throw new Refused(`This account was closed by a moderator. Reason: ${shut.closure ?? 'sent by email'}`, 403);
+  return l;
 };
 const signInPage = (c: Ctx, l: Record<string, any>) => page(c, { title: 'Sign in', index: false, main: html`<h1>Sign in</h1><form method="post">${section('Email', html`<p>${l.email}</p>`)}${l.two && section('Two-factor code', html`<input name="code" aria-label="Two-factor code" required maxlength="24" autocomplete="one-time-code">`, 'From your app, or a recovery code.')}<p class="act publish"><button class="btn go">Sign in</button></p></form>` });
 /** With people: the username is theirs on the official Mod DB, and one of them has to show it. */

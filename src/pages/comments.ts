@@ -32,7 +32,7 @@ export function commentsPart(c: Ctx, v: View, p: Project, t: Talk): Html {
     if (x.hidden) return html`<article class="say" id="c${x.id}"><span class="face"></span><div><p class="with">Comment removed.</p>${kids?.length ? html`<div class="kids">${kids.map((k) => say(k, null))}</div>` : ''}</div></article>`;
     return html`<article class="say${one === x.id ? ' lit' : ''}" id="c${x.id}">${face(v, x.name, x.avatar)}<div><div class="top"><b><a href="${x.handle ? userUrl(x.handle) : `${userUrl(encodeURIComponent(x.name))}?moddb=${x.account}`}" ${!x.handle && raw('rel="nofollow"')}>${x.name}</a></b>${badge && html`<span class="badge">${badge}</span>`}${mine && html`<span class="badge you">You</span>`}${x.kind === 'bug' && html`<span class="badge thin">Bug report</span>`}<time datetime="${new Date(x.at).toISOString()}" title="${day(x.at)}">${ago(x.at)}</time>${x.edited && html`<span>Edited</span>`}${x.original && p.official_page && html`<a class="from" href="${commentUrl(s, p.official_page, x.original)}" target="_blank" rel="noopener noreferrer nofollow">Imported from the Mod DB</a>`}</div>
 ${x.about && html`<p class="with">${x.about}</p>`}<div class="copy"><div>${raw(safeMarkdown(x.body))}</div></div>
-<div class="act">${me && kids && p.comments_open && html`<details class="reply"><summary class="link">Reply</summary>${writer(base, { parent: x.id })}</details>`}<a class="link" href="${base}?at=${x.id}#c${x.id}" data-permalink>Permalink</a>${mine && html`<details class="reply"><summary class="link">Edit</summary>${writer(base, { edit: x.id, body: x.body, longest: long })}</details>`}${mine || team ? html`<form method="post" action="${base}/${x.id}/remove"><button class="link">${mine ? 'Delete' : 'Remove'}</button></form>` : moderator && html`<details class="reply"><summary class="link">Remove</summary><form class="write" method="post" action="${base}/${x.id}/remove"><input name="why" required maxlength="500" aria-label="Reason" placeholder="Reason, sent to the author"><p class="act"><button class="btn go">Remove</button></p></form></details>`}${me && !mine && x.user && html`<button class="link" form="set-view" name="commenter" value="${x.user}">Hide user</button>`}</div>
+<div class="act">${me && kids && p.comments_open && html`<details class="reply"><summary class="link">Reply</summary>${writer(base, { parent: x.id })}</details>`}<a class="link" href="${base}?at=${x.id}#c${x.id}" data-permalink>Permalink</a>${mine && html`<details class="reply"><summary class="link">Edit</summary>${writer(base, { edit: x.id, body: x.body, longest: long })}</details>`}${mine || team ? html`<form method="post" action="${base}/${x.id}/remove"><button class="link">${mine ? 'Delete' : 'Remove'}</button></form>` : ''}${me && !mine && x.user && html`<button class="link" form="set-view" name="commenter" value="${x.user}">Hide user</button>`}${!mine && html`<a class="link" href="/report?comment=${x.id}" rel="nofollow">Report</a>`}${moderator && !mine && html`<a class="link" href="/moderation/comment/${x.id}">Moderate</a>`}</div>
 ${kids?.length ? html`<div class="kids">${kids.map((k) => say(k, null))}</div>` : ''}</div></article>`;
   };
   const url = (o: Record<string, string>) => { const s = new URLSearchParams(Object.entries({ show: t.show, sort: t.oldest ? 'old' : '', ...o }).filter(([, x]) => x)).toString(); return `${base}${s && `?${s}`}#comments`; };
@@ -71,17 +71,11 @@ comments.post('/mods/:slug/comments/:id/edit', async (c) => {
   return done(c, p, id);
 });
 comments.post('/mods/:slug/comments/:id/remove', async (c) => {
-  const me = signedIn(c), p = await projectAt(c), { db, mail, config } = c.get('s'), id = Number(c.req.param('id')), team = p.role === 'owner' || p.role === 'maintainer', why = text(await c.req.formData().catch(() => new FormData()), 'why', 500);
-  const gone = await db.tx(async (t) => {
-    const r = await t.one('update comments c set hidden_at = now() where comment_id = $1 and project_id = $2 and ($3 or c.user_id = $4) and hidden_at is null returning c.user_id, c.body_md, (select u.email::text from users u where u.user_id = c.user_id) as email', [id, p.id, team || me.role !== 'user', me.user_id]);
-    if (!r) throw new Refused('That is not your comment.', 403);
-    const other = Number(r.user_id) !== me.user_id, moderated = other && !team;
-    if (moderated && !why) throw new Refused('A reason is needed.');
-    if (other) await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', 'comment.remove', 'comment', $2, $3::text::jsonb)", [me.user_id, id, JSON.stringify(moderated ? { why } : {})]);
+  const me = signedIn(c), p = await projectAt(c), { db } = c.get('s'), id = Number(c.req.param('id')), team = p.role === 'owner' || p.role === 'maintainer';
+  await db.tx(async (t) => {
+    const r = await t.one('update comments c set hidden_at = now() where comment_id = $1 and project_id = $2 and ($3 or c.user_id = $4) and hidden_at is null returning c.user_id', [id, p.id, team, me.user_id]); if (!r) throw new Refused('That is not your comment.', 403);
+    if (Number(r.user_id) !== Number(me.user_id)) await t.one("insert into audit_log (actor_id, via, action, subject, subject_id) values ($1, 'session', 'comment.remove', 'comment', $2)", [me.user_id, id]);
     await recount(t, p.id);
-    return moderated ? { email: r.email as string | null, body: r.body_md as string } : null;
   });
-  // The terms promise the reason to whoever a moderator acts against.
-  if (gone?.email) await mail.send(gone.email, 'Your comment was removed', `A moderator removed your comment on ${p.name}: ${config.origin}${modUrl(p)}\n\nReason: ${why}\nRules: ${config.origin}/policies/content\n\nTo object, write to ${config.operator.contact ?? 'the contact address (not set)'} within 6 months.\n\nThe comment:\n${gone.body}`).catch((e: unknown) => console.error('mail', e));
   return done(c, p);
 });

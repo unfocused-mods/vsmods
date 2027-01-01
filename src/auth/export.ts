@@ -31,7 +31,7 @@ export async function exportAccount(s: Services, user: number, prefs: Prefs): Pr
     },
     following: await all('select p.slug::text as mod, p.name, f.notify from follows f join projects p using (project_id) where f.user_id = $1 order by 1'),
     saved_searches: await all('select name, path, notify, created_at from saved_searches where user_id = $1 order by created_at'),
-    mods: await all(`select p.slug::text as mod, p.kind::text as kind, p.name, p.summary, p.body as description, p.body_format as description_format, p.category_id as category, p.tags, p.status::text as visibility, p.side::text as side, p.licence_spdx as licence,
+    mods: await all(`select p.slug::text as mod, p.kind::text as kind, p.name, p.summary, p.body as description, p.body_format as description_format, p.category_id as category, p.tags, p.status::text as visibility, p.lock_reason as locked_because, p.source_correction, p.side::text as side, p.licence_spdx as licence,
         p.source_access::text as source, p.source_url, p.issues_url, p.wiki_url, p.website_url, p.donate_url, p.video_url, p.obsolete, p.obsolete_note, p.comments_open, p.downloads, p.moddb_downloads as downloads_from_mod_db, p.follows as followers, p.created_at, p.published_at, p.updated_at,
         array(select coalesce(m.spelled, m.identifier) from mod_ids m where m.project_id = p.project_id order by 1) as mod_ids,
         array(select case when i.object_key like 'https:%' then i.object_key else $2 || '/images/' || i.object_key end from project_images i where i.project_id = p.project_id order by i.position, i.image_id) as images
@@ -43,10 +43,10 @@ export async function exportAccount(s: Services, user: number, prefs: Prefs): Pr
         (select jsonb_agg(jsonb_build_object('name', f.file_name, 'bytes', f.size_bytes, 'sha256', encode(f.sha256, 'hex'), 'url', $2 || '/' || f.object_key) order by f.file_id) from release_files f where f.release_id = r.release_id) as files
       from releases r join projects p using (project_id) left join ai_disclosures d using (release_id) where p.owner_id = $1 or r.published_by = $1 or d.declared_by = $1 or d.corrected_by = $1 order by r.release_id`, [config.origin]),
     unpublished_uploads: await all('select file_name, size_bytes as bytes, info, created_at from uploads where user_id = $1 order by created_at'),
-    comments: await all(`select p.slug::text as mod, c.comment_id as number, c.parent_id as reply_to, c.kind, c.about, c.body_md as text, case when c.moddb_id is not null then $2 || '/show/mod/' || p.official_page || '#cmt-' || c.moddb_id end as imported_from, c.created_at, c.edited_at, c.hidden_at as removed_at from comments c join projects p using (project_id) where c.user_id = $1 order by c.created_at`, [config.official]),
+    comments: await all(`select p.slug::text as mod, c.comment_id as number, c.parent_id as reply_to, c.kind, c.about, c.body_md as text, case when c.moddb_id is not null then $2 || '/show/mod/' || p.official_page || '#cmt-' || c.moddb_id end as imported_from, c.created_at, c.edited_at, c.hidden_at as removed_at, c.removal as removed_because from comments c join projects p using (project_id) where c.user_id = $1 order by c.created_at`, [config.official]),
     reports: await all('select subject, subject_id as subject_number, category, body as text, state, resolution, created_at, resolved_at from reports where reporter_id = $1 order by created_at'),
     notifications: await all('select kind, payload, created_at, read_at from notifications where user_id = $1 order by created_at'),
-    log: await all("select action, via, subject, subject_id as subject_number, detail, created_at from audit_log where actor_id = $1 or (subject = 'user' and subject_id = $1) order by created_at, entry_id"),
+    log: await all("select action, via, subject, subject_id as subject_number, detail, created_at from audit_log where actor_id = $1 or (subject = 'user' and subject_id = $1 and action not like 'report.%') order by created_at, entry_id"),
   };
 }
 /** A bigint too large for a number becomes text. */

@@ -65,10 +65,12 @@ export function readDeclaration(f: FormData): Declaration {
   return { sexual, code, providers: used ? providers : [], other: providers.includes('other') && used ? other : '', notes: one(f, 'ai_notes', 1000), answers };
 }
 
+/** On one line: names go into the subjects of emails. */
+export const plainLine = (t: string): string => t.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 /** Why a mod holds executable files. Asked only where there are some. */
 export const readReason = (f: FormData): string => one(f, 'program_reason', 500);
 export function readName(f: FormData): { name: string; summary: string } {
-  const name = one(f, 'name', 200), summary = one(f, 'summary', 1000).replace(/\s+/g, ' ');
+  const name = plainLine(one(f, 'name', 200)), summary = one(f, 'summary', 1000).replace(/\s+/g, ' ');
   if (name.length < 2 || name.length > 80) throw new Refused('Name: 2 to 80 characters.'); if (!summary) throw new Refused('Summary is missing.'); if (summary.length > 160) throw new Refused('Summary: 160 characters at most.');
   return { name, summary };
 }
@@ -110,7 +112,7 @@ export async function newProject(t: Db, me: Me, d: Details, side: string | null,
 }
 
 const IMAGES = 30;
-/** Lists show a smaller copy. Where it cannot be made, they show the picture itself, and it is tried again a week later. */
+/** Lists show a smaller copy, of an animated picture only where it is wider than 640 pixels: the copy does not move. Where it cannot be made, they show the picture itself, and it is tried again a week later. */
 export async function smaller(s: Services, image: number): Promise<void> {
   if (!s.shrink) return; const p = await s.db.one('update project_images set small_tried_at = now() where image_id = $1 returning object_key', [image]), f = p && await s.files.open(`images/${p.object_key}`).catch(() => null); if (!f) return;
   const made = await s.shrink(f.body); if (!made || made.length >= f.size) return;
@@ -127,7 +129,7 @@ export async function addPicture(s: Services, project: number, body: ReadableStr
       await t.one('select 1 from projects where project_id = $1 for update', [project]);  // so that two sent at once do not both become the thumbnail
       return (await t.one("insert into project_images (project_id, object_key, role, position, width, height) select $1, $2, case when exists (select 1 from project_images where project_id = $1 and role = 'card') then 'gallery' else 'card' end, coalesce($5::int, max(position) + 1, 1), $3, $4 from project_images where project_id = $1 returning image_id", [project, key, k.width, k.height, position ?? null]))!.image_id as number;
     });
-    if (k.width > 640) await smaller(s, id).catch((e: unknown) => console.error('image', e));  // the hour's work tries again
+    if (k.width > 640 || k.type !== 'gif') await smaller(s, id).catch((e: unknown) => console.error('image', e));  // the hour's work tries again
     return key;
   } finally { await s.files.remove(part); }
 }
@@ -135,10 +137,17 @@ export async function addPicture(s: Services, project: number, body: ReadableStr
 /** Signed so that a copy from anywhere can be checked: /api/v1/keys has the other half. */
 export const signedText = (id: string, version: string, platform: string, sha: Uint8Array): Uint8Array<ArrayBuffer> => utf8(`vsmods release 1\n${id}\n${version}\n${platform}\n${hex(sha)}\n`);
 
+/** What a moderator corrected stays for new versions too, until a moderator lets go of it: the answers of the newest version, where it was corrected. */
+export async function correctedOf(db: Db, project: number, except: number[] = []): Promise<(Declaration & { correction: string; by: number }) | null> {
+  const x = await db.one(`select r.sexual_content as sexual, x.code::text, x.providers::text[] as providers, x.provider_other as other, x.notes, x.correction, x.corrected_by as by, (select jsonb_agg(jsonb_build_object('category', a.category, 'place', a.place, 'methods', a.methods)) from ai_answers a where a.release_id = r.release_id) as answers
+    from releases r join ai_disclosures x using (release_id) where r.project_id = $1 and r.release_id <> all ($2::bigint[]) order by r.version_key desc limit 1`, [project, except]);
+  return x?.correction ? { ...x, answers: x.answers ?? [] } as Declaration & { correction: string; by: number } : null;
+}
 /** One set of answers, for one version or for many. */
-async function declare(db: Db, me: Me, releases: number[], d: Declaration): Promise<void> {
+async function declare(db: Db, me: Me, project: number, releases: number[], given: Declaration): Promise<void> {
+  const fixed = await correctedOf(db, project, releases), d = fixed ?? given;
   await db.one('update releases set sexual_content = $2::text[] where release_id = any ($1::bigint[])', [releases, d.sexual]);
-  await db.one('insert into ai_disclosures (release_id, code, providers, provider_other, notes, declared_by) select r, $2::text::ai_code_level, $3::text[]::ai_provider[], $4, $5, $6 from unnest($1::bigint[]) as r', [releases, d.code, d.providers, d.other, d.notes, me.user_id]);
+  await db.one('insert into ai_disclosures (release_id, code, providers, provider_other, notes, declared_by, correction, corrected_by) select r, $2::text::ai_code_level, $3::text[]::ai_provider[], $4, $5, $6, $7, $8 from unnest($1::bigint[]) as r', [releases, d.code, d.providers, d.other, d.notes, me.user_id, fixed?.correction ?? null, fixed?.by ?? null]);
   await db.one('insert into ai_answers select r, x.category, x.place, x.methods::ai_method[] from unnest($1::bigint[]) as r cross join jsonb_to_recordset($2::text::jsonb) as x(category text, place text, methods text[])', [releases, JSON.stringify(d.answers)]);
 }
 async function makePublic(db: Db, releases: number[], visibility: string): Promise<void> {
@@ -154,23 +163,32 @@ export async function finishMod(t: Db, me: Me, project: number, d: Declaration, 
   const later = await t.all("update imports set detail = detail || jsonb_build_object('declaration', $2::text::jsonb, 'visibility', $3::text, 'reason', $4::text) where project_id = $1 and kind = 'file' and state <> 'done' returning state", [project, JSON.stringify(d), visibility, reason]);
   if (!held.length) { if (!later.some((x) => x.state === 'waiting')) throw new Refused('No version of this mod was copied.', 409); return; }
   if (held.some((r) => r.programs.length)) { if (!reason) throw new Refused(NO_REASON); await t.one("update releases set program_reason = $2 where release_id = any ($1::bigint[]) and programs <> '{}'", [ids, reason]); }
-  await declare(t, me, ids, d); await makePublic(t, ids, visibility);
+  await declare(t, me, project, ids, d); await makePublic(t, ids, visibility);
   await t.one('update releases r set public_at = x.at from unnest($1::bigint[], $2::timestamptz[]) as x(id, at) where r.release_id = x.id and x.at is not null', [ids, held.map((r) => r.public_at?.toISOString() ?? null)]); await keepDates(t, project);
   await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) select $1, 'session', 'release.publish', 'release', x.r, jsonb_build_object('id', x.i, 'version', x.v) from unnest($2::bigint[], $3::text[], $4::text[]) as x(r, i, v)", [me.user_id, ids, held.map((r) => r.identifier), held.map((r) => r.version)]);
 }
 
-/** Other answers for versions that are out already. The log keeps the old ones, and the page says when they were changed. */
-export async function redeclare(t: Db, me: Me, project: number, releases: number[], d: Declaration): Promise<void> {
-  const all = await t.all(`select r.release_id, r.sexual_content as sexual, x.code::text, x.providers::text[] as providers, x.provider_other as other, x.notes, x.correction, (select jsonb_object_agg(a.category || ':' || a.place, a.methods) from ai_answers a where a.release_id = r.release_id) as answers
-    from releases r join ai_disclosures x using (release_id) where r.project_id = $1 and r.release_id = any ($2::bigint[]) and r.state <> 'held' for update of r`, [project, releases]);
-  const had = all.filter((r) => !r.correction); if (all.length && !had.length) throw new Refused('A moderator corrected these answers, so they cannot be changed here.', 403);
-  const plain = (x: { sexual: string[]; code: string; providers: string[]; other: string; answers: Record<string, string[]> }) => JSON.stringify([[...x.sexual].sort(), x.code, [...x.providers].sort(), x.other, QUESTIONS.map((q) => [...x.answers[`${q.category}:${q.place}`] ?? []].sort())]);
-  const now = plain({ ...d, answers: Object.fromEntries(d.answers.map((a) => [`${a.category}:${a.place}`, a.methods])) }), other = had.filter((r) => plain({ sexual: r.sexual ?? [], code: r.code, providers: r.providers, other: r.other, answers: r.answers ?? {} }) !== now), ids = other.map((r) => Number(r.release_id)); if (!ids.length) return;
-  await t.one('update releases set sexual_content = $2::text[] where release_id = any ($1::bigint[])', [ids, d.sexual]);
-  await t.one('update ai_disclosures set code = $2::text::ai_code_level, providers = $3::text[]::ai_provider[], provider_other = $4, declared_by = $5, changed_at = now() where release_id = any ($1::bigint[])', [ids, d.code, d.providers, d.other, me.user_id]);
-  await t.one('insert into ai_answers select r, x.category, x.place, x.methods::ai_method[] from unnest($1::bigint[]) as r cross join jsonb_to_recordset($2::text::jsonb) as x(category text, place text, methods text[]) on conflict (release_id, category, place) do update set methods = excluded.methods', [ids, JSON.stringify(d.answers)]);
-  await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) select $1, 'session', 'disclosure.change', 'release', x.id, x.was from jsonb_to_recordset($2::text::jsonb) as x(id bigint, was jsonb)", [me.user_id, JSON.stringify(other.map(({ release_id, correction: _, ...was }) => ({ id: Number(release_id), was })))]);
+/** The mod as its versions have it: which one is offered, for which games, and with which labels. */
+export async function settle(t: Db, project: number): Promise<void> {
+  await t.one(`update projects p set current_release = coalesce((select release_id from releases x where x.project_id = p.project_id and x.state = 'public' order by (x.version_key[4] = 15) desc, x.version_key desc limit 1), current_release),
+    game_lines = coalesce((select array_agg(distinct v.line) from releases x join release_game_versions g using (release_id) join game_versions v on v.version = g.game_version where x.project_id = p.project_id and x.state = 'public'), game_lines) where project_id = $1`, [project]);
   await t.one('select refresh_labels($1)', [project]);
+}
+
+/** Other answers for versions that are out already. The log keeps the old ones, and the page says when they were changed. With `correction` a moderator
+ *  gives them: they stay. Says which versions have other answers now. */
+export async function redeclare(t: Db, me: Me, project: number, releases: number[], d: Declaration, correction = ''): Promise<string[]> {
+  const all = await t.all(`select r.release_id, r.version, r.sexual_content as sexual, x.code::text, x.providers::text[] as providers, x.provider_other as other, x.notes, x.correction, (select jsonb_object_agg(a.category || ':' || a.place, a.methods) from ai_answers a where a.release_id = r.release_id) as answers
+    from releases r join ai_disclosures x using (release_id) where r.project_id = $1 and r.release_id = any ($2::bigint[]) and r.state <> 'held' for update of r`, [project, releases]);
+  const had = correction ? all : all.filter((r) => !r.correction); if (all.length && !had.length) throw new Refused('A moderator corrected these answers, so they cannot be changed here.', 403);
+  const plain = (x: { sexual: string[]; code: string; providers: string[]; other: string; answers: Record<string, string[]> }) => JSON.stringify([[...x.sexual].sort(), x.code, [...x.providers].sort(), x.other, QUESTIONS.map((q) => [...x.answers[`${q.category}:${q.place}`] ?? []].sort())]);
+  const now = plain({ ...d, answers: Object.fromEntries(d.answers.map((a) => [`${a.category}:${a.place}`, a.methods])) }), other = had.filter((r) => plain({ sexual: r.sexual ?? [], code: r.code, providers: r.providers, other: r.other, answers: r.answers ?? {} }) !== now), ids = other.map((r) => Number(r.release_id)); if (!ids.length) return [];
+  await t.one('update releases set sexual_content = $2::text[] where release_id = any ($1::bigint[])', [ids, d.sexual]);
+  await t.one('update ai_disclosures set code = $2::text::ai_code_level, providers = $3::text[]::ai_provider[], provider_other = $4, declared_by = case when $6 then declared_by else $5::bigint end, changed_at = now() where release_id = any ($1::bigint[])', [ids, d.code, d.providers, d.other, me.user_id, !!correction]);
+  if (correction) await t.one('update ai_disclosures set correction = $2, corrected_by = $3 where release_id = any ($1::bigint[])', [ids, correction, me.user_id]);
+  await t.one('insert into ai_answers select r, x.category, x.place, x.methods::ai_method[] from unnest($1::bigint[]) as r cross join jsonb_to_recordset($2::text::jsonb) as x(category text, place text, methods text[]) on conflict (release_id, category, place) do update set methods = excluded.methods', [ids, JSON.stringify(d.answers)]);
+  await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) select $1, 'session', 'disclosure.change', 'release', x.id, x.was from jsonb_to_recordset($2::text::jsonb) as x(id bigint, was jsonb)", [me.user_id, JSON.stringify(other.map(({ release_id, correction: _, version: _v, ...was }) => ({ id: Number(release_id), was })))]);
+  await t.one('select refresh_labels($1)', [project]); return other.map((r) => r.version as string);
 }
 
 /** Without a declaration the version is held: it is stored, and nobody but its author can open it. */
@@ -186,7 +204,7 @@ export async function addRelease(s: Services, db: Db, me: Me, project: number, u
   if (u.info.spelled) await db.one('update mod_ids set spelled = nullif($2, $1) where identifier = $1', [u.info.id, u.info.spelled]);  // as the newest file writes it
   await db.one('insert into release_dependencies (release_id, identifier, min_version, spelled) select $1, x, v, nullif(w, x) from unnest($2::text[], $3::text[], $4::text[]) as t(x, v, w) on conflict do nothing', [id, u.info.dependencies.map((x) => x.id), u.info.dependencies.map((x) => x.version), u.info.dependencies.map((x) => x.spelled ?? x.id)]);
   await db.one("insert into scans (release_id, scanner, verdict) values ($1, 'package', 'pass')", [id]);
-  if (d) { await declare(db, me, [id], d); await makePublic(db, [id], visibility); } else await db.one("update releases set state = 'held' where release_id = $1", [id]);
+  if (d) { await declare(db, me, project, [id], d); await makePublic(db, [id], visibility); } else await db.one("update releases set state = 'held' where release_id = $1", [id]);
   if (at) { await db.one('update releases set public_at = $2 where release_id = $1', [id, at]); if (d) await keepDates(db, project); }
   await db.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', $4, 'release', $2, $3::text::jsonb)", [me.user_id, id, JSON.stringify({ id: u.info.id, version, sha256: hex(u.sha256) }), d ? 'release.publish' : 'release.hold']);
   await db.one('delete from uploads where upload_id = $1', [u.upload_id]);

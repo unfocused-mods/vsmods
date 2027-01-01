@@ -2,7 +2,7 @@
 import { Hono } from 'hono';
 import { disclosureOf, releasesOf } from '../catalogue/project.ts';
 import { confirmed, limit, PUBLISHING, Refused, signedIn, type App } from '../http.ts';
-import { addPicture, addRelease, findUpload, freeSlug, newProject, ownershipOf, placeFile, readDeclaration, readDetails, readReason, readVersions, receivePackage } from '../publish/publish.ts';
+import { addPicture, addRelease, correctedOf, findUpload, freeSlug, newProject, ownershipOf, placeFile, readDeclaration, readDetails, readReason, readVersions, receivePackage } from '../publish/publish.ts';
 import { categoryBox, changelogBox, declaration, finish, gamesBox, isConfirmed, mine, nameBox, needsKey, optionalBoxes, programsBox, REQUIRED, sourceBox, visibilityBox } from './forms.ts';
 import { accountNav, page, viewOf } from './layout.ts';
 import { html, section, titled } from './parts.ts';
@@ -53,12 +53,12 @@ publishing.post('/account/upload', async (c) => {
 publishing.get('/account/mods/:slug/release', async (c) => {
   if (!c.get('me')) return c.redirect(`/sign-in?next=${encodeURIComponent(c.req.path)}`); if (!isConfirmed(c)) return c.redirect(needsKey(c));
   const p = await mine(c); if (p.status === 'draft') return c.redirect(`/account/mods/${p.slug}/finish`);
-  const v = await viewOf(c), { db } = c.get('s'), last = (await releasesOf(db, p.id, true)).find((r) => r.state !== 'held'), d = last && await disclosureOf(db, last.release_id);
+  const v = await viewOf(c), { db } = c.get('s'), last = (await releasesOf(db, p.id, true)).find((r) => r.state !== 'held'), d = last && await disclosureOf(db, last.release_id), fixed = await correctedOf(db, p.id);
   return page(c, { v, title: `New version of ${p.name}`, index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`<p class="crumb"><a href="/account/mods/${p.slug}">${p.name}</a></p><h1>New version</h1><form id="declare" method="post" data-kind="release" data-id="${p.ids.join(' ')}">
-${section('File', html`${fileBox}<div id="own" hidden></div>`, last ? `${REQUIRED} Newest here: ${last.version}.` : REQUIRED)}<div id="rest">${programsBox([], last?.program_reason)}${await gamesBox(db)}${changelogBox()}${declaration({ copies: d && last ? [{ name: last.version, answers: { d, sexual: last.sexual_content } }] : [] })}${finish('Publish')}</div></form>` });
+${section('File', html`${fileBox}<div id="own" hidden></div>`, last ? `${REQUIRED} Newest here: ${last.version}.` : REQUIRED)}<div id="rest">${programsBox([], last?.program_reason)}${await gamesBox(db)}${changelogBox()}${fixed ? section('AI usage', html`<p><span class="hl">Corrected by a moderator: ${fixed.correction}</span></p>`, 'Applies to new versions. Cannot be changed here.') : declaration({ copies: d && last ? [{ name: last.version, answers: { d, sexual: last.sexual_content } }] : [] })}${finish('Publish')}</div></form>` });
 });
 publishing.post('/account/mods/:slug/release', async (c) => {
-  const me = confirmed(c, PUBLISHING), p = await mine(c), s = c.get('s'), f = await c.req.formData(), u = await findUpload(s.db, me, String(f.get('upload'))), d = readDeclaration(f), games = await readVersions(s.db, f);
+  const me = confirmed(c, PUBLISHING), p = await mine(c), s = c.get('s'), f = await c.req.formData(), u = await findUpload(s.db, me, String(f.get('upload'))), d = f.has('code') ? readDeclaration(f) : await correctedOf(s.db, p.id) ?? readDeclaration(f), games = await readVersions(s.db, f);
   await limit(c, 'publish', 30, 3600);
   if (p.status === 'draft') throw new Refused(`Finish ${p.name} first.`, 409);
   if (!p.ids.some((x) => x.toLowerCase() === u.info.id)) throw new Refused(`This file is ${u.info.spelled ?? u.info.id}. ${p.name} is ${p.ids.join(', ') || 'not a mod'}.`, 409);
@@ -80,11 +80,16 @@ publishing.post('/account/mods/:slug/images/:id/remove', async (c) => { const p 
 // ---- stored files. Their names are their checksums, so they never change and can be kept for ever.
 // Only for an hour near the readers, though: one that is removed has to be gone everywhere soon.
 const keepForever = { 'cache-control': 'public, max-age=31536000, immutable', 'cloudflare-cdn-cache-control': 'public, max-age=3600' };
+/** What belongs to a locked mod or a blocked version is closed to the public. Its team and moderators still see the pictures. */
 publishing.get('/images/:key{.+}', async (c) => {
-  const key = c.req.param('key'), type = TYPES[key.split('.').pop() ?? ''], f = type && /^[a-z0-9/-]+\.[a-z]+$/.test(key) ? await c.get('s').files.open(`images/${key}`) : null; if (!f) return c.text('Image not found.', 404);
-  return new Response(f.body, { headers: { 'content-type': type!, 'content-length': String(f.size), ...keepForever, 'content-security-policy': "default-src 'none'; sandbox" } });
+  const s = c.get('s'), me = c.get('me'), key = c.req.param('key'), type = TYPES[key.split('.').pop() ?? '']; if (!type || !/^[a-z0-9/-]+\.[a-z]+$/.test(key)) return c.text('Image not found.', 404);
+  const [f, shut] = await Promise.all([s.files.open(`images/${key}`), s.db.one(`select bool_or(p.owner_id = $2 or exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = $2 and m.accepted_at is not null)) as team from project_images i join projects p using (project_id)
+    where i.object_key = $1 or i.small = $1 having bool_and(p.status = 'locked')`, [key, me?.user_id ?? 0])]);
+  const no = shut && !shut.team && (me?.role ?? 'user') === 'user'; if (no) await f?.body.cancel(); if (!f || no) return c.text('Image not found.', 404);
+  return new Response(f.body, { headers: { 'content-type': type, 'content-length': String(f.size), ...(shut ? { 'cache-control': 'private, no-store' } : keepForever), 'content-security-policy': "default-src 'none'; sandbox" } });
 });
 publishing.get('/files/:sha/:name', async (c) => {
-  const { sha, name } = c.req.param(), f = /^[\da-f]{64}$/.test(sha) && /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(name) ? await c.get('s').files.open(`files/${sha}/${name}`) : null; if (!f) return c.text('File not found.', 404);
+  const s = c.get('s'), { sha, name } = c.req.param(), key = `files/${sha}/${name}`; if (!/^[\da-f]{64}$/.test(sha) || !/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(name)) return c.text('File not found.', 404);
+  const [f, shut] = await Promise.all([s.files.open(key), s.db.one("select 1 from release_files f join releases r using (release_id) join projects p using (project_id) where f.object_key = $1 having bool_and(r.state = 'blocked' or p.status = 'locked')", [key])]); if (shut) await f?.body.cancel(); if (!f || shut) return c.text('File not found.', 404);
   return new Response(f.body, { headers: { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${name}"`, 'content-length': String(f.size), ...keepForever, 'content-security-policy': "default-src 'none'; sandbox" } });
 });

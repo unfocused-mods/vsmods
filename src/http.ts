@@ -78,7 +78,7 @@ export const changed: MiddlewareHandler<App> = async (c, next) => {
   await next();
   if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && c.res.status < 400) setCookie(c, 'changed', Date.now().toString(36), { path: '/', httpOnly: true, sameSite: 'Lax', secure: c.get('s').config.origin.startsWith('https:'), maxAge: EARLY + 4 });
 };
-const PERSONAL = /^\/(account|sign-|confirm|preferences)/;
+const PERSONAL = /^\/(account|sign-|confirm|preferences|report|moderation)/;
 
 export function signedIn(c: Ctx): Me {
   const me = c.get('me');
