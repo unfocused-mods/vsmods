@@ -13,6 +13,7 @@ import { TooLarge, type Services } from '../services.ts';
 import { doNext, unfinishedLink } from './importing.ts';
 import { accountNav, page, viewOf } from './layout.ts';
 import { askedOf, roleName } from '../team.ts';
+import { settingsPart } from './notifications.ts';
 import { askedPart } from './team.ts';
 import { attr, byline, chip, face, heading, html, imageUrl, many, modUrl, num, option, outLink, rows, section, tick, tile, titled, uploaded, userUrl, viewSwitch, type Html, type Own, type Part } from './parts.ts';
 
@@ -116,7 +117,7 @@ const common = (p: Prefs, l: Label[]): Choice => { const s = new Set(l.map((r) =
 const three = (name: string, say: string, on: Choice, all = ''): Html => html`<span class="three" role="radiogroup" aria-label="${say}">${CHOICES.map(([k, t]) => html`<label><input type="radio" ${all ? html`data-all="${all}" name="${name}"` : html`name="${name}"`} value="${k}" ${attr('checked', on === k)}><span>${t}</span></label>`)}</span>`;
 
 account.get('/account/preferences', async (c) => {
-  const { db } = c.get('s'), v = await viewOf(c), p = v.prefs, me = c.get('me'), [all, seen, tags, people] = await Promise.all([
+  const { db } = c.get('s'), v = await viewOf(c), p = v.prefs, me = c.get('me'), [told, all, seen, tags, people] = await Promise.all([settingsPart(c),
     count(db, { ...emptyQuery(), all: '1' }, p), count(db, emptyQuery(), p), list(db, { ...emptyQuery(), all: '1' }, p, { limit: 1 }).then((l) => tallies(c.get('s'), l.where)),
     db.all('select user_id, display_name, handle::text from users where user_id = any ($1::bigint[]) order by lower(display_name)', [[...p.authors, ...p.commenters]])]);
   const often = [...new Set([...p.tags, ...tags.tags.slice(0, 40).map(([t]) => t)])], hidden = (kind: 'author' | 'commenter', ids: number[]) => ids.length ? html`<p class="limits">${people.filter((u) => ids.includes(Number(u.user_id))).map((u) => html`<button class="lim" type="submit" form="set-view" name="${kind}" value="${u.user_id}" title="Unhide">${u.display_name}<span aria-hidden="true">×</span></button>`)}</p>` : html`<p>None.</p>`;
@@ -133,7 +134,7 @@ ${section('Hidden tags', html`<div class="chips" id="hidden-tags">${often.map((t
 ${section('Obsolete mods', tick('hide_obsolete', '1', 'Hide obsolete mods', p.hideObsolete))}
 ${section('Display', html`<label class="line"><span>Theme</span><select name="theme">${THEMES.map(([k, t]) => option(k, t, p.theme))}</select></label><label class="line"><span>Lists</span><select name="view">${option('list', 'List', p.view)}${option('grid', 'Grid', p.view)}</select></label><label class="line"><span>Descriptions</span><select name="layout">${option('original', 'Original', p.layout)}${option('plain', 'Plain', p.layout)}</select></label>`)}
 <noscript><p class="act publish"><button class="btn go">Save</button></p></noscript></form>
-${section('Hidden authors', hidden('author', p.authors))}${section('Hidden commenters', hidden('commenter', p.commenters))}${!me && html`<p class="quiet">Saved in a cookie in this browser. <a href="/sign-in?next=/account/preferences">Sign in</a> to save to an account.</p>`}` });
+${told}${section('Hidden authors', hidden('author', p.authors))}${section('Hidden commenters', hidden('commenter', p.commenters))}${!me && html`<p class="quiet">Saved in a cookie in this browser. <a href="/sign-in?next=/account/preferences">Sign in</a> to save to an account.</p>`}` });
 });
 const shown = (seen: number, all: number, line: string): Html => html`<b>${num(seen)}</b> of ${num(all)} mods shown${line && ` for ${line}`}.`;
 

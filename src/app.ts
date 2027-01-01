@@ -10,6 +10,7 @@ import { data } from './pages/data.ts';
 import { page } from './pages/layout.ts';
 import { lists } from './pages/lists.ts';
 import { moderation } from './pages/moderation.ts';
+import { notifications } from './pages/notifications.ts';
 import { mod, Moved } from './pages/mod.ts';
 import { html, titled } from './pages/parts.ts';
 import { policies } from './pages/policies.ts';
@@ -30,9 +31,9 @@ export function createApp(s?: Services): Hono<App> {
   // A page from before the last release asks for a script of that release.
   app.get('/s/:old/:file{[a-z]+\\.(?:js|css)}', (c) => { const { shelf } = c.get('s'), { old, file } = c.req.param(); return `/s/${old}` === shelf ? c.text('File not found.', 404) : c.redirect(`${shelf}/${file}`, 302); });
   app.use(sameSite, changed, whoIsAsking);
-  app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /account\nDisallow: /sign-in\nDisallow: /search\nDisallow: /report\n'));
+  app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /account\nDisallow: /sign-in\nDisallow: /search\nDisallow: /report\nDisallow: /emails\n'));
   app.route('/', game);
-  for (const part of [lists, mod, comments, reporting, moderation, importing, publishing, team, editing, account, data, auth, reference, policies]) app.route('/', part);
+  for (const part of [lists, mod, comments, reporting, moderation, importing, notifications, publishing, team, editing, account, data, auth, reference, policies]) app.route('/', part);
   app.notFound((c) => say(c, 'Page not found.', 404));
   app.onError((e, c) => {
     if (e instanceof Moved) return c.redirect(e.to, 301);

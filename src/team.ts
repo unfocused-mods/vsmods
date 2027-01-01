@@ -34,6 +34,9 @@ export const askedOf = (db: Db, user: number): Promise<Asked[]> => db.all<Asked>
   from (select project_id, coalesce(asked_role, role)::text as role, null as stays, asked_at from project_members m where user_id = $1 and (accepted_at is null or asked_role is not null) and ${open('m')} union all select project_id, 'owner', stays::text, asked_at from project_transfers t where user_id = $1 and ${open('t')}) x
     join projects p using (project_id) join users u on u.user_id = p.owner_id order by x.asked_at desc`, [user]);
 
+/** How many those are. Part of a larger question. */
+export const askedCount = (u: string): string => `((select count(*) from project_members m where m.user_id = ${u} and (m.accepted_at is null or m.asked_role is not null) and ${open('m')}) + (select count(*) from project_transfers t where t.user_id = ${u} and ${open('t')}))`;
+
 // ---- one change at a time
 /** At the start of a transaction: first these people, in one order, and then the mod. An account is deleted and closed in this order too, so nothing waits for each other.
  *  Nobody else changes the mod until this is done. False when one of the accounts is closed. */

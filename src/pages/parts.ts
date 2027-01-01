@@ -6,13 +6,14 @@ import type { Card } from '../catalogue/list.ts';
 import { drawingFor } from '../catalogue/drawings.ts';
 import { SIDES, title } from '../catalogue/query.ts';
 import type { Prefs } from '../prefs.ts';
+import { BELL, BELL_OFF } from './logo.ts';
 
 export { html, raw };
 export type Html = ReturnType<typeof html>;
 export type Part = Html | string | number | false | null | undefined | Part[];
 
 /** What a page needs to know about the site and the reader. */
-export interface View { prefs: Prefs; lines: string[]; cats: Categories; counts: Map<string, number>; art: Set<string>; following: Set<number>; signedIn: boolean; /** A moderator reads. */ staff: boolean }
+export interface View { prefs: Prefs; lines: string[]; cats: Categories; counts: Map<string, number>; art: Set<string>; following: Set<number>; muted: Set<number>; signedIn: boolean; /** A moderator reads. */ staff: boolean }
 
 export const num = (n: number | bigint): string => Number(n).toLocaleString('en-GB');
 export const many = (n: number, one: string, more = `${one}s`): string => `${num(n)} ${n === 1 ? one : more}`;
@@ -54,6 +55,9 @@ export const followButton = (v: View, m: { id: number; name: string }, text = fa
   const on = v.following.has(m.id), say = `${on ? 'Unfollow' : 'Follow'} ${m.name}`;
   return html`<button class="fol${text ? ' btn' : ''}" form="follow" name="project" value="${m.id}" aria-pressed="${String(on)}" title="${say}" ${text ? '' : html`aria-label="${`Follow ${m.name}`}"`}>${ribbon}${text ? html`<span>${on ? 'Following' : 'Follow'}</span>` : ''}</button>`;
 };
+
+/** Beside it on the page of a mod: whether new versions are told. */
+export const ringButton = (v: View, m: { id: number }): Html | false => { const on = !v.muted.has(m.id); return v.signedIn && html`<button class="btn ring" form="follow" name="ring" value="${m.id}" aria-pressed="${String(on)}" aria-label="Notify me of new versions" title="Notifications: ${on ? 'on' : 'off'}" ${attr('hidden', !v.following.has(m.id))}>${raw(BELL)}${raw(BELL_OFF)}</button>`; };
 
 /** Game versions in few words: "1.21 to 1.22". */
 export function works(lines: string[], known: string[]): string {

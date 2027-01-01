@@ -200,6 +200,9 @@ input[type=file]{font:inherit;font-size:14.5px;max-width:100%}input[type=file]::
 @container main (max-width:640px){.how-made tr:not(:has([data-th])){display:flex;justify-content:space-between;align-items:center;gap:10px}}
 input[type=file]{border:0;padding:0;height:auto;background:none}
 /* Somebody's own mods: what state each is in, and what can be done with it. */
+.bell{position:relative}.bell b{position:absolute;top:-7px;right:-7px;min-width:20px;height:20px;padding:0 5px;font-size:12.5px;line-height:20px;text-align:center}.bell b[hidden]{display:none}@media(max-width:480px){.top:has(#who) .tool[href="/account/upload"]{display:none}#find+.bell,.tool+.bell{margin-left:auto}}
+.ring.btn{flex:none;width:44px;padding:0;color:var(--k);background:var(--bg)}.ring[aria-pressed=true] svg+svg,.ring[aria-pressed=false] svg:first-child{display:none}.ring[hidden]{display:none}.at-once{position:fixed;top:0;left:0}
+.notices{list-style:none;margin:0;padding:0}.notices li{display:grid;grid-template-columns:108px minmax(0,1fr) auto;gap:0 16px;align-items:start;border-top:1px solid var(--rule);padding:14px 0}.notices li:first-child{border-top:0}.notices .t{display:block;border:0}.notices .n{font-weight:700;text-decoration:none;overflow-wrap:anywhere}.notices .n:hover{text-decoration:underline}.notices p{margin:3px 0 0;max-width:900px;overflow-wrap:anywhere}.notices small{display:flex;flex-wrap:wrap;gap:2px 14px;color:var(--soft);font-size:14px;margin-top:4px}.notices form{margin:0}@container main (max-width:560px){.notices li{grid-template-columns:72px minmax(0,1fr);gap:0 12px}.notices form{grid-column:2;margin-top:4px}}
 .mine{--acts:192px}.is{background:var(--k);color:var(--bg);font-size:12.5px;font-weight:700;line-height:1.35;padding:1px 7px}.held{position:relative}.held>p{position:absolute;z-index:2;top:10px;right:10px;display:flex;gap:6px;margin:0}.held .btn{height:34px;padding:0 12px;font-size:14.5px}
 @container row (max-width:719.98px){.mine .in .c.a{grid-column:2/-1;grid-row:5;justify-content:flex-start;margin-top:7px}.mine .t{grid-row:1/6}.mine .in .c.d,.mine .in .c.w{grid-column:2/-1;grid-row:3;align-self:center;margin-top:3px;justify-self:start}.mine .in .c.w{justify-self:end}.mine .what .by{display:flex;flex-wrap:wrap;gap:3px 12px}.mine .what .by>.st{display:inline}}
 .scroll{overflow-x:auto;margin:0 0 14px}.api-table{border-collapse:collapse;width:100%;font-size:15px}.api-table :is(th,td){text-align:left;vertical-align:top;padding:7px 16px 7px 0;border-bottom:1px solid var(--rule)}.api-table th{border-bottom:1.5px solid var(--k);font-size:14px}.api-table td:first-child{white-space:nowrap}.api-table td:first-child small{display:block}.api h2{overflow-wrap:anywhere}.api .verb{display:inline-block}
@@ -209,7 +212,7 @@ main p a:not(:where(.btn,.tag,.pill)):hover,main dd a:not(:where(.btn,.tag,.pill
 .btn:hover,
 .seg :is(button,a):hover,
 .three label:hover span,
-.hl,
+.hl,.bell b,
 .warn,
 .film:is(:hover,:focus-visible) span,
 i.n,

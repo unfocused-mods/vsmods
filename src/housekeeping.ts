@@ -1,6 +1,7 @@
 // What has to happen every hour: by a timer in Node, by a cron trigger on Cloudflare.
 import { idleAccounts } from './auth/idle.ts';
 import { copyRest } from './moddb.ts';
+import { announceMissed, sendSummaries } from './notify.ts';
 import { announceReports } from './moderation.ts';
 import { smaller } from './publish/publish.ts';
 import { KEEP } from './policy.ts';
@@ -20,6 +21,7 @@ export async function hourly(s: Services): Promise<void> {
   await idleAccounts(s);
   await removeFiles(s);
   await copyRest(s);
+  for (const part of [() => announceMissed(s.db), () => sendSummaries(s)]) await part().catch((e: unknown) => console.error('notify', e));
   for (const x of await s.db.all("select image_id from project_images where small is null and (width > 640 or object_key !~ '[.]gif$') and (small_tried_at is null or small_tried_at < now() - interval '7 days') order by image_id desc limit 40")) await smaller(s, x.image_id);
   // Once a day. The official site being down is no reason to fail.
   if (await s.cache.add('sync-official', 86_000) === 1) await syncOfficial(s).catch((e: unknown) => console.error('sync', e));
@@ -36,7 +38,7 @@ async function forget({ db }: Services): Promise<void> {
   await forgetAsked(db);
   await db.one(`delete from audit_log where ${old('created_at', KEEP.log)}`);
   await db.one(`delete from reports where state <> 'open' and ${old('coalesce(resolved_at, created_at)', KEEP.closedReport)}`);
-  await db.one(`delete from notifications where ${old('created_at', KEEP.notification)}`);
+  await db.one(`delete from notifications where ${old('updated_at', KEEP.notification)}`);
 }
 
 /** Removes stored files that nothing mentions any more. The same file can belong to several mods, so each is looked up first. */

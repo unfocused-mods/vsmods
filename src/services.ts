@@ -27,7 +27,7 @@ export interface Cache {
   add(key: string, seconds: number): Promise<number>;
 }
 
-export interface Mail { send(to: string, subject: string, text: string): Promise<void> }
+export interface Mail { send(to: string, subject: string, text: string, headers?: Record<string, string>): Promise<void> }
 
 export interface Config {
   origin: string;                 // https://vsmods.download

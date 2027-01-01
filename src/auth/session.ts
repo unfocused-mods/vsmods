@@ -1,4 +1,5 @@
 import { newSecret, sha256 } from '../lib/bytes.ts';
+import { unreadCount } from '../notify.ts';
 import { KEEP } from '../policy.ts';
 import { prefsFrom, type Prefs } from '../prefs.ts';
 import type { Services } from '../services.ts';
@@ -6,18 +7,19 @@ import type { Services } from '../services.ts';
 export interface Me {
   user_id: number; handle: string; display_name: string; avatar: string; role: 'user' | 'moderator' | 'admin';
   email: string | null; session_id: number; strong_until: Date | null;
+  /** Notifications and invitations. */ unread: number;
 }
 
-export interface Reader { me: Me; prefs: Prefs; following: Set<number> }
+export interface Reader { me: Me; prefs: Prefs; following: Set<number>; /** Followed without being told of new versions. */ muted: Set<number> }
 /** Who this is, what they want to see and which mods they follow: every page needs all of it, so it is one question. */
 export async function findReader(s: Services, token: string): Promise<Reader | null> {
   const r = await s.db.one(`select u.user_id, u.handle::text, u.display_name, u.avatar, u.role::text, u.email::text, x.session_id, x.strong_until, p.user_id is not null as chosen, p.hide_mask, p.warn_mask, p.game_line, p.hide_obsolete, p.list_view, p.body_layout, p.theme,
       array(select t.name from user_blocks b join tags t on t.tag_id = b.ref_id where b.user_id = u.user_id and b.kind = 'tag') as tags, array(select ref_id from user_blocks b where b.user_id = u.user_id and b.kind = 'author') as authors,
-      array(select ref_id from user_blocks b where b.user_id = u.user_id and b.kind = 'commenter') as commenters, array(select project_id from follows f where f.user_id = u.user_id) as following
+      array(select ref_id from user_blocks b where b.user_id = u.user_id and b.kind = 'commenter') as commenters, array(select project_id from follows f where f.user_id = u.user_id) as following, array(select project_id from follows f where f.user_id = u.user_id and not f.notify) as muted, ${unreadCount('u.user_id')} as unread
     from sessions x join users u using (user_id) left join user_preferences p using (user_id) where x.token_hash = $1 and x.expires_at > now() and u.deleted_at is null`, [await sha256(token)]);
   if (!r) return null;
-  const { user_id, handle, display_name, avatar, role, email, session_id, strong_until } = r;
-  return { me: { user_id, handle, display_name, avatar, role, email, session_id, strong_until }, prefs: prefsFrom(r), following: new Set(r.following.map(Number)) };
+  const { user_id, handle, display_name, avatar, role, email, session_id, strong_until, unread } = r;
+  return { me: { user_id, handle, display_name, avatar, role, email, session_id, strong_until, unread }, prefs: prefsFrom(r), following: new Set(r.following.map(Number)), muted: new Set(r.muted.map(Number)) };
 }
 
 export async function startSession(s: Services, user: number, agent: string, strong: boolean): Promise<{ token: string; maxAge: number }> {

@@ -68,6 +68,8 @@ part('data', 'Data', html`<h3>Without an account</h3>${table(['Data', 'Purpose',
     ['Time of the last sign-in', 'Deleting unused accounts', INTEREST, 'Until the account is deleted'],
     ['Public keys of passkeys, encrypted authenticator key, hashes of recovery codes', 'Signing in, confirming changes', CONTRACT, 'Until removed or the account is deleted'],
     ['Preferences, hidden authors, commenters and tags, followed mods, saved searches', 'Showing the site as chosen', CONTRACT, 'Until changed or the account is deleted'],
+    ['Notifications: which new versions, comments and replies, and when they were read', 'Telling you about them', CONTRACT, `${days(KEEP.notification)} after the last change`],
+    ['Notification settings, time of the last email about them', 'Telling you about them on the site, and by email if you turn that on', CONTRACT, 'Until changed or the account is deleted'],
     ['Mods, versions, images, declarations, and who published them', 'Publishing', CONTRACT, 'Until the account is deleted, or removal is asked for'],
     ['Team of a mod: members, roles, invitations, offers of ownership', 'Working on a mod with others', CONTRACT, `Until the member leaves or the account is deleted. Unanswered or declined: ${days(KEEP.invitation)}`],
     ['Files uploaded and not published', 'Publishing', CONTRACT, days(KEEP.upload)],
@@ -102,7 +104,7 @@ part('object', 'Right to object', html`<p><b>You can object at any time to proce
 part('complaints', 'Complaints', html`<p>Write to ${email(c)}. Receipt is confirmed within 30 days.</p><p>You can also complain to an authority:</p>${list([
     nz && html`New Zealand: ${out('https://www.privacy.org.nz/your-rights/making-a-complaint-to-the-privacy-commissioner/', 'Office of the Privacy Commissioner')}`, html`EU and EEA: ${out('https://www.edpb.europa.eu/about-edpb/our-members_en', 'the data protection authority of your country')}`, html`United Kingdom: ${out('https://ico.org.uk/make-a-complaint/', 'Information Commissioner')}`])}`),
 part('unused', 'Unused accounts', html`<p>An account that nobody has signed in to for ${KEEP.idle / 365} years is deleted. An email says so ${days(KEEP.idleNotice)} before. Accounts with published mods stay.</p>`),
-part('deleted', 'Deleted accounts', html`<p>Deleted at once: email address, username, name, avatar and its picture, About, website, sign-in data, preferences, followed mods, saved searches, places on teams, unpublished files, comments, and your mods if you choose so. Files leave storage within a day.</p><p>Kept:</p>${table(['Data', 'Reason', 'How long'], KEPT.map(([, ...r]) => r))}<p>Copies that other people have downloaded are not affected.</p>`),
+part('deleted', 'Deleted accounts', html`<p>Deleted at once: email address, username, name, avatar and its picture, About, website, sign-in data, preferences, followed mods, notifications, saved searches, places on teams, unpublished files, comments, and your mods if you choose so. Files leave storage within a day.</p><p>Kept:</p>${table(['Data', 'Reason', 'How long'], KEPT.map(([, ...r]) => r))}<p>Copies that other people have downloaded are not affected.</p>`),
 part('age', 'Age', html`<p>Accounts are for people aged ${MIN_AGE} or older.</p>`),
 changes]);
 });

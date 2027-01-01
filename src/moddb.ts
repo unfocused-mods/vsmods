@@ -7,6 +7,7 @@ import { plainText, toMarkdown } from './lib/markdown.ts';
 import { recount } from './catalogue/project.ts';
 import { parseVersion } from './lib/version.ts';
 import { addPicture, addRelease, columns, freeSlug, newProject, placeFile, receivePackage, type Declaration, type Details } from './publish/publish.ts';
+import { announceNow } from './notify.ts';
 import { arrived, releaseSeen, seenOf, syncMod, takesOver, type SyncDetail } from './resync.ts';
 import type { Db, Services } from './services.ts';
 import { syncVersions } from './sync.ts';
@@ -241,6 +242,7 @@ async function copyFile(s: Services, job: number, project: number, user: number,
       await t.one('update releases set moddb_seen = $2::text::jsonb where release_id = $1', [release, JSON.stringify(await releaseSeen(d))]); if (d.n) await arrived(t, project, 'versions', d.n);
       if (d.downloads) await t.one('update releases set downloads = downloads + $2, moddb_downloads = $2 where release_id = $1', [release, d.downloads]);
     });
+    await announceNow(s, project);
   } finally { await s.files.remove(u.object_key); await s.db.one('delete from uploads where upload_id = $1', [u.upload_id]); }
 }
 

@@ -5,6 +5,7 @@ import { removeMods } from '../auth/delete.ts';
 import { disclosureOf, releasesOf, type Project, type Release } from '../catalogue/project.ts';
 import { confirmed, limit, PUBLISHING, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { unfinishedOf } from '../moddb.ts';
+import { announceNow } from '../notify.ts';
 import { marksOf, onlyChanged, startSync, told } from '../resync.ts';
 import { columns, readDeclaration, readDetails, readReason, readVersions, redeclare, settle, type Details } from '../publish/publish.ts';
 import type { Db } from '../services.ts';
@@ -70,6 +71,7 @@ editing.post('/account/mods/:slug', async (c) => {
     await t.one("update projects set status = case when status = 'locked' or $2::text = 'locked' then status else $2::text::project_status end, obsolete = $3, obsolete_note = $4, comments_open = $5 where project_id = $1", [p.id, to, f.get('obsolete') === '1', String(f.get('obsolete_note') ?? '').trim().slice(0, 120), f.get('comments_open') === '1']);
     await log(t, me.user_id, 'project.edit', 'project', p.id, { visibility: to, source: d.source, licence: d.licence });
   });
+  if (to !== p.status) await announceNow(c.get('s'), p.id);
   return c.redirect(`/mods/${p.slug}`, 303);
 });
 
