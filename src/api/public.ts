@@ -73,7 +73,7 @@ async function needs(s: Services, ids: number[]): Promise<Needs> {
 export const versionOut = (s: Services, r: Release, n: Needs, team = false) => ({
   version: r.version, mod_id: r.identifier, state: r.state, reason: r.retraction || null, game_versions: r.games, published_at: at(r.public_at), downloads: r.downloads, downloads_from_mod_db: r.moddb_downloads, changelog: r.changelog_md, dependencies: n.get(Number(r.release_id)) ?? [], sexual_content: r.sexual_content ?? [],
   built_on_github: r.built && (r.built.public || team) ? { repository: r.built.repository, commit: r.built.commit, workflow: r.built.workflow, run: r.built.run || null } : null, executable_files: r.programs.length ? { files: r.programs, reason: r.program_reason } : null,
-  file: r.file_id && r.state !== 'blocked' ? { name: r.file_name, size: r.size_bytes, url: `${s.config.origin}/download/${r.file_id}/${encodeURIComponent(r.file_name!)}`, sha256: r.sha256 && hex(r.sha256), signature: r.signature && toBase64url(r.signature) } : null,
+  file: r.file_id && r.state !== 'blocked' ? { name: r.file_name, size: r.size_bytes, url: `${s.config.origin}/download/${r.file_id}/${encodeURIComponent(r.file_name!)}`, sha256: r.sha256 && hex(r.sha256), on_mod_db: r.there, signature: r.signature && toBase64url(r.signature) } : null,
 });
 
 export async function getMod(a: Asking, id: string, game = '') {

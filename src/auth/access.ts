@@ -29,7 +29,7 @@ export class NoAccess extends Refused {
   constructor(message: string, error: NoAccess['error'] = '', scope: string = ALL.join(' ')) { super(message, error === 'insufficient_scope' ? 403 : 401); this.error = error; this.scope = scope; }
 }
 /** `at`: the address that the token is for, "/mcp" or nothing. */
-export const challenge = (s: Services, e: NoAccess, at = ''): string => `Bearer ${[e.error && `error="${e.error}"`, e.error && `error_description="${e.message.replace(/["\\]/g, '')}"`, `scope="${e.scope}"`, `resource_metadata="${s.config.origin}/.well-known/oauth-protected-resource${at}"`].filter(Boolean).join(', ')}`;
+export const challenge = (s: Services, e: NoAccess, at = ''): string => `Bearer ${[e.error && `error="${e.error}"`, e.error && `error_description="${e.message.replace(/["\\]/g, '')}"`, e.scope && `scope="${e.scope}"`, `resource_metadata="${s.config.origin}/.well-known/oauth-protected-resource${at}"`].filter(Boolean).join(', ')}`;
 
 const PREFIX = { personal: 'vsmods_pat_', oauth: 'vsmods_oat_', ci: 'vsmods_ci_' } as const, SHAPE = /^vsmods_(pat|oat|ci)_[\w-]{43}$/;
 export async function addToken(t: Db, o: { kind: Access['kind']; user: number; project: number | null; label: string; scopes: Scope[]; seconds: number; grant?: number; publisher?: number; resource?: string; built?: Built }): Promise<{ id: number; secret: string }> {

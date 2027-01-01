@@ -75,7 +75,7 @@ part('data', 'Data', html`<h3>Without an account</h3>${table(['Data', 'Purpose',
     ['Team of a mod: members, roles, invitations, offers of ownership', 'Working on a mod with others', CONTRACT, `Until the member leaves or the account is deleted. Unanswered or declined: ${days(KEEP.invitation)}`],
     ['Files uploaded and not published', 'Publishing', CONTRACT, days(KEEP.upload)],
     ['Mod DB account: username and profile, if you link one', 'Proving that it is yours, importing', CONTRACT, 'Until unlinked or the account is deleted'],
-    ['Which files were copied from the Mod DB', 'Importing', CONTRACT, days(KEEP.importList)],
+    ['Which files were imported from the Mod DB', 'Importing', CONTRACT, days(KEEP.importList)],
     ['Checksums of the usernames on the official Mod DB', 'Keeping each username for the person who has it there', INTEREST, 'For as long as vsmods runs'],
     ['Tokens you make: name, what they allow, hash of the token, time of the last use', 'Letting your own programs use your account', CONTRACT, `Until deleted, or ${days(30)} after they expire`],
     ['Apps you connect: name, address, what you allowed, hashes of their tokens, time of the last use', 'Letting an app or an assistant use your account', CONTRACT, `Until disconnected, or ${days(KEEP.app)} without use`],
@@ -89,7 +89,7 @@ part('public', 'Public data', html`<p>Username, name, avatar, About, website, mo
 part('recipients', 'Recipients', html`${table(['Recipient', 'Data', 'Place'], [
     [out('https://www.cloudflare.com/cloudflare-customer-dpa/', 'Cloudflare, Inc.'), 'Hosting, file storage, email delivery, request log: everything sent to and from the site, uploaded files, email addresses of those who are sent an email', 'Worldwide, company in the USA'],
     [out('https://planetscale.com/legal/data-processing-addendum', 'PlanetScale, Inc.'), 'Database, on Amazon Web Services: everything in the tables above except request logs and files', 'Dublin, Ireland, company in the USA'],
-    [out('https://mods.vintagestory.at', 'Official Mod DB'), 'Mod IDs that are not on vsmods, usernames chosen for an account, and the username of a Mod DB account you link, asked for by the vsmods server. A file that is only there is downloaded from there, so it gets the player’s IP address', 'Set by its operator'],
+    [out('https://mods.vintagestory.at', 'Official Mod DB'), 'Mod IDs that are not on vsmods, usernames chosen for an account, and the username of a Mod DB account you link, asked for by the vsmods server. A file that is only there, or that its author left there, is downloaded from there, so it gets the player’s IP address', 'Set by its operator'],
     [out('https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement', 'GitHub, Inc.'), 'If you publish from GitHub: the name of the repository’s owner, or the address of a release file, asked for by the vsmods server', 'USA']])}
 <p>Cloudflare and PlanetScale process the data for vsmods under a data processing agreement. Both agreements contain the EU standard contractual clauses and the UK addendum for transfers to the USA. Both companies state that they take part in the EU–US Data Privacy Framework and its UK extension.</p>${nz && html`<p>The operator reads the data from New Zealand, which has an EU ${out('https://eur-lex.europa.eu/eli/dec_impl/2013/65/oj', 'adequacy decision')}.</p>`}<p>Authorities get data where the law requires it. Data is not sold.</p>`),
 part('embeds', 'Content from other sites', html`${table(['Content', 'Requested', 'The other site gets'], [

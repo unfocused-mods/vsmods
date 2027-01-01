@@ -6,7 +6,7 @@ import { CODE, LICENCES, methodsFor, PROVIDERS, QUESTIONS, SEXUAL, SOURCES } fro
 import { Refused } from '../http.ts';
 import { hex, sha256, utf8 } from '../lib/bytes.ts';
 import { descriptionHtml, plainText } from '../lib/markdown.ts';
-import { formatVersion, parseVersion } from '../lib/version.ts';
+import { compareVersions, formatVersion, parseVersion } from '../lib/version.ts';
 import { isTheirs } from '../moddb.ts';
 import { TooLarge, type Db, type Services } from '../services.ts';
 import { readPicture, scanPackage, type PackageInfo } from './scan.ts';
@@ -192,17 +192,16 @@ export async function redeclare(t: Db, me: Me, project: number, releases: number
 }
 
 /** Without a declaration the version is held: it is stored, and nobody but its author can open it. */
-export async function addRelease(s: Services, db: Db, me: Me, project: number, u: Upload, games: string[], changelog: string, d: Declaration | null, visibility: string, at?: string, reason = ''): Promise<number> {
+export async function addRelease(s: Services, db: Db, me: Me, project: number, u: Upload, games: string[], changelog: string, d: Declaration | null, visibility: string, at?: string, reason = '', /** The address of the file, where it stays on the Mod DB. */ there = ''): Promise<number> {
   const programs = u.info.programs ?? []; if (d && programs.length && !reason) throw new Refused(NO_REASON);
-  const key = parseVersion(u.info.version)!, version = formatVersion(key), file = `files/${hex(u.sha256)}/${u.file_name}`;
-  const sign = new Uint8Array(await crypto.subtle.sign('Ed25519', s.config.signKey.secret, signedText(u.info.id, version, 'any', u.sha256)));
+  const key = parseVersion(u.info.version)!, version = formatVersion(key), sign = await signatureOf(s, u.info.id, version, u.sha256);
   const r = await db.one('insert into releases (project_id, identifier, version, version_key, changelog_md, compiled_code, published_by, programs, program_reason, published_via, built) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text::jsonb) on conflict do nothing returning release_id', [project, u.info.id, version, key, changelog.slice(0, 50_000), u.info.compiled, me.user_id, programs, programs.length ? reason : '', me.access?.kind === 'ci' ? 'oidc' : me.access ? 'token' : 'web', me.built ? JSON.stringify(me.built) : null]);
   if (!r) throw new Refused(`Version ${version} is already published. A published file never changes: raise the version in modinfo.json.`, 409);
   const id = r.release_id as number;
-  await db.one('insert into release_files (release_id, file_name, object_key, size_bytes, sha256, signature) values ($1, $2, $3, $4, $5, $6)', [id, u.file_name, file, u.size_bytes, u.sha256, sign]);
+  await db.one('insert into release_files (release_id, file_name, object_key, size_bytes, sha256, signature) values ($1, $2, $3, $4, $5, $6)', [id, u.file_name, there || placeOf(u), u.size_bytes, u.sha256, sign]);
   await db.one('insert into release_game_versions (release_id, game_version) select $1, unnest($2::text[])', [id, games]);
   if (u.info.spelled) await db.one('update mod_ids set spelled = nullif($2, $1) where identifier = $1', [u.info.id, u.info.spelled]);  // as the newest file writes it
-  await db.one('insert into release_dependencies (release_id, identifier, min_version, spelled) select $1, x, v, nullif(w, x) from unnest($2::text[], $3::text[], $4::text[]) as t(x, v, w) on conflict do nothing', [id, u.info.dependencies.map((x) => x.id), u.info.dependencies.map((x) => x.version), u.info.dependencies.map((x) => x.spelled ?? x.id)]);
+  await depend(db, id, u);
   await db.one("insert into scans (release_id, scanner, verdict) values ($1, 'package', 'pass')", [id]);
   if (d) { await declare(db, me, project, [id], d); await makePublic(db, [id], visibility); } else await db.one("update releases set state = 'held' where release_id = $1", [id]);
   if (at) { await db.one('update releases set public_at = $2 where release_id = $1', [id, at]); if (d) await keepDates(db, project); }
@@ -210,10 +209,29 @@ export async function addRelease(s: Services, db: Db, me: Me, project: number, u
   await db.one('delete from uploads where upload_id = $1', [u.upload_id]);
   return id;
 }
+const placeOf = (u: Upload): string => `files/${hex(u.sha256)}/${u.file_name}`;
+const signatureOf = async (s: Services, id: string, version: string, sha: Uint8Array): Promise<Uint8Array> => new Uint8Array(await crypto.subtle.sign('Ed25519', s.config.signKey.secret, signedText(id, version, 'any', sha)));
+const depend = (db: Db, release: number, u: Upload) => db.one('insert into release_dependencies (release_id, identifier, min_version, spelled) select $1, x, v, nullif(w, x) from unnest($2::text[], $3::text[], $4::text[]) as t(x, v, w) on conflict do nothing', [release, u.info.dependencies.map((x) => x.id), u.info.dependencies.map((x) => x.version), u.info.dependencies.map((x) => x.spelled ?? x.id)]);
+
+/** A version that came from the Mod DB gets its file from there again: to keep a copy here (`there` is empty), or because its author put another one in its place there.
+ *  Only a version whose file is there can get another one. One that is kept here never changes. */
+export async function changeFile(s: Services, t: Db, me: Me, project: number, release: number, u: Upload, there: string): Promise<void> {
+  const r = await t.one("select r.identifier, r.version, r.version_key, r.program_reason, r.state::text, f.sha256, f.object_key, p.source_access::text as source from releases r join release_files f on f.release_id = r.release_id and f.platform = 'any' join projects p using (project_id) where r.project_id = $1 and r.release_id = $2 for update of r", [project, release]);
+  if (!r || r.state === 'blocked') throw new Refused('This version is not here any more.', 404); const programs = u.info.programs ?? [];
+  if (hex(r.sha256) !== hex(u.sha256)) {
+    if (!/^https:/.test(r.object_key)) throw new Refused('The file there is another one. The copy on vsmods stays.', 409);
+    if (u.info.id !== r.identifier || compareVersions(parseVersion(u.info.version)!, r.version_key) !== 0) throw new Refused(`The file there is ${u.info.id} ${u.info.version} now.`, 409);
+    if (programs.length && !r.program_reason && r.state !== 'held') throw new Refused('The file there holds executable files now. Publish it as a new version.', 409);
+    if (u.info.compiled && r.source === 'in_package') throw new Refused('The file there holds compiled code now, so its source is Public or Closed.', 409);
+    await t.one("update releases set programs = $2, program_reason = case when $2::text[] = '{}' then '' else program_reason end, compiled_code = $3 where release_id = $1", [release, programs, u.info.compiled]); await t.one('delete from release_dependencies where release_id = $1', [release]); await depend(t, release, u);
+  }
+  await t.one("update release_files set file_name = $2, object_key = $3, size_bytes = $4, sha256 = $5, signature = $6 where release_id = $1 and platform = 'any'", [release, u.file_name, there || placeOf(u), u.size_bytes, u.sha256, await signatureOf(s, r.identifier, r.version, u.sha256)]);
+  await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, $4, 'release.file', 'release', $2, $3::text::jsonb)", [me.user_id, release, JSON.stringify({ sha256: hex(u.sha256), was: hex(r.sha256), ...(there ? { there } : {}) }), via(me)]);
+}
 const sentence = (t: string) => `${t[0]!.toUpperCase()}${t.slice(1)}.`;
 
 /** Puts the file at the address it keeps for ever. Before the release exists, so a public release always has its file. */
-export async function placeFile(s: Services, u: Upload): Promise<void> { await s.files.copy(u.object_key, `files/${hex(u.sha256)}/${u.file_name}`); }
+export async function placeFile(s: Services, u: Upload): Promise<void> { await s.files.copy(u.object_key, placeOf(u)); }
 
 /** Never the mod ID of another mod, here or on the official Mod DB: programs find mods by either. */
 export async function freeSlug(db: Db, name: string, id: string): Promise<string> {

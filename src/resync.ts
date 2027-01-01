@@ -1,5 +1,5 @@
 // A mod that is here already, read again on the official Mod DB: new versions, and what was changed there. What its author changed here stays.
-import type { Me } from './auth/session.ts';
+import { via, type Me } from './auth/session.ts';
 import { disclosureOf, type Disclosure } from './catalogue/project.ts';
 import { SIDES, title } from './catalogue/query.ts';
 import { Refused } from './http.ts';
@@ -50,7 +50,7 @@ function decide(there: string, here: string, was: string | undefined, wanted: bo
 export interface Differs { mark: string; there: string }
 const short = (k: string, v: unknown): string => (k === 'body' || k === 'log' ? '' : k === 'side' ? title(SIDES, String(v)) : Array.isArray(v) ? v.join(', ') : String(v ?? '')).slice(0, 300);
 
-export interface Report { added: string[]; changed: string[]; images: number; removed: number; problems: string[] }
+export interface Report { added: string[]; changed: string[]; images: number; removed: number; /** Those that went from there to here or the other way, or were replaced there. */ files?: number; problems: string[] }
 export interface SyncDetail { mod: TheirMod; take: string[]; report?: Report }
 
 /** In the order of the form, and then the versions. */
@@ -65,7 +65,7 @@ export function told(keys: string[]): string[] {
 async function compare(s: Services, job: number, project: number, user: number, page: TheirPage, wanted: string[]): Promise<Report> {
   const [report, ids] = await s.db.tx(async (t) => {
     await stillMay(t, { user_id: user }, project, ['owner']);
-    const p = (await t.one(`select name, summary, body, body_format, tags, side::text, category_id, licence_spdx, source_access::text, source_url, issues_url, wiki_url, website_url, donate_url, video_url, source_correction, moddb_seen as seen, created_at from projects where project_id = $1`, [project]))!;
+    const p = (await t.one(`select name, summary, body, body_format, tags, side::text, category_id, licence_spdx, source_access::text, source_url, issues_url, wiki_url, website_url, donate_url, video_url, source_correction, moddb_seen as seen, created_at, files_there from projects where project_id = $1`, [project]))!;
     const seen = p.seen as Seen | null, theirs = await valuesOf(t, page), fields = { ...seen?.fields }, differs: Record<string, Differs> = {}, changed: string[] = [], now: Values = { name: p.name, summary: p.summary, body: p.body, tags: p.tags, side: p.side, source_url: p.source_url, issues_url: p.issues_url, wiki_url: p.wiki_url, website_url: p.website_url, video_url: p.video_url };
     for (const [k] of FIELDS) {
       if (k === 'source_url' && (p.source_access !== 'public' || p.source_correction || !theirs[k]) || (['name', 'summary', 'body'].includes(k) && !theirs[k])) continue;
@@ -79,13 +79,20 @@ async function compare(s: Services, job: number, project: number, user: number, 
     }
 
     // Versions. One that was published here by itself has nothing to do with the one there, though they have the same number.
-    const here = new Map((await t.all(`select r.release_id, r.version, array_to_string(r.version_key, '.') as key, r.state::text, r.public_at, r.changelog_md as log, r.moddb_seen as seen, array(select g.game_version from release_game_versions g where g.release_id = r.release_id) as games,
+    const here = new Map((await t.all(`select r.release_id, r.version, array_to_string(r.version_key, '.') as key, r.state::text, r.public_at, r.changelog_md as log, r.moddb_seen as seen, (select f.object_key from release_files f where f.release_id = r.release_id and f.platform = 'any') as at, array(select g.game_version from release_game_versions g where g.release_id = r.release_id) as games,
       exists (select 1 from audit_log a where a.subject = 'release' and a.subject_id = r.release_id and a.action = 'release.edit') as edited from releases r where r.project_id = $1`, [project])).map((r) => [r.key as string, r]));
-    const replaced: string[] = [];
+    const replaced: string[] = [], moved: { release: number; r: TheirRelease }[] = [];
     for (const r of page.releases) {
       const h = here.get(parseVersion(r.version)?.join('.') ?? ''); if (!h || h.state === 'blocked' || r.problem === 'Listed twice' || (!h.seen && Math.abs(new Date(h.public_at ?? 0).getTime() - Date.parse(r.at)) > 1000)) continue;
       const was: Record<string, string> = { ...h.seen };
-      if (r.fileId) { if (was.file && was.file !== String(r.fileId)) replaced.push(`${h.version}: The file was replaced there`); was.file = String(r.fileId); }  // a version here keeps the file it came out with
+      // A version whose file is here keeps the one it came out with. One whose file is there has whatever is there now.
+      if (r.fileId) {
+        const same = was.file === String(r.fileId), there = /^https:/.test(h.at ?? ''), asked = was.asked === String(r.fileId);
+        // Never an address alone: the file is read again and compared, because the one there may have been replaced since. Once for each file, unless it comes back here.
+        if (there ? !p.files_there || (!same || h.at !== r.url) && !asked : p.files_there && !asked) { if (!r.problem) { moved.push({ release: Number(h.release_id), r }); if (p.files_there) was.asked = String(r.fileId); } }
+        else if (!there) { if (was.file && !same) replaced.push(`${h.version}: The file was replaced there`); was.file = String(r.fileId); }
+        if (!p.files_there) delete was.asked;
+      }
       for (const k of ['games', 'log'] as const) {
         if (k === 'games' && !r.games.length) continue;
         const key = `${k}:${h.version}`, there = await mark(k, r[k]), own = await mark(k, h[k]), what = decide(there, own, was[k] ?? (h.edited ? undefined : own), wanted.includes(key));
@@ -96,6 +103,7 @@ async function compare(s: Services, job: number, project: number, user: number, 
       await t.one('update releases set moddb_seen = $2::text::jsonb where release_id = $1', [h.release_id, JSON.stringify(was)]);
     }
     if (changed.some((k) => k.startsWith('games:'))) await settle(t, project);
+    const listed = new Set(page.releases.map((r) => parseVersion(r.version)?.join('.'))); for (const [k, h] of here) if (/^https:/.test(h.at ?? '') && !listed.has(k)) replaced.push(`${h.version}: The file is gone there, so it cannot be downloaded`);
     // Those that were there before and not chosen then are not brought in now.
     const rows = await t.all("select import_id, kind, url, state, detail ->> 'n' as n, detail ? 'declaration' as answered from imports where project_id = $1 and kind in ('file', 'image')", [project]), waiting = rows.filter((x) => x.state === 'waiting'), failed = new Map(rows.filter((x) => x.state === 'failed').map((x) => [x.url, x]));
     const before = new Set(seen?.versions), created = new Date(p.created_at).getTime(), onWay = (r: TheirRelease) => waiting.some((x) => x.url === r.url || Number(x.n) === r.n), isNew = (r: TheirRelease) => !here.has(parseVersion(r.version)?.join('.') ?? '') && !onWay(r) && (failed.has(r.url) || (seen ? !before.has(r.n) : Date.parse(r.at) > created));
@@ -115,10 +123,10 @@ async function compare(s: Services, job: number, project: number, user: number, 
     const shown = !theirsIsCard ? seen?.card ?? '' : hold ? seen?.card : (await t.one("select moddb_url as url from project_images where project_id = $1 and role = 'card'", [project]))?.url ?? undefined;
 
     // What failed before is tried again. What was answered for such a file stays with it.
-    const retry = fresh.flatMap((r) => { const x = failed.get(r.url); return x?.answered ? [Number(x.import_id)] : []; }), anew = fresh.filter((r) => !failed.get(r.url)?.answered), list = [...anew.map((r, i) => ({ position: i, ...waitingFor(page, r) })), ...images];
+    const retry = fresh.flatMap((r) => { const x = failed.get(r.url); return x?.answered ? [Number(x.import_id)] : []; }), anew = fresh.filter((r) => !failed.get(r.url)?.answered), files = moved.filter(({ r }) => !waiting.some((x) => x.url === r.url)).map(({ release, r }, i) => { const x = waitingFor(page, r); return { position: i, ...x, detail: { ...x.detail, again: release } }; }), list = [...anew.map((r, i) => ({ position: i, ...waitingFor(page, r) })), ...files, ...images];
     await t.one("delete from imports where project_id = $1 and kind in ('file', 'image') and state = 'failed' and import_id <> all ($2::bigint[])", [project, retry]); if (retry.length) await t.one("update imports set state = 'waiting', problem = '', tries = 0, started_at = null where import_id = any ($1::bigint[])", [retry]);
     const ids = [...retry, ...(list.length ? (await t.all(ROWS, [project, user, JSON.stringify(list)])).map((x) => Number(x.import_id)) : [])], coming = new Set(page.releases.filter((r) => onWay(r) || fresh.includes(r)).map((r) => r.n)), next: Seen = { fields, versions: usable(page).filter((n) => !coming.has(n)), images: page.images.filter((u) => known.has(u) && !waiting.some((x) => x.url === u)), card: shown };
-    const report: Report = { added: fresh.map((r) => formatVersion(parseVersion(r.version)!)), changed, images: images.length, removed: drop.length + (logo && card && gone.includes(card) ? 1 : 0), problems: [...replaced, ...problems.map((r) => `${r.version}: ${r.problem}`)].slice(0, 5) };
+    const report: Report = { added: fresh.map((r) => formatVersion(parseVersion(r.version)!)), changed, images: images.length, files: files.length, removed: drop.length + (logo && card && gone.includes(card) ? 1 : 0), problems: [...replaced, ...problems.map((r) => `${r.version}: ${r.problem}`)].slice(0, 5) };
     await t.one('update projects set moddb_seen = $2::text::jsonb, moddb_differs = $3::text::jsonb where project_id = $1', [project, JSON.stringify(next), JSON.stringify(differs)]);
     if (ids.length + changed.length + drop.length) await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', 'project.sync', 'project', $2, $3::text::jsonb)", [user, project, JSON.stringify({ moddb: page.id, versions: report.added, changed })]);
     await t.one("update imports set detail = detail || jsonb_build_object('report', $2::text::jsonb) where import_id = $1", [job, JSON.stringify(report)]);
@@ -134,18 +142,22 @@ export async function syncMod(s: Services, job: number, project: number, user: n
 }
 
 /** Writes down which mods are to be read again: one, or all that are here. Says how many. */
-export async function startSync(s: Services, me: Me, only?: number, take: string[] = []): Promise<number> {
+export async function startSync(s: Services, me: Me, only?: number, take: string[] = [], /** Where the files of this one are from now on. */ there?: boolean): Promise<number> {
   const linked = await linkedTo(s, me.user_id), l = linked?.number ? await modsOf(s, linked.number, true) : linked ? null : []; if (!l) throw new Refused('The Mod DB did not answer. Try again later.', 409);
   const byId = new Map(l.map((m) => [m.id, m])), here = await s.db.all("select project_id, official_id, official_page, name from projects where owner_id = $1 and status <> 'draft' and official_id = any ($2::int[]) and ($3::bigint is null or project_id = $3::bigint) order by lower(name)", [me.user_id, [...byId.keys()], only ?? null]);
   if (!here.length) throw new Refused(only ? 'This is not one of your mods on the Mod DB.' : 'None of your mods here are from the Mod DB.', only ? 403 : 409);
   const rows = here.map((p) => ({ project: p.project_id, url: `${s.config.official}/show/mod/${p.official_page}`, detail: { mod: byId.get(Number(p.official_id))!, take } satisfies SyncDetail })), recent = "i.state = 'waiting' and coalesce(i.started_at, i.created_at) > now() - interval '10 minutes'";
-  const ids = (await s.db.tx(async (t) => {
+  let moves = false; const ids = (await s.db.tx(async (t) => {
     // People first and then the mods, as everywhere (holdMod).
     await t.one('select 1 from users where user_id = $1 for key share', [me.user_id]); const still = new Set((await t.all('select project_id from projects where project_id = any ($1::bigint[]) and owner_id = $2 order by project_id for key share', [rows.map((r) => r.project), me.user_id])).map((x) => Number(x.project_id)));
+    if (there !== undefined && only) {
+      moves = !!await t.one('select 1 from projects where project_id = $1 and files_there <> $2', [only, there]); const busy = moves && await t.one(`select 1 from imports i where i.project_id = $1 and i.kind = 'sync' and ${recent}`, [only]);
+      if (moves && !busy && still.has(only)) { await t.one('update projects set files_there = $2 where project_id = $1', [only, there]); await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, $4, 'project.files', 'project', $2, $3::text::jsonb)", [me.user_id, only, JSON.stringify({ there }), via(me)]); }
+    }
     return t.all(`with l as (select * from jsonb_to_recordset($2::text::jsonb) as x(project bigint, url text, detail jsonb)), old as (delete from imports i using l where i.project_id = l.project and i.kind in ('sync', 'comments') and not (i.kind = 'sync' and ${recent}))
     insert into imports (project_id, user_id, kind, position, url, file_name, detail) select l.project, $1, 'sync', 0, l.url, 'Details, comments and download counts', l.detail from l where not exists (select 1 from imports i where i.project_id = l.project and i.kind = 'sync' and ${recent}) returning import_id`, [me.user_id, JSON.stringify(rows.filter((r) => still.has(Number(r.project))))]);
   })).map((x) => Number(x.import_id));
-  if (!ids.length && take.length) throw new Refused('This mod is being synced. Try again when that is done.', 409);
+  if (!ids.length && (take.length || moves)) throw new Refused('This mod is being synced. Try again when that is done.', 409);
   if (ids.length) await s.copyLater(ids); return ids.length;
 }
 

@@ -6,7 +6,7 @@ A mod database for Vintage Story: [vsmods.download](https://vsmods.download). No
 - AI usage, source, licence and sexual content are declared for every release, and can be changed later. People choose what to show, warn about or hide.
 - Two-factor authentication is required to publish. Every file is opened and checked: that it is a sound zip, its `modinfo.json`, and which compiled code and executable files it holds. The code is not analysed, and there is no virus scan. Each file is signed.
 - A mod with executable files is labelled. Its author has to say why it needs them before it can be published.
-- Imports mods from the official Mod DB, for whoever proves that they own them there. Many can be imported at once. Each stays private until its author fills in its required fields. Usernames in use there are kept for the people who have them.
+- Imports mods from the official Mod DB, for whoever proves that they own them there. Many can be imported at once. Each stays private until its author fills in its required fields. Their files are copied, or stay there and downloads are passed on. Usernames in use there are kept for the people who have them.
 - An API and an MCP server for everything from searching to publishing, described at `/api`. Scripts use a token, apps and assistants connect with OAuth, and a GitHub workflow publishes with no stored secret.
 
 TypeScript, Postgres and server-rendered HTML. No build step. It runs on Cloudflare Workers, or as a plain Node server.

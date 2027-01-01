@@ -7,7 +7,7 @@ import { hex, utf8 } from './lib/bytes.ts';
 import { plainText, toMarkdown } from './lib/markdown.ts';
 import { recount } from './catalogue/project.ts';
 import { parseVersion } from './lib/version.ts';
-import { addPicture, addRelease, columns, freeSlug, newProject, placeFile, receivePackage, type Declaration, type Details } from './publish/publish.ts';
+import { addPicture, addRelease, changeFile, columns, freeSlug, newProject, placeFile, receivePackage, type Declaration, type Details } from './publish/publish.ts';
 import { announceNow } from './notify.ts';
 import { arrived, releaseSeen, seenOf, syncMod, takesOver, type SyncDetail } from './resync.ts';
 import type { Db, Services } from './services.ts';
@@ -122,7 +122,7 @@ export async function readMod(s: Services, mine: TheirMod): Promise<TheirPage> {
 }
 
 // ---- copying
-interface FileDetail { /** Its number there. */ n?: number; id: string; version?: string; fileId?: number; official: number; games: string[]; log: string; at: string; downloads?: number; visibility?: string; declaration?: Declaration; reason?: string }
+interface FileDetail { /** Its number there. */ n?: number; id: string; version?: string; fileId?: number; official: number; games: string[]; log: string; at: string; downloads?: number; visibility?: string; declaration?: Declaration; reason?: string; /** The version here whose file this is. */ again?: number }
 export const waitingFor = (mod: TheirPage, r: TheirRelease) => ({ kind: 'file', url: r.url, file: r.file, detail: { n: r.n, id: r.id, version: r.version, official: mod.id, fileId: r.fileId, games: r.games, log: r.log, at: r.at, downloads: r.downloads } satisfies FileDetail });
 export const imagesOf = (mod: TheirPage): { kind: string; position: number; url: string; file: string; detail: object }[] => mod.images.map((url, i) => ({ kind: 'image', position: i, url, file: nameIn(url), detail: i ? {} : { card: true, ...(mod.apart ? { hidden: true } : {}) } }));
 const nameIn = (url: string): string => { const n = new URL(url).pathname.split('/').pop()!; try { return sound(decodeURIComponent(n)); } catch { return n; } };
@@ -142,12 +142,12 @@ export async function detailsOf(db: Db, m: TheirPage): Promise<Details> {
 const shortName = (m: { name: string; id: number }) => { const n = cut(m.name.trim(), 80).trim(); return n.length < 2 ? `Mod ${m.id}` : n; }, shortSummary = (m: { summary: string }) => cut(m.summary.replace(/\s+/g, ' ').trim(), 160).trim();
 
 /** Writes down what is to be copied. A new mod is a draft, and versions of one that is here already are held, until its author has answered. */
-export async function startImport(s: Services, me: Me, mod: TheirPage, picked: TheirRelease[]): Promise<string> {
+export async function startImport(s: Services, me: Me, mod: TheirPage, picked: TheirRelease[], there = false): Promise<string> {
   const details = await detailsOf(s.db, mod), { slug, ids } = await s.db.tx(async (t) => {
     const had = await t.one('select project_id, slug::text, owner_id from projects where official_id = $1', [mod.id]);
     if (had && Number(had.owner_id) !== me.user_id) throw new Refused(`${mod.name} is already here.`, 409); if (had) await stillMay(t, me, had.project_id, ['owner']); else await stillThere(t, me);
     const slug = had ? had.slug as string : await freeSlug(t, details.name, picked[0]!.id || 'mod'), project = had ? had.project_id as number : await newProject(t, me, details, mod.side, slug, { id: mod.id, page: mod.page });
-    if (!had) await t.one('update projects set moddb_seen = $2::text::jsonb where project_id = $1', [project, JSON.stringify(await seenOf(t, mod, picked.map((r) => r.n)))]);
+    if (!had) await t.one('update projects set moddb_seen = $2::text::jsonb, files_there = $3 where project_id = $1', [project, JSON.stringify(await seenOf(t, mod, picked.map((r) => r.n))), there]);
     const rows = [...picked.map((r, i) => ({ position: i, ...waitingFor(mod, r) })), ...(had ? [] : imagesOf(mod)), talkAbout(s, mod)];
     await t.one("delete from imports where project_id = $1 and kind = 'comments'", [project]);
     await t.one("delete from imports where project_id = $1 and kind = 'file' and state = 'failed' and file_name = any ($2::text[])", [project, picked.map((r) => r.file)]);
@@ -159,13 +159,13 @@ export async function startImport(s: Services, me: Me, mod: TheirPage, picked: T
 }
 
 /** Many at once. Each becomes a draft, and its page is read in the background. Those that are here already are left alone. */
-export async function startMany(s: Services, me: Me, mods: TheirMod[]): Promise<number> {
+export async function startMany(s: Services, me: Me, mods: TheirMod[], there = false): Promise<number> {
   const ids: number[] = [];
   try {
     for (const m of mods) await s.db.tx(async (t) => {
       await stillThere(t, me);
       if (await t.one('select 1 from projects where official_id = $1', [m.id])) return;
-      const name = shortName(m), slug = await freeSlug(t, name, m.ids[0] || 'mod'), project = await newProject(t, me, { name, summary: shortSummary(m), category: null, source: null, sourceUrl: null, licence: null, tags: [], body: '', format: 'html', links: { issues_url: null, wiki_url: null, website_url: null, donate_url: null, video_url: null } }, null, slug, { id: m.id, page: m.asset });
+      const name = shortName(m), slug = await freeSlug(t, name, m.ids[0] || 'mod'), project = await newProject(t, me, { name, summary: shortSummary(m), category: null, source: null, sourceUrl: null, licence: null, tags: [], body: '', format: 'html', links: { issues_url: null, wiki_url: null, website_url: null, donate_url: null, video_url: null } }, null, slug, { id: m.id, page: m.asset }); if (there) await t.one('update projects set files_there = true where project_id = $1', [project]);
       ids.push(Number((await t.one("insert into imports (project_id, user_id, kind, position, url, file_name, detail) values ($1, $2, 'mod', 0, $3, $4, $5::text::jsonb) returning import_id", [project, me.user_id, `${s.config.official}/show/mod/${m.asset}`, name, JSON.stringify(m)]))!.import_id));
       await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', 'project.import', 'project', $2, $3::text::jsonb)", [me.user_id, project, JSON.stringify({ moddb: m.id })]);
     });
@@ -189,7 +189,7 @@ async function copyPage(s: Services, project: number, user: number, m: TheirMod)
 export interface Unfinished { id: number; slug: string; name: string; status: string; held: number; compiled: boolean; programs: string[]; files: number; done: number; failed: number; coming: number; reading: boolean; unread: string | null }
 export const unfinishedOf = (db: Db, user: number): Promise<Unfinished[]> => db.all<Unfinished>(`select p.project_id as id, p.slug::text, p.name, p.status::text, r.held, r.compiled, array(select distinct f from releases x, unnest(x.programs) as f where x.project_id = p.project_id and x.state = 'held' order by f) as programs, i.files, i.done, i.failed, i.coming, i.reading, i.unread
   from projects p, lateral (select count(*)::int as held, coalesce(bool_or(compiled_code is distinct from false), false) as compiled from releases where project_id = p.project_id and state = 'held') r,
-    lateral (select count(*) filter (where kind in ('file', 'image'))::int as files, count(*) filter (where kind in ('file', 'image') and state = 'done')::int as done, count(*) filter (where kind in ('file', 'image') and state = 'failed')::int as failed, count(*) filter (where kind = 'file' and state = 'waiting' and not detail ? 'declaration')::int as coming,
+    lateral (select count(*) filter (where kind in ('file', 'image'))::int as files, count(*) filter (where kind in ('file', 'image') and state = 'done')::int as done, count(*) filter (where kind in ('file', 'image') and state = 'failed')::int as failed, count(*) filter (where kind = 'file' and state = 'waiting' and not detail ?| array['declaration', 'again'])::int as coming,
       coalesce(bool_or(kind = 'mod' and state = 'waiting'), false) as reading, max(problem) filter (where kind = 'mod' and state = 'failed') as unread, coalesce(bool_or(kind = 'file' and state <> 'done' and detail ? 'declaration'), false) as answered from imports where project_id = p.project_id) i
   where p.owner_id = $1 and ((p.status = 'draft' and not i.answered) or r.held > 0 or i.coming > 0) order by lower(p.name), p.project_id`, [user]);
 
@@ -219,7 +219,7 @@ export async function copyOne(s: Services, id: number): Promise<void> {
       await stillMay(t, j as { user_id: number }, j.project_id); if (!await t.one('select 1 from imports where import_id = $1', [id])) throw new Refused('This import was removed.');
       await arrived(t, j.project_id, 'images', j.url); return !!j.detail.card && takesOver(t, j.project_id, j.url, j.detail.drop);
     } });
-    else await copyFile(s, id, j.project_id, j.user_id, j.file_name, r.body, size);
+    else await copyFile(s, id, j.project_id, j.user_id, j.file_name, j.url, r.body, size);
     await s.db.one("update imports set state = 'done', detail = '{}' where import_id = $1", [id]);
   } catch (e) {
     const last = e instanceof Refused || j.tries >= TRIES; if (!(e instanceof Refused)) console.error('import', id, e);
@@ -227,20 +227,22 @@ export async function copyOne(s: Services, id: number): Promise<void> {
     if (!last) throw e;
   }
 }
-async function copyFile(s: Services, job: number, project: number, user: number, name: string, body: ReadableStream<Uint8Array>, size: number | undefined): Promise<void> {
-  const me = { user_id: user } as Me, u = await receivePackage(s, me, name, body, size);
+async function copyFile(s: Services, job: number, project: number, user: number, name: string, url: string, body: ReadableStream<Uint8Array>, size: number | undefined): Promise<void> {
+  const me = { user_id: user } as Me, stays = async (db: Db): Promise<boolean> => !!(await db.one('select files_there from projects where project_id = $1', [project]))?.files_there, there = await stays(s.db), u = await receivePackage(s, me, name, body, size);
   try {
-    await placeFile(s, u);
+    if (!there) await placeFile(s, u);
     await s.db.tx(async (t) => {
       await stillMay(t, me, project);  // the files of one mod go in one after another
       const d = (await t.one('select detail from imports where import_id = $1', [job]))?.detail as FileDetail | undefined; if (!d) throw new Refused('This import was removed.');  // read only now: the author may have answered while the file came in
+      if (await stays(t) !== there) throw new Error('Where the files go was changed meanwhile.');
+      if (d.again) { await changeFile(s, t, me, project, d.again, u, there ? url : ''); await t.one("update releases set moddb_seen = coalesce(moddb_seen, '{}') || jsonb_build_object('file', $2::text) where release_id = $1", [d.again, String(d.fileId)]); if (d.n) await arrived(t, project, 'versions', d.n); return; }
       const held = await t.one('select state::text, project_id, official_id from mod_ids where identifier = $1', [u.info.id]);
       if (Number(held?.project_id) !== project) {
         if (held ? held.state !== 'reserved' || held.project_id || (held.official_id !== null && held.official_id !== d.official) : u.info.id !== d.id) throw new Refused(`The mod ID ${u.info.id} belongs to another mod.`, 409);
         await t.one("insert into mod_ids (identifier, state, project_id, official_id, claimed_at, spelled) values ($1, 'claimed', $2, $3, now(), nullif($4, $1)) on conflict (identifier) do update set state = 'claimed', project_id = excluded.project_id, claimed_at = now(), spelled = excluded.spelled", [u.info.id, project, d.official, u.info.spelled ?? u.info.id]);
       }
       const asks = u.info.programs.length > 0 && !d.reason;  // nobody has said yet why it holds executable files
-      const release = await addRelease(s, t, me, project, u, d.games, d.log, asks ? null : d.declaration ?? null, d.visibility ?? 'private', d.at, d.reason ?? '');
+      const release = await addRelease(s, t, me, project, u, d.games, d.log, asks ? null : d.declaration ?? null, d.visibility ?? 'private', d.at, d.reason ?? '', there ? url : '');
       await t.one('update releases set moddb_seen = $2::text::jsonb where release_id = $1', [release, JSON.stringify(await releaseSeen(d))]); if (d.n) await arrived(t, project, 'versions', d.n);
       if (d.downloads) await t.one('update releases set downloads = downloads + $2, moddb_downloads = $2 where release_id = $1', [release, d.downloads]);
     });
@@ -273,8 +275,11 @@ export async function copyTalk(s: Services, project: number, d: TalkDetail): Pro
       on conflict (moddb_id) do update set body_md = excluded.body_md, moddb_name = excluded.moddb_name where comments.project_id = excluded.project_id and comments.hidden_at is null and comments.edited_at is null`, [project, JSON.stringify(rows.filter((x) => !!x.root === reply))]);
     await t.one('update comments set hidden_at = now() where project_id = $1 and moddb_id is not null and hidden_at is null and moddb_id <> all ($2::int[])', [project, (l.comments as any[]).map((x) => Number(x?.commentid)).filter(Number.isSafeInteger)]);
     await recount(t, project);
-    await t.one('update projects set downloads = downloads - moddb_downloads + $2, moddb_downloads = $2, moddb_read_at = now() where project_id = $1', [project, counts!.all]);
-    await t.one("update releases r set downloads = r.downloads - r.moddb_downloads + x.n, moddb_downloads = x.n from unnest($2::text[], $3::int[]) as x(k, n) where r.project_id = $1 and array_to_string(r.version_key, '.') = x.k", [project, counts!.each.map((x) => x[0]), counts!.each.map((x) => x[1])]);
+    // A download that was passed on is in the count there too.
+    const each = [project, counts!.each.map((x) => x[0]), counts!.each.map((x) => x[1])], THERE = "exists (select 1 from release_files f where f.release_id = r.release_id and f.object_key ~ '^https:')", LISTED = "from unnest($2::text[], $3::int[]) as x(k, n) where r.project_id = $1 and array_to_string(r.version_key, '.') = x.k";
+    const twice = (await t.one(`select coalesce(sum(r.downloads - r.moddb_downloads), 0)::int as n from releases r, unnest($2::text[], $3::int[]) as x(k, n) where r.project_id = $1 and array_to_string(r.version_key, '.') = x.k and ${THERE}`, each))!.n as number;
+    await t.one('update projects set downloads = downloads - moddb_downloads - $3::int + $2, moddb_downloads = $2, moddb_read_at = now() where project_id = $1', [project, counts!.all, twice]);
+    await t.one(`update releases r set downloads = case when ${THERE} then 0 else r.downloads - r.moddb_downloads end + x.n, moddb_downloads = x.n ${LISTED}`, each);
   });
 }
 /** Once more, for what failed. */
