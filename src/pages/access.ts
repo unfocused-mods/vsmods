@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { appsOf, changeable, LASTS, newToken, removeApp, removeToken, SCOPES, scopeName, tokensOf } from '../auth/access.ts';
 import { addPublisher, audience, publishersOf, removePublisher } from '../auth/github.ts';
 import { isStrong } from '../auth/session.ts';
+import { releasesOf } from '../catalogue/project.ts';
 import { confirmed, limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { tell } from '../lib/tell.ts';
 import { mine, needsKey } from './forms.ts';
@@ -18,7 +19,7 @@ const id = async (c: Ctx): Promise<number> => { const n = Number((await c.req.fo
 async function show(c: Ctx, made?: { secret: string; label: string }): Promise<Response> {
   const me = signedIn(c), { db } = c.get('s'), [v, tokens, apps, mods] = await Promise.all([viewOf(c), tokensOf(db, me.user_id), appsOf(db, me.user_id), changeable(db, me.user_id)]);
   const r = await page(c, { v, title: 'Tokens and apps', index: false, side: accountNav(c, v), main: html`${titled('Tokens and apps', html`<a class="btn" href="/api#access">API</a>`)}
-${made && html`<section class="ask"><h2>${made.label}</h2><p>Copy it now. It is not shown again.</p><pre>${made.secret}</pre></section>`}
+${made && html`<section class="ask"><h2>${made.label}</h2><p>Copy it now. It is not shown again.</p><pre class="whole">${made.secret}</pre></section>`}
 ${section('Apps', apps.length ? things(apps.map((a) => ({ title: a.name, note: html`${a.host && `${a.host}. `}${can(a.scopes, a.mod)} Connected ${ago(a.created_at).toLowerCase()}. ${used(a.used_at)}`, action: remove('/account/access/app/remove', a.id, 'Disconnect') }))) : html`<p>None.</p>`, 'Assistants and programs that you let into your account.')}
 ${section('Tokens', tokens.length ? things(tokens.map((t) => ({ title: t.label, note: html`${can(t.scopes, t.mod)} ${t.over ? html`<span class="hl">Expired ${day(t.expires_at)}.</span>` : `Expires ${day(t.expires_at)}. ${used(t.last_used_at)}`}`, action: remove('/account/access/remove', t.id, 'Delete') }))) : html`<p>None.</p>`, 'For your own scripts. Whoever has one can do what it allows.')}
 ${section('New token', isStrong(me, 5) ? html`<form class="decide" method="post" action="/account/access"><label class="field"><span>Name</span><input name="label" required maxlength="60" autocomplete="off"></label><div class="ticks">${SCOPES.map(([k, t, about]) => html`<label class="tick"><input type="checkbox" name="scope" value="${k}"><span>${t}<em>${about}</em></span></label>`)}</div>
@@ -34,7 +35,7 @@ access.post('/account/access/remove', async (c) => { const me = signedIn(c); awa
 access.post('/account/access/app/remove', async (c) => { const me = signedIn(c); await removeApp(c.get('s').db, me, await id(c)); return c.redirect('/account/access', 303); });
 
 // ---- publishing from GitHub
-const workflow = (c: Ctx, mod: string): string => { const at = c.get('s').config.origin; return `# .github/workflows/release.yml
+const workflow = (c: Ctx, mod: string, game: string): string => { const at = c.get('s').config.origin; return `# .github/workflows/release.yml
 on:
   release:
     types: [published]
@@ -51,21 +52,28 @@ jobs:
         env:
           SITE: ${at}
           MOD: ${mod}
+          GAMES: '["${game}"]'
           NOTES: \${{ github.event.release.body }}
         run: |
-          id=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=${audience(c.get('s'))}" | jq -r .value)
-          token=$(jq -n --arg id "$id" --arg mod "$MOD" '{id_token: $id, mod: $mod}' | curl -sSf --json @- "$SITE/api/v1/ci-token" | jq -r .token)
-          upload=$(curl -sSf -X POST -T mod.zip -H "Authorization: Bearer $token" "$SITE/api/v1/uploads?name=mod.zip" | jq -r .upload)
-          jq -n --arg upload "$upload" --arg notes "$NOTES" '{upload: $upload, game_versions: ["1.22.8"], changelog: $notes, disclosure_same_as: "latest"}' |
-            curl -sS --fail-with-body --json @- -H "Authorization: Bearer $token" "$SITE/api/v1/mods/$MOD/versions"
+          call() { curl -sS --fail-with-body -o answer.json "$@" || { cat answer.json; exit 1; }; }
+          call -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \\
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=${audience(c.get('s'))}"
+          jq --arg mod "$MOD" '{id_token: .value, mod: $mod}' answer.json > ask.json
+          call --json @ask.json "$SITE/api/v1/ci-token"
+          token=$(jq -r .token answer.json)
+          call -X POST -T mod.zip -H "Authorization: Bearer $token" "$SITE/api/v1/uploads?name=$MOD.zip"
+          jq --arg notes "$NOTES" --argjson games "$GAMES" \\
+            '{upload, game_versions: $games, changelog: $notes, disclosure_same_as: "latest"}' \\
+            answer.json > ask.json
+          call --json @ask.json -H "Authorization: Bearer $token" "$SITE/api/v1/mods/$MOD/versions"
 `; };
 access.get('/account/mods/:slug/github', async (c) => {
   if (!c.get('me')) return c.redirect(`/sign-in?next=${encodeURIComponent(c.req.path)}`);
-  const p = await mine(c), here = `/account/mods/${p.slug}/github`; if (p.status === 'draft') return c.redirect(`/account/mods/${p.slug}/finish`); const [v, l] = await Promise.all([viewOf(c), publishersOf(c.get('s').db, p.id)]), repo = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(p.source_url ?? '')?.[1] ?? '';
+  const p = await mine(c), here = `/account/mods/${p.slug}/github`; if (p.status === 'draft') return c.redirect(`/account/mods/${p.slug}/finish`); const { db } = c.get('s'), [v, l, all] = await Promise.all([viewOf(c), publishersOf(db, p.id), releasesOf(db, p.id)]), games = all[0]?.games ?? [], repo = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(p.source_url ?? '')?.[1] ?? '';
   return page(c, { v, title: `Publish ${p.name} from GitHub`, index: false, side: accountNav(c, v), main: html`<p class="crumb">${link(`/account/mods/${p.slug}`, p.name)}</p>${titled('Publish from GitHub')}
 ${section('Workflows', l.length ? things(l.map((x) => ({ title: x.repository, note: `${x.workflow}${x.environment && `, environment ${x.environment}`}. Publishes as ${x.by}. ${used(x.used_at)}`, action: remove(`${here}/remove`, x.id, 'Remove') }))) : html`<p>None.</p>`, 'These can publish versions of this mod. No token is stored on GitHub.')}
 ${section('Add', isStrong(c.get('me'), 5) ? html`<form class="decide" method="post"><label class="field"><span>Repository</span><input name="repository" required maxlength="200" placeholder="owner/name" value="${repo}" autocomplete="off" spellcheck="false"></label><label class="field"><span>Workflow file</span><input name="workflow" required maxlength="100" placeholder="release.yml" autocomplete="off" spellcheck="false"></label><label class="field"><span>Environment (optional)</span><input name="environment" maxlength="255" autocomplete="off" spellcheck="false"></label><p class="act"><button class="btn go">Add</button></p></form>` : html`<p><a class="btn" href="${needsKey(c)}">Add workflow</a></p>`, 'Anyone who can change the workflow can publish.')}
-${section('Example', html`<div class="scroll"><pre><code>${workflow(c, p.ids[0] ?? p.slug)}</code></pre></div>`, html`The answers about AI usage and sexual content are those of the latest version, or stated in full: ${link('/api#disclosure', 'API')}.`)}` });
+${section('Example', html`<div class="scroll"><pre><code>${workflow(c, p.ids[0] ?? p.slug, games.at(-1) ?? '1.22.0')}</code></pre></div>`, html`The answers about AI usage and sexual content are those of the latest version, or stated in full: ${link('/api#disclosure', 'API')}.`)}` });
 });
 access.post('/account/mods/:slug/github', async (c) => { const me = confirmed(c, 15), f = await c.req.formData(), p = await mine(c); await limit(c, 'publisher', 30, 3600); if (p.status === 'draft') throw new Refused(`Finish ${p.name} first.`, 409); await addPublisher(c.get('s'), me, p, f); return c.redirect(`/account/mods/${p.slug}/github`, 303); });
 access.post('/account/mods/:slug/github/remove', async (c) => { const me = signedIn(c), n = await id(c), p = await mine(c); await removePublisher(c.get('s'), me, p, n); return c.redirect(`/account/mods/${p.slug}/github`, 303); });
