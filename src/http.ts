@@ -4,7 +4,7 @@ import { getCookie, setCookie } from 'hono/cookie';
 import { prefsFromCookie, type Prefs } from './prefs.ts';
 import type { Services } from './services.ts';
 import { findReader, isStrong, type Me } from './auth/session.ts';
-import { hex, sha256, utf8 } from './lib/bytes.ts';
+import { hex, utf8 } from './lib/bytes.ts';
 
 export type App = { Bindings: { ip?: string; s?: Services }; Variables: { s: Services; me: Me | null; prefs: Prefs; following: Set<number>; muted: Set<number> } };
 export type Ctx = Context<App>;
@@ -37,20 +37,12 @@ export const headers: MiddlewareHandler<App> = async (c, next) => {
   if (c.get('s').config.origin.startsWith('https:')) h.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
 };
 
-// What the game and other programs read stays open on a test site: they cannot type a password, and it is only test data.
-const OPEN = /^\/(api\/|mcp$|download\/|files\/|images\/|\.well-known\/|oauth\/(token|register|revoke)$)/;
-/** Keeps a test site to those who have its password. The browser asks for it; any name will do. */
+/** Anybody can open a test site. Search engines are told to leave it out. */
 export const testSite: MiddlewareHandler<App> = async (c, next) => {
-  const t = c.get('s').config.test;
-  if (!t) return next();
+  if (!c.get('s').config.test) return next();
   c.header('x-robots-tag', 'noindex, nofollow');
   if (c.req.path === '/robots.txt') return c.text('User-agent: *\nDisallow: /\n');
-  if (OPEN.test(c.req.path) && c.req.path !== '/api/') return next();
-  const given = /^Basic ([A-Za-z0-9+/=]+)$/.exec(c.req.header('authorization') ?? '')?.[1], text = given ? new TextDecoder().decode(Uint8Array.from(atob(given), (x) => x.charCodeAt(0))) : '';
-  const hash = await sha256(text.slice(text.indexOf(':') + 1)), same = hash.reduce((d, x, i) => d | (x ^ t.password[i]!), 0) === 0;
-  if (given && same) return next();
-  if (given) await limit(c, 'test', 30, 600);
-  return c.text('Test site. Password required.', 401, { 'www-authenticate': 'Basic realm="vsmods test", charset="UTF-8"' });
+  return next();
 };
 
 /** A change has to come from a page of this site: the browser says which site it is on, and cannot be made to lie. */

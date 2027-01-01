@@ -41,7 +41,7 @@ export async function addToken(t: Db, o: { kind: Access['kind']; user: number; p
 /** Whose token came with the request, if one did. It never carries the powers of a moderator, and never counts as a confirmation with a passkey.
  *  `at`: the address asked. A token that an app got for another one does not work here. */
 export async function bearer(c: Ctx, at: string): Promise<Me | null> {
-  const h = c.req.header('authorization'); if (!h || !/^Bearer\b/i.test(h)) return null;  // a browser sends the password of the test site everywhere on it
+  const h = c.req.header('authorization'); if (!h || !/^Bearer\b/i.test(h)) return null;  // another kind is not a token of ours, and not a wrong one
   const s = c.get('s'), given = h.slice(6).trim();
   const r = SHAPE.test(given) && await s.db.one(`select t.token_id, t.kind, t.scopes, t.project_id, t.resource, t.built, t.expires_at, t.grant_id, coalesce(t.last_used_at, 'epoch') < now() - interval '5 minutes' as stale, u.user_id, u.handle::text, u.display_name, u.avatar
     from api_tokens t join users u using (user_id) where t.token_hash = $1 and t.expires_at > now() and u.deleted_at is null`, [await sha256(given)]);
