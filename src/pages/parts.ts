@@ -30,7 +30,7 @@ export const day = (at: Date | string): string => new Date(at).toLocaleDateStrin
 export const bytes = (n: number): string => (n < 1024 ** 2 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
 
 /** A page's name, with what can be done there at the other end of the line. */
-export const titled = (t: string, actions: Part = ''): Html => html`<div class="title"><h1 class="${t.length > 26 ? 'long' : ''}">${t}</h1>${actions && html`<p>${actions}</p>`}</div>`;
+export const titled = (t: string, actions: Part = ''): Html => html`<div class="title"><h1 class="${t.length > 26 ? 'long' : ''}">${t}</h1>${actions && html`<div>${actions}</div>`}</div>`;
 
 /** A drawing, or its first letter where there are no drawings. */
 export const art = (v: View, name: string, letter = name, lazy = true): Html => v.art.has(name) ? html`<img src="/art/${name}.png" alt="" ${lazy ? raw('loading="lazy"') : ''}>` : html`<b class="letter" aria-hidden="true">${([...letter][0] ?? '?').toUpperCase()}</b>`;

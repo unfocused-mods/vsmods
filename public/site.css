@@ -26,7 +26,7 @@ i.n{font-style:normal;padding:0 7px;font-size:13px;line-height:19px;margin-left:
 h1{--p:4;margin:0 0 12px}h1.long{--p:3}@container main (max-width:900px){h1{--p:3}h1.long{--p:2}}
 h2{margin:0}
 .quiet{font-size:16px;color:var(--soft);margin:18px 0}.intro{font-size:17px;line-height:1.45;max-width:44em;margin:0 0 18px}.crumb{margin:0 0 8px}
-.title{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 24px;margin:0 0 14px}.title h1{margin:0}.title>p{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 3px}
+.title{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 24px;margin:0 0 14px}.title h1{margin:0}.title>div{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 3px}
 .empty{border-top:4px solid var(--k);padding-top:18px;font-size:17px;line-height:1.45}.empty p{margin:0 0 16px;max-width:44em}
 
 /* the frame */
