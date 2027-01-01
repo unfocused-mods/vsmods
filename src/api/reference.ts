@@ -21,7 +21,7 @@ const SEARCH: Param[] = [
 ];
 export const ENDPOINTS: Endpoint[] = [
   { path: '/api/v1/mods', about: 'Search mods.', params: SEARCH, example: '/api/v1/mods?q=lantern&v=1.22&limit=2', errors: '400 for an unknown parameter or an invalid value.' },
-  { path: '/api/v1/mods/{id}', about: 'One mod, with its description, AI disclosure, executable files and latest version.', params: [ID, { name: 'v', type: 'text', about: 'Game version line for latest, for example 1.22.' }], example: '/api/v1/mods/{mod}', errors: '404 if there is no such mod.' },
+  { path: '/api/v1/mods/{id}', about: 'One mod, with its description, team, AI disclosure, executable files and latest version.', params: [ID, { name: 'v', type: 'text', about: 'Game version line for latest, for example 1.22.' }], example: '/api/v1/mods/{mod}', errors: '404 if there is no such mod.' },
   { path: '/api/v1/mods/{id}/versions', about: 'Every version, newest first, with files, checksums and dependencies.', params: [ID], example: '/api/v1/mods/{mod}/versions', errors: '404 if there is no such mod.' },
   { path: '/api/v1/categories', about: 'Categories.', params: [], example: '/api/v1/categories' },
   { path: '/api/v1/tags', about: 'Tags.', params: [], example: '/api/v1/tags' },

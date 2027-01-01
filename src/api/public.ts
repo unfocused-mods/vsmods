@@ -74,7 +74,7 @@ const version = (s: Services, r: Release, n: Needs) => ({
 export async function getMod(s: Services, id: string, game = '') {
   const p = await find(s, id), { release } = pickRelease(await releasesOf(s.db, p.id), game), d = release && await disclosureOf(s.db, release.release_id);
   return {
-    ...summary(s, p), downloads_from_mod_db: p.moddb_downloads, description: p.body, description_format: p.body_format, licence: p.licence_spdx, source: { access: p.source_access as (typeof SOURCES)[number][0] | null, url: p.source_url },
+    ...summary(s, p), team: p.team.map((m) => ({ username: m.handle, name: m.author, role: m.role })), downloads_from_mod_db: p.moddb_downloads, description: p.body, description_format: p.body_format, licence: p.licence_spdx, source: { access: p.source_access as (typeof SOURCES)[number][0] | null, url: p.source_url },
     links: { issues: p.issues_url, wiki: p.wiki_url, website: p.website_url, donate: p.donate_url, video: p.video_url }, latest: release ? version(s, release, await needs(s, [release.release_id])) : null, disclosure: d ? disclosedAs(d) : null, text: p.body_text,
   };
 }

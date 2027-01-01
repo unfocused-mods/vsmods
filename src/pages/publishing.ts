@@ -1,4 +1,5 @@
 // Uploading a mod or a new version, its images, and the files as they are stored.
+import { stillMay } from '../team.ts';
 import { Hono } from 'hono';
 import { disclosureOf, releasesOf } from '../catalogue/project.ts';
 import { confirmed, limit, PUBLISHING, Refused, signedIn, type App } from '../http.ts';
@@ -58,12 +59,12 @@ publishing.get('/account/mods/:slug/release', async (c) => {
 ${section('File', html`${fileBox}<div id="own" hidden></div>`, last ? `${REQUIRED} Newest here: ${last.version}.` : REQUIRED)}<div id="rest">${programsBox([], last?.program_reason)}${await gamesBox(db)}${changelogBox()}${fixed ? section('AI usage', html`<p><span class="hl">Corrected by a moderator: ${fixed.correction}</span></p>`, 'Applies to new versions. Cannot be changed here.') : declaration({ copies: d && last ? [{ name: last.version, answers: { d, sexual: last.sexual_content } }] : [] })}${finish('Publish')}</div></form>` });
 });
 publishing.post('/account/mods/:slug/release', async (c) => {
-  const me = confirmed(c, PUBLISHING), p = await mine(c), s = c.get('s'), f = await c.req.formData(), u = await findUpload(s.db, me, String(f.get('upload'))), d = f.has('code') ? readDeclaration(f) : await correctedOf(s.db, p.id) ?? readDeclaration(f), games = await readVersions(s.db, f);
+  const me = confirmed(c, PUBLISHING), s = c.get('s'), f = await c.req.formData(), p = await mine(c), u = await findUpload(s.db, me, String(f.get('upload'))), d = f.has('code') ? readDeclaration(f) : await correctedOf(s.db, p.id) ?? readDeclaration(f), games = await readVersions(s.db, f);
   await limit(c, 'publish', 30, 3600);
   if (p.status === 'draft') throw new Refused(`Finish ${p.name} first.`, 409);
   if (!p.ids.some((x) => x.toLowerCase() === u.info.id)) throw new Refused(`This file is ${u.info.spelled ?? u.info.id}. ${p.name} is ${p.ids.join(', ') || 'not a mod'}.`, 409);
   await placeFile(s, u);
-  await s.db.tx(async (t) => { await addRelease(s, t, me, p.id, u, games, String(f.get('changelog') ?? ''), d, 'published', undefined, readReason(f)); await t.one('update projects set side = $2::text::mod_side where project_id = $1', [p.id, u.info.side]); });
+  await s.db.tx(async (t) => { await stillMay(t, me, p.id); await addRelease(s, t, me, p.id, u, games, String(f.get('changelog') ?? ''), d, 'published', undefined, readReason(f)); await t.one('update projects set side = $2::text::mod_side where project_id = $1', [p.id, u.info.side]); });
   await s.files.remove(u.object_key);
   return c.redirect(`/mods/${p.slug}/versions`, 303);
 });
@@ -71,11 +72,11 @@ publishing.post('/account/mods/:slug/release', async (c) => {
 // ---- pictures
 const TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 publishing.put('/account/mods/:slug/images', async (c) => {
-  const p = await mine(c, ['owner', 'maintainer', 'contributor']), s = c.get('s'); await limit(c, 'image', 120, 3600); if (!c.req.raw.body) throw new Refused('The file is empty.');
-  return c.json({ key: await addPicture(s, p.id, c.req.raw.body, Number(c.req.header('content-length')) || undefined) });
+  const me = signedIn(c), p = await mine(c), s = c.get('s'); await limit(c, 'image', 120, 3600); if (!c.req.raw.body) throw new Refused('The file is empty.');
+  return c.json({ key: await addPicture(s, p.id, c.req.raw.body, Number(c.req.header('content-length')) || undefined, undefined, (t) => stillMay(t, me, p.id)) });
 });
-publishing.post('/account/mods/:slug/images/:id/card', async (c) => { const p = await mine(c); await c.get('s').db.tx(async (t) => { if (!await t.one('select 1 from project_images where project_id = $1 and image_id = $2', [p.id, Number(c.req.param('id')) || 0])) throw new Refused('Image not found.', 404); await t.one("update project_images set role = 'gallery' where project_id = $1 and role = 'card'", [p.id]); await t.one("update project_images set role = 'card' where project_id = $1 and image_id = $2", [p.id, Number(c.req.param('id'))]); }); return c.redirect(`/account/mods/${p.slug}`, 303); });
-publishing.post('/account/mods/:slug/images/:id/remove', async (c) => { const p = await mine(c); await c.get('s').db.tx(async (t) => { await t.one('delete from project_images where project_id = $1 and image_id = $2', [p.id, Number(c.req.param('id')) || 0]); await t.one("update project_images set role = 'card' where image_id = (select image_id from project_images where project_id = $1 order by position limit 1) and not exists (select 1 from project_images where project_id = $1 and role = 'card')", [p.id]); }); return c.redirect(`/account/mods/${p.slug}`, 303); });
+publishing.post('/account/mods/:slug/images/:id/card', async (c) => { const me = signedIn(c), p = await mine(c); await c.get('s').db.tx(async (t) => { await stillMay(t, me, p.id); if (!await t.one('select 1 from project_images where project_id = $1 and image_id = $2', [p.id, Number(c.req.param('id')) || 0])) throw new Refused('Image not found.', 404); await t.one("update project_images set role = 'gallery' where project_id = $1 and role = 'card'", [p.id]); await t.one("update project_images set role = 'card' where project_id = $1 and image_id = $2", [p.id, Number(c.req.param('id'))]); }); return c.redirect(`/account/mods/${p.slug}`, 303); });
+publishing.post('/account/mods/:slug/images/:id/remove', async (c) => { const me = signedIn(c), p = await mine(c); await c.get('s').db.tx(async (t) => { await stillMay(t, me, p.id); await t.one('delete from project_images where project_id = $1 and image_id = $2', [p.id, Number(c.req.param('id')) || 0]); await t.one("update project_images set role = 'card' where image_id = (select image_id from project_images where project_id = $1 order by position limit 1) and not exists (select 1 from project_images where project_id = $1 and role = 'card')", [p.id]); }); return c.redirect(`/account/mods/${p.slug}`, 303); });
 
 // ---- stored files. Their names are their checksums, so they never change and can be kept for ever.
 // Only for an hour near the readers, though: one that is removed has to be gone everywhere soon.

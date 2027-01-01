@@ -102,6 +102,14 @@ Readers report mods, comments and users (`src/pages/reporting.ts`). Moderators a
 - What is changed by hand in the database is logged too, without a name.
 - Players who have a deleted mod are not warned. A lock or a block does warn them.
 
+## Teams
+
+`src/team.ts` has the rules, `src/pages/team.ts` the pages. Each mod has one owner, and up to 30 maintainers and contributors. A maintainer edits the mod and publishes versions. A contributor is named, and can open the mod while it is private. Only the owner changes the team, deletes the mod and hands it over.
+
+- Nobody is on a team, or becomes an owner, without accepting. Queries that ask who is on a team have to look at `accepted_at`.
+- Invitations and offers end after 30 days. Somebody who declined cannot be asked again for the same time.
+- A new owner starts without the old owner's API tokens for the mod, trusted publishers, webhooks and open invitations.
+
 ## Drawings
 
 `public/art/` is not in this repository, because the drawings are made from the game's models. They are kept in each site's own file storage, and the deploy workflow fetches them. `node tools/drawings.ts store test` (or `live`) puts them there: once before a site's first deployment, and after changing them. A local site without them shows letters instead.

@@ -11,6 +11,7 @@ export const KEEP = {
   importList: 30,       // which files were copied from the official Mod DB, and what went wrong
   removedComment: 30,   // the text of a comment that its writer deleted, or the author of the mod removed
   moderatedComment: 190, // the same, where a moderator removed it: objections are open for 6 months
+  invitation: 30,       // to a team, or to take over a mod: unanswered or declined
   log: 365,
   closedReport: 365,
   notification: 90,

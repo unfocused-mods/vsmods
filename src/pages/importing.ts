@@ -1,4 +1,5 @@
 // Bringing mods over from the official Mod DB: proving which account there is yours, choosing, and watching the copy.
+import { stillMay } from '../team.ts';
 import { Hono } from 'hono';
 import { confirmed, limit, PUBLISHING, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { bioCode, canFinish, copyAgain, discard, holdersOf, link, linkedTo, modsOf, readMod, startImport, startMany, unfinishedOf, unlink, whoHas, type Person, type TheirMod, type Unfinished } from '../moddb.ts';
@@ -84,10 +85,10 @@ ${was && html`<p class="intro"><span class="hl">Finished:</span> <a href="/mods/
 ${draft && html`${visibilityBox()}<details class="extra"><summary>Tags, description, links</summary>${await optionalBoxes(db, p)}</details>`}${finish(next ? 'Finish and open next' : 'Finish', next && html`<button class="btn" name="then" value="stop" data-publish disabled>Finish</button>`)}</form>` });
 });
 importing.post('/account/mods/:slug/finish', async (c) => {
-  const me = confirmed(c, PUBLISHING), p = await mine(c), { db } = c.get('s'), f = await c.req.formData(), draft = p.status === 'draft', d = draft ? await readDetails(db, f) : null, answers = readDeclaration(f), to = draft ? String(f.get('visibility')) : 'published', l = await unfinishedOf(db, p.owner_id), todo = l.find((x) => x.id === p.id); await limit(c, 'publish', 300, 3600);
+  const me = confirmed(c, PUBLISHING), { db } = c.get('s'), f = await c.req.formData(), p = await mine(c), draft = p.status === 'draft', d = draft ? await readDetails(db, f) : null, answers = readDeclaration(f), to = draft ? String(f.get('visibility')) : 'published', l = await unfinishedOf(db, p.owner_id), todo = l.find((x) => x.id === p.id); await limit(c, 'publish', 300, 3600);
   if (!todo) throw new Refused('This mod is finished already.', 409); if (!canFinish(todo)) throw new Refused('No version of this mod was copied.', 409); if (!['published', 'unlisted', 'private'].includes(to)) throw new Refused('Visibility has no answer.');
   if ((d?.source ?? p.source_access) === 'in_package' && todo.compiled) throw new Refused('The download holds compiled code, so its source is Public or Closed.');
-  await db.tx(async (t) => { if (!await t.one('select 1 from projects where project_id = $1 and status = $2::text::project_status for update', [p.id, p.status])) throw new Refused('This mod is finished already.', 409); if (d) await saveDetails(t, p.id, d); await finishMod(t, me, p.id, answers, to, readReason(f)); });
+  await db.tx(async (t) => { await stillMay(t, me, p.id); if (!await t.one('select 1 from projects where project_id = $1 and status = $2::text::project_status for update', [p.id, p.status])) throw new Refused('This mod is finished already.', 409); if (d) await saveDetails(t, p.id, d); await finishMod(t, me, p.id, answers, to, readReason(f)); });
   const next = p.owner_id === me.user_id && f.get('then') !== 'stop' ? after(l, p.id) : undefined;
   return c.redirect(next ? `/account/mods/${next.slug}/finish?done=${p.slug}` : todo.held ? `/mods/${p.slug}` : `/account/mods/${p.slug}/import?open=1`, 303);
 });

@@ -258,5 +258,6 @@ th{overflow-wrap:normal;word-break:normal}
 
 /* Reporting, and the moderation pages. */
 .decide{max-width:620px}.decide :is(select,textarea,input:not([type=checkbox],[type=radio])){display:block;width:100%;margin:0 0 10px}.decide .tick{margin:0 0 2px}.decide .tick+select{margin-top:10px}.decide .act{margin-top:2px!important}
+.decide .ticks{margin:0 0 12px}.yesno{display:flex;gap:8px 14px;flex-wrap:wrap}.yesno .btn+.btn{margin-left:-6px}.team{display:flex;flex-wrap:wrap;gap:5px 14px}
 .report{border-bottom:1px solid var(--rule);padding:0 0 12px;margin:0 0 14px}.report p{margin:4px 0 0;overflow-wrap:anywhere}.report small,.log-list small{font-size:13.5px;color:var(--soft)}.report .tick{padding:0}.report .tick+p{margin-left:26px}.older .report{margin-top:14px}
 .quote{border-left:4px solid var(--rule);padding-left:14px;margin-top:12px;max-height:420px;overflow:auto}.seek{display:flex;gap:8px;max-width:420px;margin:14px 0}.title+.tabs{margin-top:0}.seek input{flex:1;min-width:0}.fold .wrap{white-space:normal;overflow-wrap:anywhere}.sect>div>.fold{margin-top:-6px}
