@@ -9,7 +9,7 @@ export interface Param { name: string; in?: 'path' | 'query'; type: 'text' | 'nu
 export interface Endpoint { method: string; path: string; about: string; params: Param[]; /** What the token has to allow. Nothing: no token. */ scopes?: Scope[]; body?: Fields; required?: readonly string[]; /** The body is a file of this type. */ file?: string; created?: boolean; example?: string; errors?: string }
 
 const keys = (l: readonly (readonly [string, ...unknown[]])[]) => l.map(([k]) => k);
-const ID: Param = { name: 'id', in: 'path', type: 'text', about: 'Mod ID or slug.' };
+const ID: Param = { name: 'mod', in: 'path', type: 'text', about: 'Mod ID or slug.' };
 const SEARCH: Param[] = [
   { name: 'q', type: 'text', about: 'Words. Also: "exact phrase", -word, tag:Food, by:name.' }, { name: 'not', type: 'text', about: 'Words to exclude.' }, { name: 'in', type: ['name', 'summary', 'author'], about: 'Search one field.' },
   { name: 'v', type: 'text', many: true, about: 'Game version line, for example 1.22.' }, { name: 'allv', type: '1', about: 'Match every v, not any.' },
@@ -24,8 +24,8 @@ const SEARCH: Param[] = [
 ];
 const ENDS: Omit<Endpoint, 'method'>[] = [
   { path: '/api/v1/mods', about: 'Search mods.', params: SEARCH, example: '/api/v1/mods?q=lantern&v=1.22&limit=2', errors: '400 for an unknown parameter or an invalid value.' },
-  { path: '/api/v1/mods/{id}', about: 'One mod, with its description, team, AI disclosure, executable files and latest version.', params: [ID, { name: 'v', type: 'text', about: 'Game version line for latest, for example 1.22.' }], example: '/api/v1/mods/{mod}', errors: '404 if there is no such mod.' },
-  { path: '/api/v1/mods/{id}/versions', about: 'Every version, newest first, with files, checksums and dependencies.', params: [ID], example: '/api/v1/mods/{mod}/versions', errors: '404 if there is no such mod.' },
+  { path: '/api/v1/mods/{mod}', about: 'One mod, with its description, team, AI disclosure, executable files and latest version.', params: [ID, { name: 'v', type: 'text', about: 'Game version line for latest, for example 1.22.' }], example: '/api/v1/mods/{mod}', errors: '404 if there is no such mod.' },
+  { path: '/api/v1/mods/{mod}/versions', about: 'Every version, newest first, with files, checksums and dependencies.', params: [ID], example: '/api/v1/mods/{mod}/versions', errors: '404 if there is no such mod.' },
   { path: '/api/v1/categories', about: 'Categories.', params: [], example: '/api/v1/categories' },
   { path: '/api/v1/tags', about: 'Tags.', params: [], example: '/api/v1/tags' },
   { path: '/api/v1/game-versions', about: 'Game versions, newest first.', params: [], example: '/api/v1/game-versions' },

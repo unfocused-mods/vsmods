@@ -46,7 +46,7 @@ export async function ownershipOf(s: Services, me: Me, id: string): Promise<Owne
 }
 
 // ---- the form
-export interface Declaration { sexual: string[]; code: string; providers: string[]; other: string; notes: string; answers: { category: string; place: string; methods: string[] }[] }
+export interface Declaration { sexual: string[]; code: string; providers: string[]; other: string; /** Nothing: not asked. */ notes?: string; answers: { category: string; place: string; methods: string[] }[] }
 const one = (f: FormData, k: string, max = 500) => String(f.get(k) ?? '').trim().slice(0, max), many = (f: FormData, k: string) => [...new Set(f.getAll(k).map(String))];
 
 export function readDeclaration(f: FormData): Declaration {
@@ -63,7 +63,7 @@ export function readDeclaration(f: FormData): Declaration {
   const sexual = many(f, 'sexual');
   if (!sexual.length) throw new Refused('Sexual content has no answer.');
   if (sexual.some((x) => !SEXUAL.some(([k]) => k === x)) || (sexual.includes('none') && sexual.length > 1)) throw new Refused('Sexual content has answers that contradict each other.');
-  return { sexual, code, providers: used ? providers : [], other: providers.includes('other') && used ? other : '', notes: one(f, 'ai_notes', 1000), answers };
+  return { sexual, code, providers: used ? providers : [], other: providers.includes('other') && used ? other : '', ...(f.has('ai_notes') ? { notes: one(f, 'ai_notes', 1000) } : {}), answers };
 }
 
 /** Why a mod holds executable files. Asked only where there are some. */
@@ -77,7 +77,7 @@ export function readName(f: FormData): { name: string; summary: string } {
 /** What is null has no answer yet. Only an imported mod starts out like that. */
 export interface Basics { category: string | null; source: string | null; sourceUrl: string | null; licence: string | null }
 export interface Details extends Basics { name: string; summary: string; tags: string[]; body: string; format: 'markdown' | 'html'; links: Record<'issues_url' | 'wiki_url' | 'website_url' | 'donate_url' | 'video_url', string | null> }
-const address = (f: FormData, k: string, t: string, https = false): string | null => { const v = one(f, k, 500); if (!v) return null; if (!URL.canParse(v) || !(https ? /^https:$/ : /^https?:$/).test(new URL(v).protocol)) throw new Refused(`${t} has to be an address that starts with https://.`); return new URL(v).href; };
+const address = (f: FormData, k: string, t: string, https = false): string | null => { const v = one(f, k, 4000); if (!v) return null; if (v.length > 2000) throw new Refused(`${t} is too long.`); if (!URL.canParse(v) || !(https ? /^https:$/ : /^https?:$/).test(new URL(v).protocol)) throw new Refused(`${t} has to be an address that starts with https://.`); return new URL(v).href; };
 /** Category, source and licence. */
 export async function readBasics(db: Db, f: FormData): Promise<Basics> {
   const category = one(f, 'category', 60), source = one(f, 'source'), licence = one(f, 'licence');
@@ -147,7 +147,7 @@ export async function correctedOf(db: Db, project: number, except: number[] = []
 async function declare(db: Db, me: Me, project: number, releases: number[], given: Declaration): Promise<void> {
   const fixed = await correctedOf(db, project, releases), d = fixed ?? given;
   await db.one('update releases set sexual_content = $2::text[] where release_id = any ($1::bigint[])', [releases, d.sexual]);
-  await db.one('insert into ai_disclosures (release_id, code, providers, provider_other, notes, declared_by, correction, corrected_by) select r, $2::text::ai_code_level, $3::text[]::ai_provider[], $4, $5, $6, $7, $8 from unnest($1::bigint[]) as r', [releases, d.code, d.providers, d.other, d.notes, me.user_id, fixed?.correction ?? null, fixed?.by ?? null]);
+  await db.one('insert into ai_disclosures (release_id, code, providers, provider_other, notes, declared_by, correction, corrected_by) select r, $2::text::ai_code_level, $3::text[]::ai_provider[], $4, $5, $6, $7, $8 from unnest($1::bigint[]) as r', [releases, d.code, d.providers, d.other, d.notes ?? '', me.user_id, fixed?.correction ?? null, fixed?.by ?? null]);
   await db.one('insert into ai_answers select r, x.category, x.place, x.methods::ai_method[] from unnest($1::bigint[]) as r cross join jsonb_to_recordset($2::text::jsonb) as x(category text, place text, methods text[])', [releases, JSON.stringify(d.answers)]);
 }
 async function makePublic(db: Db, releases: number[], visibility: string): Promise<void> {
@@ -182,9 +182,9 @@ export async function redeclare(t: Db, me: Me, project: number, releases: number
     from releases r join ai_disclosures x using (release_id) where r.project_id = $1 and r.release_id = any ($2::bigint[]) and r.state <> 'held' for update of r`, [project, releases]);
   const had = correction ? all : all.filter((r) => !r.correction); if (all.length && !had.length) throw new Refused('A moderator corrected these answers, so they cannot be changed here.', 403);
   const plain = (x: { sexual: string[]; code: string; providers: string[]; other: string; answers: Record<string, string[]> }) => JSON.stringify([[...x.sexual].sort(), x.code, [...x.providers].sort(), x.other, QUESTIONS.map((q) => [...x.answers[`${q.category}:${q.place}`] ?? []].sort())]);
-  const now = plain({ ...d, answers: Object.fromEntries(d.answers.map((a) => [`${a.category}:${a.place}`, a.methods])) }), other = had.filter((r) => plain({ sexual: r.sexual ?? [], code: r.code, providers: r.providers, other: r.other, answers: r.answers ?? {} }) !== now), ids = other.map((r) => Number(r.release_id)); if (!ids.length) return [];
+  const now = plain({ ...d, answers: Object.fromEntries(d.answers.map((a) => [`${a.category}:${a.place}`, a.methods])) }), other = had.filter((r) => plain({ sexual: r.sexual ?? [], code: r.code, providers: r.providers, other: r.other, answers: r.answers ?? {} }) !== now || (d.notes !== undefined && d.notes !== r.notes)), ids = other.map((r) => Number(r.release_id)); if (!ids.length) return [];
   await t.one('update releases set sexual_content = $2::text[] where release_id = any ($1::bigint[])', [ids, d.sexual]);
-  await t.one('update ai_disclosures set code = $2::text::ai_code_level, providers = $3::text[]::ai_provider[], provider_other = $4, declared_by = case when $6 then declared_by else $5::bigint end, changed_at = now() where release_id = any ($1::bigint[])', [ids, d.code, d.providers, d.other, me.user_id, !!correction]);
+  await t.one('update ai_disclosures set code = $2::text::ai_code_level, providers = $3::text[]::ai_provider[], provider_other = $4, notes = coalesce($7, notes), declared_by = case when $6 then declared_by else $5::bigint end, changed_at = now() where release_id = any ($1::bigint[])', [ids, d.code, d.providers, d.other, me.user_id, !!correction, d.notes ?? null]);
   if (correction) await t.one('update ai_disclosures set correction = $2, corrected_by = $3 where release_id = any ($1::bigint[])', [ids, correction, me.user_id]);
   await t.one('insert into ai_answers select r, x.category, x.place, x.methods::ai_method[] from unnest($1::bigint[]) as r cross join jsonb_to_recordset($2::text::jsonb) as x(category text, place text, methods text[]) on conflict (release_id, category, place) do update set methods = excluded.methods', [ids, JSON.stringify(d.answers)]);
   await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) select $1, $3, 'disclosure.change', 'release', x.id, x.was from jsonb_to_recordset($2::text::jsonb) as x(id bigint, was jsonb)", [me.user_id, JSON.stringify(other.map(({ release_id, correction: _, version: _v, ...was }) => ({ id: Number(release_id), was }))), via(me)]);
@@ -215,8 +215,9 @@ const sentence = (t: string) => `${t[0]!.toUpperCase()}${t.slice(1)}.`;
 /** Puts the file at the address it keeps for ever. Before the release exists, so a public release always has its file. */
 export async function placeFile(s: Services, u: Upload): Promise<void> { await s.files.copy(u.object_key, `files/${hex(u.sha256)}/${u.file_name}`); }
 
+/** Never the mod ID of another mod, here or on the official Mod DB: programs find mods by either. */
 export async function freeSlug(db: Db, name: string, id: string): Promise<string> {
   const base = (name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50).replace(/-+$/, '') || id).padEnd(2, '0');
-  for (const slug of [base, id.length > 1 ? id : `${id}-mod`, ...Array.from({ length: 50 }, (_, i) => `${base}-${i + 2}`)]) if (!await db.one('select 1 from projects where slug = $1 union all select 1 from project_slugs where slug = $1', [slug])) return slug;
+  for (const slug of [base, id.length > 1 ? id : `${id}-mod`, ...Array.from({ length: 50 }, (_, i) => `${base}-${i + 2}`)]) if (!await db.one('select 1 from projects where slug = $1 union all select 1 from project_slugs where slug = $1 union all select 1 from mod_ids where identifier = $1 and identifier <> $2', [slug, id])) return slug;
   return `${base}-${crypto.randomUUID().slice(0, 8)}`;
 }

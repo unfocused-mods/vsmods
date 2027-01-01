@@ -5,7 +5,7 @@ import { limit, Refused, type App, type Ctx } from '../http.ts';
 import { OPERATIONS, sentTo, type File, type Operation } from './operations.ts';
 import { getMod, getVersions, searchMods, vocabulary } from './public.ts';
 import { ENDPOINTS, openApi } from './reference.ts';
-import { bodyOf, wrong, type Asking } from './shape.ts';
+import { bodyOf, given, wrong, type Asking } from './shape.ts';
 
 export const v1 = new Hono<App>();
 const answer = (c: Ctx, body: unknown, seconds = 60) => { c.header('cache-control', c.get('me') ? 'private, no-store' : `public, max-age=${seconds}`); return c.json(body as object); };
@@ -41,7 +41,7 @@ async function read(c: Ctx, o: Operation): Promise<Record<string, unknown>> {
     if (typeof x !== 'object' || x === null || Array.isArray(x)) throw new Refused('The body has to be a JSON object');
   }
   for (const k of Object.keys(at)) if (Object.hasOwn(x, k)) throw new Refused(`${k} belongs in the address only`);
-  const all = { ...x, ...Object.fromEntries(Object.entries(at).map(([k, v]) => [k, typed(k, v)])) }, no = wrong(o.fields, o.required, all); if (no) throw new Refused(no); return all;
+  const all = { ...x, ...Object.fromEntries(Object.entries(at).map(([k, v]) => [k, typed(k, v)])) }, no = wrong(o.fields, o.required, all); if (no) throw new Refused(no); return given(all);
 }
 for (const o of OPERATIONS) if (o.path) v1.on(o.method, `/api/v1${o.path.replace(/\{(\w+)\}/g, ':$1')}`, async (c) => {
   if (o.token || o.scopes) allowed(c.get('me'), ...o.scopes ?? []);

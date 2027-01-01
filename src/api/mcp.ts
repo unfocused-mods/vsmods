@@ -8,7 +8,7 @@ import { AI_PLACES, CODE } from '../catalogue/ai.ts';
 import { LICENCE_GROUPS, SORTS } from '../catalogue/query.ts';
 import { OPERATIONS } from './operations.ts';
 import { getMod, getVersions, searchMods, vocabulary } from './public.ts';
-import { bodyOf, wrong, type Asking, type Field, type Fields } from './shape.ts';
+import { bodyOf, given, wrong, type Asking, type Field, type Fields } from './shape.ts';
 
 const NOW = '2026-07-28', OLDER = ['2025-11-25', '2025-06-18', '2025-03-26'], VERSIONS = [NOW, ...OLDER], META = 'io.modelcontextprotocol/';
 const SERVER = { name: 'vsmods', title: 'vsmods', version: '1.0.0' };
@@ -41,8 +41,8 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    name: 'get_mod', title: 'Get a mod', description: 'One mod: description, AI disclosure, licence, source, links and the latest version for a game version.', properties: { mod: MOD, game_version: text('Game version line, for example "1.22".') }, required: ['mod'],
-    run: async (who, a) => { const { text: words, description: _, description_format: __, ...m } = await getMod(who, a.mod, a.game_version ?? ''); return { ...m, description: shorten(words, LONG), latest: m.latest && { ...m.latest, changelog: shorten(m.latest.changelog, 4000) } }; },
+    name: 'get_mod', title: 'Get a mod', description: 'One mod: description, AI disclosure, licence, source, links and the latest version for a game version.', properties: { mod: MOD, game_version: text('Game version line, for example "1.22".'), formatted: { type: 'boolean', description: 'Give the whole description as it was written, with its formatting. Needed before you change it. Otherwise it is plain text.' } }, required: ['mod'],
+    run: async (who, a) => { const { text: words, description, description_format, ...m } = await getMod(who, a.mod, a.game_version ?? ''); return { ...m, ...(a.formatted ? { description, description_format } : { description: shorten(words, LONG) }), latest: m.latest && { ...m.latest, changelog: shorten(m.latest.changelog, 4000) } }; },
   },
   {
     name: 'get_versions', title: 'Get versions', description: 'Versions of a mod, newest first: game versions, dependencies, changelog, download address and checksum.', properties: { mod: MOD, limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Default 10.' } }, required: ['mod'],
@@ -50,19 +50,20 @@ export const TOOLS: Tool[] = [
   },
   { name: 'list_categories', title: 'List categories', description: 'Categories, tags and game version lines to search with.', properties: {}, run: async ({ s }) => { const { categories, tags, lines } = await vocabulary(s); return { categories, tags, game_versions: lines }; } },
   { name: 'list_game_versions', title: 'List game versions', description: 'Every game version, newest first, to publish a version for.', properties: {}, run: async ({ s }) => ({ game_versions: (await vocabulary(s)).games.map((g) => g.version) }) },
-  ...OPERATIONS.filter((o) => !o.file && !o.rest).map((o): Tool => ({ name: o.name, title: o.title, description: o.about, properties: o.fields, ...(o.required ? { required: o.required } : {}), ...(o.token || o.scopes ? { scopes: o.scopes ?? [] } : {}), ...(o.method === 'GET' ? {} : { reads: false as const }), removes: !!o.removes, run: o.run })),
+  ...OPERATIONS.filter((o) => !o.file && !o.rest).map((o): Tool => ({ name: o.name, title: o.title, description: o.about, properties: o.fields, ...(o.required ? { required: o.required } : {}), ...(o.token || o.scopes ? { scopes: o.scopes ?? [] } : {}), ...(o.method === 'GET' ? {} : { reads: false as const }), removes: !!o.removes || o.method === 'PATCH', run: o.run })),
 ];
 const described = TOOLS.map((t) => {
   const how = [t.scopes ? { type: 'oauth2', scopes: t.scopes } : { type: 'noauth' }], reads = t.reads !== false;
   return {
     name: t.name, title: t.title, description: t.description, inputSchema: { type: 'object', properties: t.properties, ...(t.required ? { required: t.required } : {}), additionalProperties: false },
+    // To them, whatever replaces something is destructive.
     annotations: { title: t.title, readOnlyHint: reads, destructiveHint: !!t.removes, idempotentHint: reads, openWorldHint: !reads }, securitySchemes: how, _meta: { securitySchemes: how },
   };
 });
 const no = (words: string, more: object = {}) => ({ content: [{ type: 'text', text: words }], isError: true, ...more });
 async function call(a: Asking, t: Tool, x: unknown): Promise<object> {
   const bad = wrong(t.properties, t.required, x); if (bad) return no(bad);
-  try { const data = await t.run(a as Asking & { me: Me }, x); return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data, isError: false }; } catch (e) { if (e instanceof Refused && !(e instanceof NoAccess)) return no(e.message); throw e; }
+  try { const data = await t.run(a as Asking & { me: Me }, given(x as Record<string, unknown>)); return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data, isError: false }; } catch (e) { if (e instanceof Refused && !(e instanceof NoAccess)) return no(e.message); throw e; }
 }
 
 export const mcp = new Hono<App>();

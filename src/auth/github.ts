@@ -61,14 +61,15 @@ export async function readStatement(s: Services, token: string): Promise<Claims>
   if (claims.aud !== audience(s)) throw no(`the audience has to be ${audience(s)}`); if (!(n('exp') > now - 30)) throw no('it has expired'); if (n('nbf') > now + 60 || n('iat') > now + 60) throw no('it is not valid yet'); if (typeof claims.jti !== 'string' || !claims.jti) throw no('jti is missing');
   return claims;
 }
+export const STARTED = ['release', 'push', 'workflow_dispatch', 'schedule'];
 /** A token for the mod, for this run. */
 export async function forRun(s: Services, token: string, mod: string): Promise<{ token: string; expires_in: number }> {
   const c = await readStatement(s, token), t = (k: string) => (typeof c[k] === 'string' ? c[k] as string : ''), repository = t('repository'), event = t('event_name');
-  // Started by people who have no say in the repository.
-  if (['pull_request_target', 'issue_comment'].includes(event)) throw new Refused(`A run started by ${event} cannot publish`, 403);
+  // Anything else can be started by people who have no say in the repository.
+  if (!STARTED.includes(event)) throw new Refused(`A run started by ${event || 'an unknown event'} cannot publish. It has to be one of: ${STARTED.join(', ')}`, 403);
   const ref = t('workflow_ref'), lead = `${repository}/.github/workflows/`, workflow = ref.toLowerCase().startsWith(lead.toLowerCase()) ? ref.slice(lead.length).split('@')[0]! : '';
   const p = workflow && await s.db.one(`select t.publisher_id, t.user_id, t.project_id from trusted_publishers t join users u using (user_id) join projects p using (project_id) where (p.slug = $1 or p.project_id = (select m.project_id from mod_ids m where m.identifier = lower($1))) and t.issuer = $2 and lower(t.repository) = lower($3) and t.repository_owner_id = $4 and t.workflow = $5 and (t.environment = '' or lower(t.environment) = lower($6)) and u.deleted_at is null
-      and (p.owner_id = t.user_id or exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = t.user_id and m.role = 'maintainer' and m.accepted_at is not null)) order by t.environment = '', t.publisher_id limit 1`, [mod, ISSUER, repository, t('repository_owner_id'), workflow, t('environment')]);
+      and (p.owner_id = t.user_id or exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = t.user_id and m.role = 'maintainer' and m.accepted_at is not null)) order by p.slug = $1 and p.project_id is distinct from (select m.project_id from mod_ids m where m.identifier = lower($1)), t.environment = '', t.publisher_id limit 1`, [mod, ISSUER, repository, t('repository_owner_id'), workflow, t('environment')]);
   if (!p) throw new Refused(`There is no mod ${mod} that trusts this workflow: repository ${repository || '?'}, workflow ${workflow || '?'}, environment ${t('environment') || 'none'}`, 403);
   if (await s.cache.add(`github:used:${t('jti')}`, 3600) > 1) throw new Refused('id_token: it was used before', 401);
   const built: Built = { repository, commit: t('sha'), ref: t('ref'), workflow, run: /^\d+$/.test(t('run_id')) ? `https://github.com/${repository}/actions/runs/${t('run_id')}` : '', public: t('repository_visibility') === 'public' };

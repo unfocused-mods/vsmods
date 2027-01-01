@@ -53,16 +53,14 @@ export async function searchMods(s: Services, p: URLSearchParams) {
 
 /** What the site calls "published" is Public on its pages. */
 export const visibilityOf = (status: string): string => (status === 'published' ? 'public' : status);
-/** By its address, one it had before, or its mod ID. */
+/** By its mod ID, its address, or one it had before. The ID comes first: it belongs to one mod, and anybody can give theirs a name that looks like it. */
 export async function findMod({ s, me }: Asking, id: string): Promise<Project> {
-  let slug = id.toLowerCase();
-  for (let i = 0; i < 3; i++) {
+  const k = id.toLowerCase(), known = (await s.db.one('select p.slug::text as slug from mod_ids m join projects p using (project_id) where m.identifier = $1', [k]))?.slug as string | undefined;
+  for (let slug of new Set([known ?? k, k])) for (let i = 0; i < 3; i++) {
     let p = await findProject(s.db, slug, readerOf(me));
     if (p && !('moved' in p) && p.role && !readerOf(me, p.id)) p = await findProject(s.db, slug, null);  // a token for another of their mods
     if (p && !('moved' in p)) return p;
-    const next = p?.moved ?? (await s.db.one('select p.slug::text as slug from mod_ids m join projects p using (project_id) where m.identifier = lower($1)', [slug]))?.slug as string | undefined;
-    if (!next || next === slug) break;
-    slug = next;
+    if (!p?.moved || p.moved === slug) break; slug = p.moved;
   }
   throw new Refused('Mod not found', 404);
 }
@@ -91,12 +89,14 @@ export async function getVersions(a: Asking, id: string) {
   return { slug: p.slug, versions: all.map((r) => versionOut(s, r, n, !!p.role)) };
 }
 /** One version, as it is written in the list of them. */
-export async function findVersion(a: Asking, id: string, version: string): Promise<{ p: Project; r: Release }> {
-  const p = await findMod(a, id), l = (await releasesOf(a.s.db, p.id, !!p.role)).filter((r) => r.version === version); if (!l.length) throw new Refused('Version not found', 404);
-  if (l.length > 1) throw new Refused(`Several files have the version ${version}. They can only be told apart on the site`, 409); return { p, r: l[0]! };
+export async function findVersion(a: Asking, id: string, version: string, modId = ''): Promise<{ p: Project; r: Release }> {
+  const p = await findMod(a, id), l = (await releasesOf(a.s.db, p.id, !!p.role)).filter((r) => r.version === version && (!modId || r.identifier?.toLowerCase() === modId.toLowerCase())); if (!l.length) throw new Refused('Version not found', 404);
+  if (l.length > 1) throw new Refused(`Several files have the version ${version}. Say which with mod_id: ${l.map((r) => r.identifier).join(', ')}`, 409); return { p, r: l[0]! };
 }
-export async function getVersion(a: Asking, id: string, version: string) {
-  const { p, r } = await findVersion(a, id, version), d = await disclosureOf(a.s.db, r.release_id); return { slug: p.slug, ...versionOut(a.s, r, await needs(a.s, [r.release_id]), !!p.role), disclosure: d ? disclosedAs(d) : null };
+export async function getVersion(a: Asking, id: string, version: string, modId = '') { const { p, r } = await findVersion(a, id, version, modId); return versionNow(a, p, r.release_id); }
+/** As it is after a change. */
+export async function versionNow(a: Asking, p: Project, release: number) {
+  const r = (await releasesOf(a.s.db, p.id, true)).find((x) => Number(x.release_id) === Number(release))!, d = await disclosureOf(a.s.db, r.release_id); return { slug: p.slug, ...versionOut(a.s, r, await needs(a.s, [r.release_id]), !!p.role), disclosure: d ? disclosedAs(d) : null };
 }
 export async function vocabulary(s: Services) {
   const [cats, tags, lines, games] = await Promise.all([categories(s), s.db.all<{ name: string }>('select name from tags order by lower(name)'), gameLines(s), s.db.all<{ version: string; line: string }>('select version, line from game_versions order by version_key desc')]);

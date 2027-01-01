@@ -1,4 +1,5 @@
 // The official Mod DB: who somebody is there, which mods are theirs, and copying one here.
+import { stillThere } from './auth/access.ts';
 import { stillMay } from './team.ts';
 import type { Me } from './auth/session.ts';
 import { Refused } from './http.ts';
@@ -144,7 +145,7 @@ const shortName = (m: { name: string; id: number }) => { const n = cut(m.name.tr
 export async function startImport(s: Services, me: Me, mod: TheirPage, picked: TheirRelease[]): Promise<string> {
   const details = await detailsOf(s.db, mod), { slug, ids } = await s.db.tx(async (t) => {
     const had = await t.one('select project_id, slug::text, owner_id from projects where official_id = $1', [mod.id]);
-    if (had && Number(had.owner_id) !== me.user_id) throw new Refused(`${mod.name} is already here.`, 409); if (had) await stillMay(t, me, had.project_id, ['owner']);
+    if (had && Number(had.owner_id) !== me.user_id) throw new Refused(`${mod.name} is already here.`, 409); if (had) await stillMay(t, me, had.project_id, ['owner']); else await stillThere(t, me);
     const slug = had ? had.slug as string : await freeSlug(t, details.name, picked[0]!.id || 'mod'), project = had ? had.project_id as number : await newProject(t, me, details, mod.side, slug, { id: mod.id, page: mod.page });
     if (!had) await t.one('update projects set moddb_seen = $2::text::jsonb where project_id = $1', [project, JSON.stringify(await seenOf(t, mod, picked.map((r) => r.n)))]);
     const rows = [...picked.map((r, i) => ({ position: i, ...waitingFor(mod, r) })), ...(had ? [] : imagesOf(mod)), talkAbout(s, mod)];
@@ -162,6 +163,7 @@ export async function startMany(s: Services, me: Me, mods: TheirMod[]): Promise<
   const ids: number[] = [];
   try {
     for (const m of mods) await s.db.tx(async (t) => {
+      await stillThere(t, me);
       if (await t.one('select 1 from projects where official_id = $1', [m.id])) return;
       const name = shortName(m), slug = await freeSlug(t, name, m.ids[0] || 'mod'), project = await newProject(t, me, { name, summary: shortSummary(m), category: null, source: null, sourceUrl: null, licence: null, tags: [], body: '', format: 'html', links: { issues_url: null, wiki_url: null, website_url: null, donate_url: null, video_url: null } }, null, slug, { id: m.id, page: m.asset });
       ids.push(Number((await t.one("insert into imports (project_id, user_id, kind, position, url, file_name, detail) values ($1, $2, 'mod', 0, $3, $4, $5::text::jsonb) returning import_id", [project, me.user_id, `${s.config.official}/show/mod/${m.asset}`, name, JSON.stringify(m)]))!.import_id));

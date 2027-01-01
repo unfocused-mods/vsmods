@@ -5,6 +5,7 @@ import { prefsFromCookie, type Prefs } from './prefs.ts';
 import type { Services } from './services.ts';
 import { findReader, isStrong, type Me } from './auth/session.ts';
 import { hex, utf8 } from './lib/bytes.ts';
+import { Refused } from './lib/refused.ts';
 
 export type App = { Bindings: { ip?: string; s?: Services }; Variables: { s: Services; me: Me | null; prefs: Prefs; following: Set<number>; muted: Set<number> } };
 export type Ctx = Context<App>;
@@ -12,12 +13,7 @@ export type Ctx = Context<App>;
 export const clientIp = (c: Ctx): string => c.env?.ip ?? '';
 export const cookieName = (s: Services): string => (s.config.origin.startsWith('https:') ? '__Host-session' : 'session');
 
-/** A refusal with words for the person who asked. */
-export class Refused extends Error {
-  readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 429;
-  constructor(message: string, status: Refused['status'] = 400) { super(message); this.status = status; }
-}
-
+export { Refused };
 // Pictures may come from anywhere over https, because descriptions are full of them. Scripts, styles and requests may not.
 /** `to`: where else a form on this page may end up. */
 export const csp = (to = ''): string => ["default-src 'none'", "script-src 'self'", "style-src 'self'", "style-src-attr 'unsafe-inline'", "font-src 'self'", "img-src 'self' https: data:", "media-src https:",
@@ -94,7 +90,8 @@ export async function masked(c: Ctx, address = clientIp(c)): Promise<string> {
   return hex(new Uint8Array(await crypto.subtle.sign('HMAC', c.get('s').config.addressKey, utf8(`${new Date().toISOString().slice(0, 10)}|${address}`)))).slice(0, 24);
 }
 /** How often one account may do these, on the site or through the API: both count together. */
-const OFTEN = { upload: [40, 3600], publish: [30, 3600], image: [120, 3600], edit: [300, 3600], comment: [20, 600], follow: [200, 3600] } as const;
+/** How often one person may: [times, seconds]. The API page lists them. */
+export const OFTEN = { upload: [40, 3600], publish: [30, 3600], image: [120, 3600], edit: [300, 3600], comment: [20, 600], follow: [200, 3600] } as const;
 export async function atMost(s: Services, me: { user_id: number }, what: keyof typeof OFTEN): Promise<void> {
   const [max, seconds] = OFTEN[what]; if (await s.cache.add(`limit:${what}:${me.user_id}`, seconds) > max) throw new Refused('Too many requests. Try again later.', 429);
 }

@@ -9,7 +9,7 @@ import { page } from '../pages/layout.ts';
 import { facts, html, section, titled } from '../pages/parts.ts';
 import { KEEP } from '../policy.ts';
 import type { Db, Services } from '../services.ts';
-import { addToken, ALL, changeable, readAccess, readScopes, SCOPES, scopeName, type Scope } from './access.ts';
+import { addToken, ALL, changeable, readAccess, readScopes, SCOPES, scopeName, stillThere, type Scope } from './access.ts';
 import { isStrong } from './session.ts';
 
 const LAST = { code: 120, access: 3600, refresh: KEEP.app * 86400, /** An app that sends a request twice is no thief. */ twice: 30 }, LONG = 16_384;
@@ -59,7 +59,7 @@ export async function clientAt(s: Services, id: string): Promise<Client> {
 // ---- what programs ask, with nobody signed in
 export const oauth = new Hono<App>();
 const MCP = '/mcp';
-/** The address that the tokens are for. Empty: all of the API. */
+/** The address that the tokens are for. Empty: the whole site, so the MCP server too. */
 function resourceOf(s: Services, v: string | null | undefined): string | null { if (!v) return ''; const u = v.replace(/\/$/, ''); return u === s.config.origin ? '' : u === s.config.origin + MCP ? MCP : null; }
 oauth.use('/.well-known/*', open); oauth.use('/oauth/:what{token|register|revoke}', open);
 async function open(c: Ctx, next: () => Promise<void>): Promise<Response | void> {
@@ -90,8 +90,13 @@ oauth.post('/oauth/register', async (c) => {
 });
 
 interface Grant { grant_id: number; user_id: number; project_id: number | null; client_id: string; client_name: string; scopes: string[]; resource: string; redirect_uri: string | null; challenge: string | null; over: boolean; used: boolean; again: boolean }
-const secretOf = async (t: Db, kind: 'code' | 'refresh', given: string): Promise<Grant | undefined> => t.one<Grant>(`select g.*, x.redirect_uri, x.challenge, x.expires_at < now() as over, x.used_at is not null as used, coalesce(x.used_at > now() - interval '${LAST.twice} seconds', false) as again
-  from oauth_secrets x join oauth_grants g using (grant_id) join users u using (user_id) where x.secret_hash = $1 and x.kind = $2 and u.deleted_at is null for update of x`, [await sha256(given), kind]);
+/** People first, then the connection, then its secret: an account is closed, and an app disconnected, in this order too. */
+async function secretOf(t: Db, kind: 'code' | 'refresh', given: string): Promise<Grant | undefined> {
+  const of = [await sha256(given), kind], g = await t.one('select g.grant_id, g.user_id from oauth_secrets x join oauth_grants g using (grant_id) where x.secret_hash = $1 and x.kind = $2', of);
+  if (!g || !await t.one('select 1 from users where user_id = $1 and deleted_at is null for key share', [g.user_id]) || !await t.one('select 1 from oauth_grants where grant_id = $1 for update', [g.grant_id])) return undefined;
+  return t.one<Grant>(`select g.*, x.redirect_uri, x.challenge, x.expires_at < now() as over, x.used_at is not null as used, coalesce(x.used_at > now() - interval '${LAST.twice} seconds', false) as again
+    from oauth_secrets x join oauth_grants g using (grant_id) where x.secret_hash = $1 and x.kind = $2 for update of x`, of);
+}
 async function handOut(t: Db, g: Grant, scopes: Scope[]) {
   // One that is used up is kept for a week, to notice a second use.
   await t.one("delete from api_tokens where grant_id = $1 and expires_at < now()", [g.grant_id]); const { secret, hash } = await newSecret('vsmods_ort_');
@@ -128,16 +133,17 @@ oauth.all('/.well-known/oauth-:what{.+}', (c) => c.json({ error: 'Not found' }, 
 // ---- the page where somebody says yes
 export const connecting = new Hono<App>();
 interface Asked { client: Client; to: string; url: URL; state: string | null; challenge: string; scopes: Scope[]; resource: string }
-function answer(c: Ctx, a: Pick<Asked, 'to' | 'state'>, more: Record<string, string>): Response {
+const answer = (c: Ctx, a: Pick<Asked, 'to' | 'state'>, more: Record<string, string>): Response => c.redirect(backTo(c, a, more), 303);
+function backTo(c: Ctx, a: Pick<Asked, 'to' | 'state'>, more: Record<string, string>): string {
   const u = new URL(a.to); for (const [k, v] of Object.entries({ ...more, ...(a.state === null ? {} : { state: a.state }), iss: c.get('s').config.origin })) u.searchParams.append(k, v);
-  return c.redirect(u.href, 303);
+  return u.href;
 }
-/** Until the app and the address are known to belong together, nothing is sent to that address. */
+/** What is wrong with it is said here, and nobody is sent to the app without a click: anybody can have an app with any address, and a link to this page looks like ours. */
 async function readAsked(c: Ctx): Promise<Asked | Response> {
   const s = c.get('s'), q = new URL(c.req.url).searchParams; for (const k of ['client_id', 'redirect_uri', 'state', 'scope', 'resource', 'response_type', 'code_challenge', 'code_challenge_method']) if (q.getAll(k).length > 1) throw new Refused(`${k} is there twice.`);
   const client = await clientAt(s, q.get('client_id') ?? ''), to = q.get('redirect_uri') ?? (client.redirects.length === 1 ? client.redirects[0]! : ''), url = goesTo(to);
   if (!url || !named(client, to)) throw new Refused('The app wants an answer at an address that is not its own (redirect_uri).');
-  const state = q.get('state'), no = (error: string, error_description: string) => answer(c, { to, state }, { error, error_description }), resource = resourceOf(s, q.get('resource')), want = (q.get('scope') ?? '').split(/\s+/).filter((x) => x && x !== 'offline_access'), scopes = want.length ? readScopes(want) : ALL;
+  const state = q.get('state'), no = (error: string, error_description: string) => page(c, { title: 'Not connected', index: false, status: 400, main: html`<h1>Not connected</h1><div class="empty"><p>The app did not ask in the right way: ${error_description}.</p><p><a class="btn" href="${backTo(c, { to, state }, { error, error_description })}" rel="noreferrer">Back to ${isHere(url) || url.protocol !== 'https:' ? 'the app' : url.host}</a></p></div>` }), resource = resourceOf(s, q.get('resource')), want = (q.get('scope') ?? '').split(/\s+/).filter((x) => x && x !== 'offline_access'), scopes = want.length ? readScopes(want) : ALL;
   if (q.get('response_type') !== 'code') return no('unsupported_response_type', 'response_type has to be code'); if (q.get('code_challenge_method') !== 'S256' || !/^[\w-]{43}$/.test(q.get('code_challenge') ?? '')) return no('invalid_request', 'code_challenge with the method S256 is required');
   if (resource === null) return no('invalid_target', 'resource is not an address of this site'); if (!scopes.length) return no('invalid_scope', `scope has to be from: ${ALL.join(' ')}`);
   return { client, to, url, state, challenge: q.get('code_challenge')!, scopes, resource };
@@ -158,15 +164,15 @@ ${limits && mods.length > 0 && section('Mods', html`<select name="mod" aria-labe
 <p class="act"><button class="btn go" name="answer" value="yes">Connect</button><button class="btn" name="answer" value="no">Cancel</button></p></form>` });
 });
 connecting.post('/oauth/authorize', async (c) => {
-  const me = signedIn(c), s = c.get('s'), a = await readAsked(c); if (a instanceof Response) return a; c.header('content-security-policy', csp(source(a.url))); const f = await c.req.formData();
+  const me = signedIn(c), s = c.get('s'); await limit(c, 'connected', 60, 3600); const a = await readAsked(c); if (a instanceof Response) return a; c.header('content-security-policy', csp(source(a.url))); const f = await c.req.formData();
   if (f.get('answer') !== 'yes') return answer(c, a, { error: 'access_denied', error_description: 'The person said no' });
-  if (!isStrong(me, 15)) throw new Refused('Confirm with a passkey or a two-factor code.', 403); await limit(c, 'connected', 60, 3600);
+  if (!isStrong(me, 15)) throw new Refused('Confirm with a passkey or a two-factor code.', 403);
   const { scopes, project } = await readAccess(s.db, me, f, a.scopes), { secret, hash } = await newSecret(), name = a.client.name || 'An app with no name';
   await s.db.tx(async (t) => {
-    const g = (await t.one('insert into oauth_grants (user_id, project_id, client_id, client_name, client_host, scopes, resource) values ($1, $2, $3, $4, $5, $6, $7) returning grant_id', [me.user_id, project, a.client.id, name, a.client.host, scopes, a.resource]))!.grant_id;
+    await stillThere(t, me); const g = (await t.one('insert into oauth_grants (user_id, project_id, client_id, client_name, client_host, scopes, resource) values ($1, $2, $3, $4, $5, $6, $7) returning grant_id', [me.user_id, project, a.client.id, name, a.client.host, scopes, a.resource]))!.grant_id;
     await t.one("insert into oauth_secrets (secret_hash, grant_id, kind, redirect_uri, challenge, expires_at) values ($1, $2, 'code', $3, $4, now() + make_interval(secs => $5::int))", [hash, g, a.to, a.challenge, LAST.code]);
     await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', 'app.add', 'user', $1, $2::text::jsonb)", [me.user_id, JSON.stringify({ app: Number(g), name, host: a.client.host, scopes, project })]);
   });
-  await tell(s, me.email, 'An app was connected to your vsmods account', [`${name}${a.client.host && ` (${a.client.host})`} was connected to the vsmods account ${me.handle}.`, '', `It can: ${scopes.map(scopeName).join(', ')}.`, '', `To disconnect it: ${s.config.origin}/account/access`]);
+  await tell(s, me.email, 'An app was connected to your vsmods account', [`${name} (${a.client.host || 'not verified: only the app says what it is called'}) was connected to the vsmods account ${me.handle}.`, '', `It can: ${scopes.map(scopeName).join(', ')}.`, '', `To disconnect it: ${s.config.origin}/account/access`]);
   return answer(c, a, { code: secret });
 });

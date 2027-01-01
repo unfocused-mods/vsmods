@@ -1,4 +1,5 @@
 // Everything an author does to a mod, its versions and its images. The forms on the site, the API and the MCP server all come here, so that none of them can do more than another.
+import { stillThere } from '../auth/access.ts';
 import { via, type Me } from '../auth/session.ts';
 import { releasesOf, type Project, type Release } from '../catalogue/project.ts';
 import { atMost, Refused } from '../http.ts';
@@ -25,6 +26,7 @@ export async function createMod(s: Services, me: Me, f: FormData): Promise<strin
   if (own.state === 'official' && !own.proved) throw new Refused(`${u.info.id} is on the official Mod DB. Link your Mod DB account under Import, or add ${own.code} to its description there.`, 409);
   await placeFile(s, u);
   const { slug, project } = await s.db.tx(async (t) => {
+    await stillThere(t, me);
     const slug = await freeSlug(t, details.name, u.info.id), project = await newProject(t, me, details, u.info.side, slug, own.state === 'official' ? own.official : null);
     if (!await t.one("insert into mod_ids (identifier, state, project_id, claimed_at, spelled) values ($1, 'claimed', $2, now(), nullif($3, $1)) on conflict (identifier) do update set state = 'claimed', project_id = excluded.project_id, claimed_at = now(), spelled = excluded.spelled where mod_ids.state = 'reserved' and mod_ids.project_id is null returning 1", [u.info.id, project, u.info.spelled ?? u.info.id])) throw new Refused(`The mod ID ${u.info.id} belongs to somebody else.`, 409);
     await addRelease(s, t, me, project, u, games, String(f.get('changelog') ?? ''), d, visibility, undefined, readReason(f));
@@ -111,13 +113,16 @@ export async function useAsThumbnail(s: Services, me: Me, p: Project, image: num
   });
 }
 export async function showInSlideshow(s: Services, me: Me, p: Project, image: number, show: boolean): Promise<void> {
-  await atMost(s, me, 'edit'); await s.db.tx(async (t) => { await stillMay(t, me, p.id); if (!await t.one("update project_images set hidden = $3 where project_id = $1 and image_id = $2 and role = 'card' returning 1", [p.id, image, !show])) throw new Refused(NONE, 404); });
+  await atMost(s, me, 'edit'); await s.db.tx(async (t) => {
+    await stillMay(t, me, p.id); const is = await t.one('select role::text from project_images where project_id = $1 and image_id = $2', [p.id, image]); if (!is) throw new Refused(NONE, 404);
+    if (is.role === 'card') await t.one('update project_images set hidden = $2 where image_id = $1', [image, !show]); else if (!show) throw new Refused('Only the thumbnail can be hidden from the slideshow.', 409);
+  });
 }
-/** The next one becomes the thumbnail when that was it. */
-export async function removePicture(s: Services, me: Me, p: Project, image: number): Promise<void> {
+/** The next one becomes the thumbnail when that was it. False: it was not there. */
+export async function removePicture(s: Services, me: Me, p: Project, image: number): Promise<boolean> {
   await atMost(s, me, 'edit');
-  await s.db.tx(async (t) => {
-    await stillMay(t, me, p.id); if (!await t.one('delete from project_images where project_id = $1 and image_id = $2 returning 1', [p.id, image])) throw new Refused(NONE, 404);
-    await t.one("update project_images set role = 'card' where image_id = (select image_id from project_images where project_id = $1 order by position, image_id limit 1) and not exists (select 1 from project_images where project_id = $1 and role = 'card')", [p.id]);
+  return s.db.tx(async (t) => {
+    await stillMay(t, me, p.id); if (!await t.one('delete from project_images where project_id = $1 and image_id = $2 returning 1', [p.id, image])) return false;
+    await t.one("update project_images set role = 'card' where image_id = (select image_id from project_images where project_id = $1 order by position, image_id limit 1) and not exists (select 1 from project_images where project_id = $1 and role = 'card')", [p.id]); return true;
   });
 }

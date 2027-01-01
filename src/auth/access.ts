@@ -1,6 +1,7 @@
 // What a program may do for somebody: with a token they made, as an app they connected, or as the CI of a repository they trust. One check for all three.
-import { Refused, type Ctx } from '../http.ts';
+import type { Ctx } from '../http.ts';
 import { newSecret, sha256 } from '../lib/bytes.ts';
+import { Refused } from '../lib/refused.ts';
 import { plainLine } from '../lib/tell.ts';
 import type { Db, Services } from '../services.ts';
 import type { Me } from './session.ts';
@@ -45,7 +46,7 @@ export async function bearer(c: Ctx, at: string): Promise<Me | null> {
   const s = c.get('s'), given = h.slice(6).trim();
   const r = SHAPE.test(given) && await s.db.one(`select t.token_id, t.kind, t.scopes, t.project_id, t.resource, t.built, t.expires_at, t.grant_id, coalesce(t.last_used_at, 'epoch') < now() - interval '5 minutes' as stale, u.user_id, u.handle::text, u.display_name, u.avatar
     from api_tokens t join users u using (user_id) where t.token_hash = $1 and t.expires_at > now() and u.deleted_at is null`, [await sha256(given)]);
-  if (!r) throw new NoAccess('The token is wrong, has expired or was removed', 'invalid_token');
+  if (!r) throw new NoAccess(GONE, 'invalid_token');
   if (r.resource && r.resource !== at) throw new NoAccess('The token is for another address', 'invalid_token');
   if (r.stale) { await s.db.one('update api_tokens set last_used_at = now() where token_id = $1', [r.token_id]); if (r.grant_id) await s.db.one('update oauth_grants set used_at = now() where grant_id = $1', [r.grant_id]); }
   return {
@@ -53,6 +54,11 @@ export async function bearer(c: Ctx, at: string): Promise<Me | null> {
     access: { token: Number(r.token_id), kind: r.kind, scopes: readScopes(r.scopes), project: r.project_id === null ? null : Number(r.project_id), expires_at: r.expires_at }, ...(r.built ? { built: r.built } : {}),
   };
 }
+const GONE = 'The token is wrong, has expired or was removed';
+/** At the start of whatever changes something: the token was looked at when the request began, and can have been removed while its body was on the way. Held until the change is done. */
+export async function stillWorks(t: Db, me: { access?: Access }): Promise<void> { if (me.access && !await t.one('select 1 from api_tokens where token_id = $1 and expires_at > now() for key share', [me.access.token])) throw new NoAccess(GONE, 'invalid_token'); }
+/** The same for something that belongs to no mod yet: the account is open, and stays open until this is done. */
+export async function stillThere(t: Db, me: { user_id: number; access?: Access }): Promise<void> { if (!await t.one('select 1 from users where user_id = $1 and deleted_at is null for key share', [me.user_id])) throw new Refused('This account is closed.', 403); await stillWorks(t, me); }
 /** Somebody whose token allows this. */
 export function allowed(me: Me | null, ...scopes: Scope[]): Me {
   if (!me?.access) throw new NoAccess('This needs a token', '', scopes.join(' '));
@@ -84,7 +90,7 @@ export async function newToken(s: Services, me: Me, f: FormData): Promise<{ secr
   const label = plainLine(String(f.get('label') ?? '')).slice(0, 60), days = LASTS.find(([d]) => String(d) === f.get('days'))?.[0], { scopes, project } = await readAccess(s.db, me, f);
   if (!label) throw new Refused('Name is missing.'); if (!days) throw new Refused('Expires has no answer.');
   return s.db.tx(async (t) => {
-    await t.one('select 1 from users where user_id = $1 for update', [me.user_id]);
+    if (!await t.one('select 1 from users where user_id = $1 and deleted_at is null for update', [me.user_id])) throw new Refused('This account is closed.', 403);
     if ((await t.one("select count(*)::int as n from api_tokens where user_id = $1 and kind = 'personal'", [me.user_id]))!.n >= MOST) throw new Refused(`${MOST} tokens at most.`, 409);
     const { id, secret } = await addToken(t, { kind: 'personal', user: me.user_id, project, label, scopes, seconds: days * 86400 });
     await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', 'token.add', 'user', $1, $2::text::jsonb)", [me.user_id, JSON.stringify({ token: id, label, scopes, project, days })]); return { secret, label };
