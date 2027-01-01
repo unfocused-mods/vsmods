@@ -1,9 +1,12 @@
 // The API's reference. The page at /api, the OpenAPI document and the tests all read it, so an endpoint cannot be there without being described.
 import { AI_PARTS, AI_TICKS } from '../catalogue/ai.ts';
+import { SCOPES, type Scope } from '../auth/access.ts';
 import { every, KINDS, LICENCE_GROUPS, SIDES, SORTS } from '../catalogue/query.ts';
+import { OPERATIONS, type Operation } from './operations.ts';
+import type { Field, Fields } from './shape.ts';
 
 export interface Param { name: string; in?: 'path' | 'query'; type: 'text' | 'number' | 'date' | '1' | readonly string[]; many?: boolean; about: string }
-export interface Endpoint { path: string; about: string; params: Param[]; example: string; errors?: string }
+export interface Endpoint { method: string; path: string; about: string; params: Param[]; /** What the token has to allow. Nothing: no token. */ scopes?: Scope[]; body?: Fields; required?: readonly string[]; /** The body is a file of this type. */ file?: string; created?: boolean; example?: string; errors?: string }
 
 const keys = (l: readonly (readonly [string, ...unknown[]])[]) => l.map(([k]) => k);
 const ID: Param = { name: 'id', in: 'path', type: 'text', about: 'Mod ID or slug.' };
@@ -19,7 +22,7 @@ const SEARCH: Param[] = [
   { name: 'image', type: '1', about: 'Has a thumbnail.' }, { name: 'status', type: every('status'), many: true, about: 'Default: current.' },
   { name: 'sort', type: keys(SORTS), about: 'Default: relevance with q, otherwise downloads.' }, { name: 'limit', type: 'number', about: '1 to 100. Default 20.' }, { name: 'page', type: 'number', about: 'Default 1.' },
 ];
-export const ENDPOINTS: Endpoint[] = [
+const ENDS: Omit<Endpoint, 'method'>[] = [
   { path: '/api/v1/mods', about: 'Search mods.', params: SEARCH, example: '/api/v1/mods?q=lantern&v=1.22&limit=2', errors: '400 for an unknown parameter or an invalid value.' },
   { path: '/api/v1/mods/{id}', about: 'One mod, with its description, team, AI disclosure, executable files and latest version.', params: [ID, { name: 'v', type: 'text', about: 'Game version line for latest, for example 1.22.' }], example: '/api/v1/mods/{mod}', errors: '404 if there is no such mod.' },
   { path: '/api/v1/mods/{id}/versions', about: 'Every version, newest first, with files, checksums and dependencies.', params: [ID], example: '/api/v1/mods/{mod}/versions', errors: '404 if there is no such mod.' },
@@ -28,6 +31,14 @@ export const ENDPOINTS: Endpoint[] = [
   { path: '/api/v1/game-versions', about: 'Game versions, newest first.', params: [], example: '/api/v1/game-versions' },
   { path: '/api/v1/keys', about: 'Public keys for file signatures.', params: [], example: '/api/v1/keys' },
 ];
+const asParam = (o: Operation, k: string, f: Field): Param => ({ name: k, in: o.path.includes(`{${k}}`) ? 'path' : 'query', type: f.enum ?? (f.type === 'integer' ? 'number' : f.type === 'boolean' ? '1' : 'text'), about: f.description });
+/** What is not in the address is in the body, where there is one. */
+const asEndpoint = (o: Operation): Endpoint => {
+  const all = Object.entries(o.fields), query = o.method === 'GET' || o.method === 'DELETE' || !!o.file, params = all.filter(([k]) => query || o.path.includes(`{${k}}`)), body = all.filter((x) => !params.includes(x));
+  return { method: o.method, path: `/api/v1${o.path}`, about: o.about, params: params.map(([k, f]) => asParam(o, k, f)), ...(o.token || o.scopes ? { scopes: o.scopes ?? [] } : {}), ...(body.length ? { body: Object.fromEntries(body) } : {}), required: (o.required ?? []).filter((k) => body.some(([b]) => b === k)), ...(o.file ? { file: o.file } : {}), ...(o.created ? { created: true } : {}), ...(o.example ? { example: o.example } : {}), ...(o.errors ? { errors: o.errors } : {}) };
+};
+const MORE = OPERATIONS.filter((o) => o.path).map(asEndpoint), isOpen = (e: Endpoint): boolean => !e.scopes && e.method === 'GET';
+export const ENDPOINTS: Endpoint[] = [...ENDS.slice(0, 3).map((e) => ({ method: 'GET', ...e })), ...MORE.filter(isOpen), ...ENDS.slice(3).map((e) => ({ method: 'GET', ...e })), ...MORE.filter((e) => !isOpen(e))];
 /** What the game itself asks for, in the official site's format. */
 export const GAME: [string, string][] = [
   ['/api/v2/mods/install-information?gv={version}&ids={ids}', 'File to install for each mod ID.'], ['/api/gameversions', 'Game versions.'], ['/api/mods', 'Search.'], ['/api/mod/{id}', 'One mod.'],
@@ -38,9 +49,12 @@ export function openApi(origin: string): object {
   const failed = (description: string) => ({ description, content: { 'application/json': { schema: { type: 'object', required: ['error'], properties: { error: { type: 'string' } } } } } });
   return {
     openapi: '3.1.0', info: { title: 'vsmods', version: '1' }, servers: [{ url: origin }],
-    paths: Object.fromEntries(ENDPOINTS.map((e) => [e.path, { get: {
-      summary: e.about, parameters: e.params.map((p) => ({ name: p.name, in: p.in ?? 'query', required: p.in === 'path', description: p.about, schema: schema(p), ...(p.many ? { style: 'form', explode: true } : {}) })),
-      responses: { 200: { description: 'OK', content: { 'application/json': { schema: { type: 'object' } } } }, ...(e.errors ? { [e.errors.slice(0, 3)]: failed(e.errors) } : {}), 429: failed('Too many requests.') },
-    } }])),
+    components: { securitySchemes: { token: { type: 'http', scheme: 'bearer' }, app: { type: 'oauth2', flows: { authorizationCode: { authorizationUrl: `${origin}/oauth/authorize`, tokenUrl: `${origin}/oauth/token`, refreshUrl: `${origin}/oauth/token`, scopes: Object.fromEntries(SCOPES.map(([k, t]) => [k, t])) } } } } },
+    paths: Object.fromEntries([...Map.groupBy(ENDPOINTS, (e) => e.path)].map(([path, l]) => [path, Object.fromEntries(l.map((e) => [e.method.toLowerCase(), {
+      summary: e.about, parameters: e.params.map((p) => ({ name: p.name, in: p.in ?? 'query', required: p.in === 'path' || (!!e.file && p.in === 'query'), description: p.about, schema: schema(p), ...(p.many ? { style: 'form', explode: true } : {}) })),
+      ...(e.scopes ? { security: [{ token: [] }, { app: e.scopes }] } : {}),
+      ...(e.file ? { requestBody: { required: true, content: { [e.file]: { schema: { type: 'string', format: 'binary' } } } } } : e.body ? { requestBody: { required: !!e.required!.length, content: { 'application/json': { schema: { type: 'object', properties: e.body, required: e.required, additionalProperties: false } } } } } : {}),
+      responses: { [e.created ? 201 : 200]: { description: 'OK', content: { 'application/json': { schema: { type: 'object' } } } }, ...(e.errors ? { [e.errors.slice(0, 3)]: failed(e.errors) } : {}), ...(e.scopes ? { 401: failed('No token, or one that does not work.'), 403: failed('The token does not allow this.') } : {}), 429: failed('Too many requests.') },
+    }]))])),
   };
 }

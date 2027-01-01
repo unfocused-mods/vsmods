@@ -86,7 +86,7 @@ test('who says no is left alone', async () => {
 
 test('a mod is handed over once the new owner accepts', async () => {
   const a = await join('owner4'), m = await join('heir4'), w = await join('waiting4'), { project } = await addMod(site, 'passedon', { owner: a.user }), to = '/account/mods/passedon/transfer', at = '/account/mods/passedon/team'; await put(project, m.user, 'maintainer'); await a.b.go(`${at}/invite`, { form: { username: 'waiting4', role: 'maintainer' } });
-  await site.db.one("insert into trusted_publishers (project_id, issuer, repository, repository_owner_id, workflow) values ($1, 'https://token.actions.githubusercontent.com', 'owner4/passedon', '1', 'release.yml')", [project]);
+  await site.db.one("insert into trusted_publishers (project_id, user_id, issuer, repository, repository_owner_id, workflow) select project_id, owner_id, 'https://token.actions.githubusercontent.com', 'owner4/passedon', '1', 'release.yml' from projects where project_id = $1", [project]);
   assert.match(await text(a.b.go(to)), /New owner[^]*Your role afterwards/); for (const [form, status] of [[{ username: 'heir4' }, 400], [{ username: 'owner4', stays: 'none' }, 409], [{ username: 'ghost', stays: 'none' }, 404]] as const) assert.equal((await a.b.go(to, { form })).status, status);
   assert.equal((await a.b.go(to, { form: { username: 'heir4', stays: 'contributor' } })).headers.get('location'), `${at}?told=offered`); assert.match(mailTo(m.email).subject, /is offered to you/); assert.equal(await ownerOf(project), a.user); assert.equal((await a.b.go(to, { form: { username: 'waiting4', stays: 'none' } })).status, 409, 'one at a time'); assert.equal((await a.b.go(to)).headers.get('location'), at);
   // taken back, and offered again

@@ -6,6 +6,7 @@ export const MIN_AGE = 13;
 /** Days, unless the name says otherwise. src/housekeeping.ts removes what is older. */
 export const KEEP = {
   session: 60,
+  app: 90,              // an app that somebody connected and that was not used since
   linkMinutes: 20,
   upload: 1,
   importList: 30,       // which files were copied from the official Mod DB, and what went wrong

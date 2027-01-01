@@ -17,7 +17,7 @@ import { checkTotp, newRecoveryCodes, newTotp, pendingTotp, useRecoveryCode } fr
 
 export const auth = new Hono<App>();
 /** Only an address on this site. "//evil.example" and "/\evil.example" are addresses on another. */
-export const nextPath = (v: unknown): string => { const p = String(v ?? ''); return /^\/(?![/\\])[^\s\\]*$/.test(p) && p.length < 1000 ? p : '/'; };
+export const nextPath = (v: unknown): string => { const p = String(v ?? ''); return /^\/(?![/\\])[^\s\\]*$/.test(p) && p.length < 4000 ? p : '/'; };
 const field = (f: FormData, k: string, max = 200) => String(f.get(k) ?? '').trim().slice(0, max);
 
 async function begin(c: Ctx, user: number, strong: boolean): Promise<void> {

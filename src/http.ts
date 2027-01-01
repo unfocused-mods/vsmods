@@ -19,24 +19,26 @@ export class Refused extends Error {
 }
 
 // Pictures may come from anywhere over https, because descriptions are full of them. Scripts, styles and requests may not.
-const CSP = ["default-src 'none'", "script-src 'self'", "style-src 'self'", "style-src-attr 'unsafe-inline'", "font-src 'self'", "img-src 'self' https: data:", "media-src https:",
-  "connect-src 'self'", 'frame-src https://www.youtube-nocookie.com', "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'", "manifest-src 'self'"].join('; ');
+/** `to`: where else a form on this page may end up. */
+export const csp = (to = ''): string => ["default-src 'none'", "script-src 'self'", "style-src 'self'", "style-src-attr 'unsafe-inline'", "font-src 'self'", "img-src 'self' https: data:", "media-src https:",
+  "connect-src 'self'", 'frame-src https://www.youtube-nocookie.com', `form-action 'self'${to && ` ${to}`}`, "base-uri 'none'", "frame-ancestors 'none'", "manifest-src 'self'"].join('; ');
 
 export const headers: MiddlewareHandler<App> = async (c, next) => {
   await next();
   const h = c.res.headers;
   h.set('x-content-type-options', 'nosniff');
   h.set('referrer-policy', 'strict-origin-when-cross-origin');
-  h.set('cross-origin-opener-policy', 'same-origin');
+  // An app that opened these in a window of its own waits there for the answer.
+  h.set('cross-origin-opener-policy', /^\/(oauth\/|sign-in|confirm)/.test(c.req.path) ? 'unsafe-none' : 'same-origin');
   h.set('permissions-policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   // Without this line a cache in front of the site keeps an answer for two hours, whoever it was for.
   if (!h.has('cache-control')) h.set('cache-control', 'private, no-cache');
-  if (!h.has('content-security-policy')) h.set('content-security-policy', CSP);
+  if (!h.has('content-security-policy')) h.set('content-security-policy', csp());
   if (c.get('s').config.origin.startsWith('https:')) h.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
 };
 
 // What the game and other programs read stays open on a test site: they cannot type a password, and it is only test data.
-const OPEN = /^\/(api\/|mcp$|download\/|files\/|images\/)/;
+const OPEN = /^\/(api\/|mcp$|download\/|files\/|images\/|\.well-known\/|oauth\/(token|register|revoke)$)/;
 /** Keeps a test site to those who have its password. The browser asks for it; any name will do. */
 export const testSite: MiddlewareHandler<App> = async (c, next) => {
   const t = c.get('s').config.test;
@@ -79,7 +81,7 @@ export const changed: MiddlewareHandler<App> = async (c, next) => {
   await next();
   if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && c.res.status < 400) setCookie(c, 'changed', Date.now().toString(36), { path: '/', httpOnly: true, sameSite: 'Lax', secure: c.get('s').config.origin.startsWith('https:'), maxAge: EARLY + 4 });
 };
-const PERSONAL = /^\/(account|emails|sign-|confirm|preferences|report|moderation)/;
+const PERSONAL = /^\/(account|emails|sign-|confirm|oauth|preferences|report|moderation)/;
 
 export function signedIn(c: Ctx): Me {
   const me = c.get('me');
@@ -98,6 +100,11 @@ export function confirmed(c: Ctx, minutes = 10): Me {
 /** Stands in for an IP or email address in anything that is stored: a hash that needs this site's key, and is another one tomorrow. */
 export async function masked(c: Ctx, address = clientIp(c)): Promise<string> {
   return hex(new Uint8Array(await crypto.subtle.sign('HMAC', c.get('s').config.addressKey, utf8(`${new Date().toISOString().slice(0, 10)}|${address}`)))).slice(0, 24);
+}
+/** How often one account may do these, on the site or through the API: both count together. */
+const OFTEN = { upload: [40, 3600], publish: [30, 3600], image: [120, 3600], edit: [300, 3600], comment: [20, 600], follow: [200, 3600] } as const;
+export async function atMost(s: Services, me: { user_id: number }, what: keyof typeof OFTEN): Promise<void> {
+  const [max, seconds] = OFTEN[what]; if (await s.cache.add(`limit:${what}:${me.user_id}`, seconds) > max) throw new Refused('Too many requests. Try again later.', 429);
 }
 /** At most `max` in `seconds` for one person or address. */
 export async function limit(c: Ctx, what: string, max: number, seconds: number, whom?: string | number): Promise<void> {

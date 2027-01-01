@@ -21,7 +21,9 @@ export async function exportAccount(s: Services, user: number, prefs: Prefs): Pr
       links_sent: await all('select l.email::text, l.created_at as sent_at, l.expires_at, l.used_at from email_links l join users u on case when l.user_id is null then u.email = l.email else u.user_id = l.user_id end where u.user_id = $1 order by l.created_at'),
       copied_from_mod_db: await all('select p.slug::text as mod, i.file_name, i.url, i.state, i.created_at from imports i join projects p using (project_id) where i.user_id = $1 order by i.import_id'),
       other_accounts: await all('select provider, subject, label, verified_at from user_identities where user_id = $1 order by verified_at'),
-      api_tokens: await all('select label, scopes, expires_at, last_used_at, revoked_at from api_tokens where user_id = $1 order by token_id'),
+      tokens: await all("select t.label as name, t.scopes as permissions, p.slug::text as only_mod, t.created_at, t.expires_at, t.last_used_at from api_tokens t left join projects p using (project_id) where t.user_id = $1 and t.kind = 'personal' order by t.token_id"),
+      apps: await all('select g.client_name as name, g.client_host as site, g.client_id as app, g.scopes as permissions, p.slug::text as only_mod, g.created_at as connected_at, g.used_at as last_used_at from oauth_grants g left join projects p using (project_id) where g.user_id = $1 order by g.grant_id'),
+      github_workflows: await all('select p.slug::text as mod, t.repository, t.workflow, nullif(t.environment, \'\') as environment, t.created_at as added_at, t.used_at as last_used_at from trusted_publishers t join projects p using (project_id) where t.user_id = $1 order by t.publisher_id'),
     },
     preferences: {
       hide: named(prefs.hide), warn: named(prefs.warn), game_version: prefs.line || null, hide_obsolete: prefs.hideObsolete, lists: prefs.view, descriptions: prefs.layout, theme: prefs.theme, hidden_tags: prefs.tags,

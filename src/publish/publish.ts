@@ -1,7 +1,7 @@
 // From an uploaded file to a public release. Every rule that matters is checked again by the database (make_public).
 import { plainLine } from '../lib/tell.ts';
 import { officialMod, safeFileName } from '../api/official.ts';
-import type { Me } from '../auth/session.ts';
+import { via, type Me } from '../auth/session.ts';
 import { CODE, LICENCES, methodsFor, PROVIDERS, QUESTIONS, SEXUAL, SOURCES } from '../catalogue/ai.ts';
 import { Refused } from '../http.ts';
 import { hex, sha256, utf8 } from '../lib/bytes.ts';
@@ -165,7 +165,7 @@ export async function finishMod(t: Db, me: Me, project: number, d: Declaration, 
   if (held.some((r) => r.programs.length)) { if (!reason) throw new Refused(NO_REASON); await t.one("update releases set program_reason = $2 where release_id = any ($1::bigint[]) and programs <> '{}'", [ids, reason]); }
   await declare(t, me, project, ids, d); await makePublic(t, ids, visibility);
   await t.one('update releases r set public_at = x.at from unnest($1::bigint[], $2::timestamptz[]) as x(id, at) where r.release_id = x.id and x.at is not null', [ids, held.map((r) => r.public_at?.toISOString() ?? null)]); await keepDates(t, project);
-  await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) select $1, 'session', 'release.publish', 'release', x.r, jsonb_build_object('id', x.i, 'version', x.v) from unnest($2::bigint[], $3::text[], $4::text[]) as x(r, i, v)", [me.user_id, ids, held.map((r) => r.identifier), held.map((r) => r.version)]);
+  await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) select $1, $5, 'release.publish', 'release', x.r, jsonb_build_object('id', x.i, 'version', x.v) from unnest($2::bigint[], $3::text[], $4::text[]) as x(r, i, v)", [me.user_id, ids, held.map((r) => r.identifier), held.map((r) => r.version), via(me)]);
 }
 
 /** The mod as its versions have it: which one is offered, for which games, and with which labels. */
@@ -187,7 +187,7 @@ export async function redeclare(t: Db, me: Me, project: number, releases: number
   await t.one('update ai_disclosures set code = $2::text::ai_code_level, providers = $3::text[]::ai_provider[], provider_other = $4, declared_by = case when $6 then declared_by else $5::bigint end, changed_at = now() where release_id = any ($1::bigint[])', [ids, d.code, d.providers, d.other, me.user_id, !!correction]);
   if (correction) await t.one('update ai_disclosures set correction = $2, corrected_by = $3 where release_id = any ($1::bigint[])', [ids, correction, me.user_id]);
   await t.one('insert into ai_answers select r, x.category, x.place, x.methods::ai_method[] from unnest($1::bigint[]) as r cross join jsonb_to_recordset($2::text::jsonb) as x(category text, place text, methods text[]) on conflict (release_id, category, place) do update set methods = excluded.methods', [ids, JSON.stringify(d.answers)]);
-  await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) select $1, 'session', 'disclosure.change', 'release', x.id, x.was from jsonb_to_recordset($2::text::jsonb) as x(id bigint, was jsonb)", [me.user_id, JSON.stringify(other.map(({ release_id, correction: _, version: _v, ...was }) => ({ id: Number(release_id), was })))]);
+  await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) select $1, $3, 'disclosure.change', 'release', x.id, x.was from jsonb_to_recordset($2::text::jsonb) as x(id bigint, was jsonb)", [me.user_id, JSON.stringify(other.map(({ release_id, correction: _, version: _v, ...was }) => ({ id: Number(release_id), was }))), via(me)]);
   await t.one('select refresh_labels($1)', [project]); return other.map((r) => r.version as string);
 }
 
@@ -196,7 +196,7 @@ export async function addRelease(s: Services, db: Db, me: Me, project: number, u
   const programs = u.info.programs ?? []; if (d && programs.length && !reason) throw new Refused(NO_REASON);
   const key = parseVersion(u.info.version)!, version = formatVersion(key), file = `files/${hex(u.sha256)}/${u.file_name}`;
   const sign = new Uint8Array(await crypto.subtle.sign('Ed25519', s.config.signKey.secret, signedText(u.info.id, version, 'any', u.sha256)));
-  const r = await db.one('insert into releases (project_id, identifier, version, version_key, changelog_md, compiled_code, published_by, programs, program_reason) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict do nothing returning release_id', [project, u.info.id, version, key, changelog.slice(0, 50_000), u.info.compiled, me.user_id, programs, programs.length ? reason : '']);
+  const r = await db.one('insert into releases (project_id, identifier, version, version_key, changelog_md, compiled_code, published_by, programs, program_reason, published_via, built) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text::jsonb) on conflict do nothing returning release_id', [project, u.info.id, version, key, changelog.slice(0, 50_000), u.info.compiled, me.user_id, programs, programs.length ? reason : '', me.access?.kind === 'ci' ? 'oidc' : me.access ? 'token' : 'web', me.built ? JSON.stringify(me.built) : null]);
   if (!r) throw new Refused(`Version ${version} is already published. A published file never changes: raise the version in modinfo.json.`, 409);
   const id = r.release_id as number;
   await db.one('insert into release_files (release_id, file_name, object_key, size_bytes, sha256, signature) values ($1, $2, $3, $4, $5, $6)', [id, u.file_name, file, u.size_bytes, u.sha256, sign]);
@@ -206,7 +206,7 @@ export async function addRelease(s: Services, db: Db, me: Me, project: number, u
   await db.one("insert into scans (release_id, scanner, verdict) values ($1, 'package', 'pass')", [id]);
   if (d) { await declare(db, me, project, [id], d); await makePublic(db, [id], visibility); } else await db.one("update releases set state = 'held' where release_id = $1", [id]);
   if (at) { await db.one('update releases set public_at = $2 where release_id = $1', [id, at]); if (d) await keepDates(db, project); }
-  await db.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', $4, 'release', $2, $3::text::jsonb)", [me.user_id, id, JSON.stringify({ id: u.info.id, version, sha256: hex(u.sha256) }), d ? 'release.publish' : 'release.hold']);
+  await db.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, $5, $4, 'release', $2, $3::text::jsonb)", [me.user_id, id, JSON.stringify({ id: u.info.id, version, sha256: hex(u.sha256) }), d ? 'release.publish' : 'release.hold', via(me)]);
   await db.one('delete from uploads where upload_id = $1', [u.upload_id]);
   return id;
 }

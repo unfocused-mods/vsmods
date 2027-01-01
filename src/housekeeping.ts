@@ -1,4 +1,5 @@
 // What has to happen every hour: by a timer in Node, by a cron trigger on Cloudflare.
+import { forgetAccess } from './auth/access.ts';
 import { idleAccounts } from './auth/idle.ts';
 import { copyRest } from './moddb.ts';
 import { announceMissed, sendSummaries } from './notify.ts';
@@ -35,7 +36,7 @@ async function forget({ db }: Services): Promise<void> {
   await db.one(`delete from imports where ${old('created_at', KEEP.importList)}`);
   await db.one(`delete from comments c where ${gone} and not exists (select 1 from comments k where k.parent_id = c.comment_id)`);
   await db.one(`update comments set body_md = $1, about = '', moddb_user = null, moddb_name = null where ${gone} and body_md <> $1`, [ERASED]);
-  await forgetAsked(db);
+  await forgetAsked(db); await forgetAccess(db);
   await db.one(`delete from audit_log where ${old('created_at', KEEP.log)}`);
   await db.one(`delete from reports where state <> 'open' and ${old('coalesce(resolved_at, created_at)', KEEP.closedReport)}`);
   await db.one(`delete from notifications where ${old('updated_at', KEEP.notification)}`);

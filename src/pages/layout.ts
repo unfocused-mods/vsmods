@@ -8,7 +8,7 @@ import { attr, face, html, num, option, raw, type Html, type Part, type View } f
 /** The lists of all mods, by the order they are in. */
 export const LISTED = [['/mods', 'All mods'], ['/mods?sort=trending', 'Trending'], ['/mods?sort=new', 'New'], ['/mods?sort=updated', 'Recently updated'], ['/categories/packs', 'Modpacks']] as const;
 export const PLACES = [['/', 'Home'], ...LISTED, ['/account/following', 'Following']] as const;
-export const ACCOUNT = [['/account', 'Profile'], ['/account/notifications', 'Notifications'], ['/account/following', 'Following'], ['/account/searches', 'Saved searches'], ['/account/mods', 'My mods'], ['/account/import', 'Import'], ['/account/preferences', 'Preferences'], ['/account/security', 'Security'], ['/account/data', 'Your data']] as const;
+export const ACCOUNT = [['/account', 'Profile'], ['/account/notifications', 'Notifications'], ['/account/following', 'Following'], ['/account/searches', 'Saved searches'], ['/account/mods', 'My mods'], ['/account/import', 'Import'], ['/account/preferences', 'Preferences'], ['/account/security', 'Security'], ['/account/access', 'Tokens and apps'], ['/account/data', 'Your data']] as const;
 
 export async function viewOf(c: Ctx): Promise<View> {
   const s = c.get('s'), prefs = c.get('prefs'), by = [prefs.line, String(prefs.hide), prefs.hideObsolete];
