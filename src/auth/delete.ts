@@ -50,12 +50,13 @@ export async function deleteAccount(s: Services, user: number, choice: Choice): 
   });
 }
 
-/** Their versions, images, comments and counts go with them, and their files are queued for removal. Their ids stay closed for good. */
+/** Their versions, images, comments and counts go with them, and their files are queued for removal. An id that is in use on the
+ *  Mod DB goes back to whoever has it there. Any other stays closed for good: the game of somebody who has the mod would fetch a stranger's. */
 export async function removeMods(t: Db, ids: number[]): Promise<void> {
   const packs = (await t.all(`select distinct x.project_id from pack_entries e join releases r on r.release_id = e.entry_release join releases x on x.release_id = e.release_id
     where r.project_id = any ($1::bigint[]) and x.project_id <> all ($1::bigint[])`, [ids])).map((r) => r.project_id);
   await t.one('delete from pack_entries e using releases r where r.release_id = e.entry_release and r.project_id = any ($1::bigint[])', [ids]);
-  await t.one("update mod_ids set state = 'retired', project_id = null, claimed_at = null where project_id = any ($1::bigint[])", [ids]);
+  await t.one("update mod_ids set state = case when official_id is null then 'retired' else 'reserved' end::mod_id_state, project_id = null, claimed_at = null where project_id = any ($1::bigint[])", [ids]);
   await t.one('delete from projects where project_id = any ($1::bigint[])', [ids]);
   await t.one('select count(refresh_labels(x)) from unnest($1::bigint[]) as x', [packs]);
 }

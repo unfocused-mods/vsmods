@@ -39,10 +39,10 @@ export const uploaded = (avatar: string): boolean => avatar.startsWith('avatars/
 export const face = (v: View, name: string, avatar = '', cls = ''): Html => html`<span class="face${cls && ` ${cls}`}${v.art.has(avatar) ? ' art' : uploaded(avatar) ? ' pic' : ''}">${uploaded(avatar) ? html`<img src="${imageUrl(avatar)}" alt="" width="64" height="64" loading="lazy" decoding="async">` : avatar ? art(v, avatar, name) : html`<span aria-hidden="true">${([...name][0] ?? '?').toUpperCase()}</span>`}</span>`;
 /** The reader asked for a warning about this, or not to see it: no picture, and the page asks first. */
 export const concealed = (p: Prefs, labels: bigint): boolean => !!(labels & (p.hide | p.warn) & SEXUAL_MASK);
-/** Every picture fills the same 3:2 tile. One of another shape is cropped and keeps its top; in a tile with text, more of it goes on below the text. */
-export function thumb(v: View, m: Pick<Card, 'name' | 'summary' | 'image' | 'category_id' | 'labels'> & { small?: string | null }, size: 'small' | 'large' = 'small'): Html {
+/** Every picture fills the same 3:2 tile. One of another shape is cropped and keeps its top; in a tile with text, a square one goes on below the text. */
+export function thumb(v: View, m: Pick<Card, 'name' | 'summary' | 'image' | 'category_id' | 'labels'> & { small?: string | null; tall?: boolean }, size: 'small' | 'large' = 'small'): Html {
   const d = drawingFor(m);
-  return m.image && !concealed(v.prefs, m.labels) ? html`<span class="ph"><img src="${imageUrl(size === 'small' && m.small ? m.small : m.image)}" alt="" ${size === 'large' ? raw('fetchpriority="high"') : raw('loading="lazy"')} decoding="async" referrerpolicy="no-referrer" data-art="${v.art.has(d) ? d : ''}"></span>` : html`<span class="ph art">${art(v, d, m.name)}</span>`;
+  return m.image && !concealed(v.prefs, m.labels) ? html`<span class="ph${m.tall ? ' tall' : ''}"><img src="${imageUrl(size === 'small' && m.small ? m.small : m.image)}" alt="" ${size === 'large' ? raw('fetchpriority="high"') : raw('loading="lazy"')} decoding="async" referrerpolicy="no-referrer" data-art="${v.art.has(d) ? d : ''}"></span>` : html`<span class="ph art">${art(v, d, m.name)}</span>`;
 }
 
 /** Who made it: their picture and their name. */
