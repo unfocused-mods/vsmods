@@ -4,7 +4,8 @@ import { Hono } from 'hono';
 import { removeMods } from '../auth/delete.ts';
 import { disclosureOf, releasesOf, type Project, type Release } from '../catalogue/project.ts';
 import { confirmed, limit, PUBLISHING, Refused, signedIn, type App, type Ctx } from '../http.ts';
-import { readAgain, unfinishedOf } from '../moddb.ts';
+import { unfinishedOf } from '../moddb.ts';
+import { marksOf, onlyChanged, startSync, told } from '../resync.ts';
 import { columns, readDeclaration, readDetails, readReason, readVersions, redeclare, settle, type Details } from '../publish/publish.ts';
 import type { Db } from '../services.ts';
 import { categoryBox, changelogBox, declaration, finish, gamesBox, isConfirmed, mine, nameBox, needsKey, optionalBoxes, programsBox, sourceBox, visibilityBox } from './forms.ts';
@@ -27,26 +28,28 @@ async function saveReason(t: Db, project: number, releases: number[], reason: st
   if (!reason) throw new Refused('Executable files: say why the mod needs them.'); await t.one("update releases set program_reason = $3 where project_id = $1 and release_id = any ($2::bigint[]) and programs <> '{}'", [project, releases, reason]);
 }
 const log = (t: Db, user: number, action: string, subject: string, id: number, detail: object) => t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', $2, $3, $4, $5::text::jsonb)", [user, action, subject, id, JSON.stringify(detail)]);
+/** What the form shows of a mod, to tell what was changed in it. */
+const openedWith = (p: Record<string, any>) => ({ name: p.name, summary: p.summary, body: `${p.body_format}\n${p.body}`, tags: p.tags, issues_url: p.issues_url, wiki_url: p.wiki_url, website_url: p.website_url, donate_url: p.donate_url, video_url: p.video_url, source_url: p.source_access === 'public' ? p.source_url : null });
 /** The version whose labels the mod has. */
 const currentOf = (p: Project, l: Release[]): Release | undefined => l.find((r) => r.release_id === p.current_release) ?? l.find((r) => r.state === 'public');
 
 editing.get('/account/mods/:slug', async (c) => {
   if (!c.get('me')) return signIn(c);
   const p = await mine(c), here = `/account/mods/${p.slug}`; if (p.status === 'draft') return c.redirect(`${here}/finish`);
-  const v = await viewOf(c), { db } = c.get('s'), [linked, pictures, releases, open] = await Promise.all([db.one("select 1 from user_identities where user_id = $1 and provider = 'moddb'", [c.get('me')!.user_id]), db.all("select image_id, object_key, role from project_images where project_id = $1 order by role = 'card' desc, position, image_id", [p.id]), releasesOf(db, p.id, true), unfinishedOf(db, p.owner_id)]), now = currentOf(p, releases), left = open.find((x) => x.id === p.id), out = releases.filter((r) => r.state !== 'held');
+  const v = await viewOf(c), { db } = c.get('s'), [linked, pictures, releases, open] = await Promise.all([db.one("select 1 from user_identities where user_id = $1 and provider = 'moddb'", [c.get('me')!.user_id]), db.all("select image_id, object_key, role from project_images where project_id = $1 order by role = 'card' desc, position, image_id", [p.id]), releasesOf(db, p.id, true), unfinishedOf(db, p.owner_id)]), now = currentOf(p, releases), left = open.find((x) => x.id === p.id), differs = Object.keys(p.moddb_differs), out = releases.filter((r) => r.state !== 'held');
   const picture = (x: Record<string, any>) => html`<li><img src="${imageUrl(x.object_key)}" alt=""><span>${x.role === 'card' ? html`<b>Thumbnail</b>` : html`<form method="post" action="${here}/images/${x.image_id}/card"><button class="link">Use as thumbnail</button></form>`}</span><form method="post" action="${here}/images/${x.image_id}/remove"><button class="link">Remove</button></form></li>`;
   const version = (r: Release) => ({ title: r.version, note: html`${r.public_at ? day(r.public_at) : r.state}${r.retraction && `. ${r.state === 'blocked' ? 'Blocked by a moderator' : 'Retracted'}: ${r.retraction}`}`, action: r.state === 'blocked' ? '' : html`<a class="btn" href="${here}/versions/${r.release_id}">Edit</a>` });
   return page(c, { v, title: `Edit ${p.name}`, index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`${titled(p.name, html`<a class="btn" href="/mods/${p.slug}">View</a><a class="btn go" href="${here}/release">New version</a>`)}${c.req.query('new') && html`<p class="intro"><span class="hl">Published.</span> Add images below.</p>`}
 ${left && html`<p class="intro"><span class="hl">${left.held ? `${many(left.held, 'imported version')} not finished.` : 'Versions are being copied.'}</span> <a href="${here}/${left.held ? 'finish' : 'import'}">${left.held ? 'Finish' : 'Details'}</a></p>`}
 ${section('Images', html`${pictures.length > 0 && html`<ul class="pictures">${pictures.map(picture)}</ul>`}<input type="file" id="image" accept="image/png,image/jpeg,image/webp,image/gif" multiple aria-label="Images" data-to="${here}/images"><div id="image-out" role="status"></div>`, 'PNG, JPEG, WebP or GIF, up to 5 MB. The first is the thumbnail.')}
-<form id="declare" method="post" action="${here}" data-kind="edit" ${attr('data-compiled', out.some((r) => r.state === 'public' && r.compiled_code !== false))}>${nameBox(p)}${categoryBox(v, p.category_id)}${p.source_correction ? html`${section('Source and licence', html`<p><span class="hl">Corrected by a moderator: ${p.source_correction}</span></p>`, 'Cannot be changed here.')}` : sourceBox(p)}
+<form id="declare" method="post" action="${here}" data-kind="edit" ${attr('data-compiled', out.some((r) => r.state === 'public' && r.compiled_code !== false))}><input type="hidden" name="was" value="${await marksOf(openedWith(p))}">${nameBox(p)}${categoryBox(v, p.category_id)}${p.source_correction ? html`${section('Source and licence', html`<p><span class="hl">Corrected by a moderator: ${p.source_correction}</span></p>`, 'Cannot be changed here.')}` : sourceBox(p)}
 ${now && html`${await answersOf(db, now)}${programsBox(now.programs, now.program_reason)}${out.length > 1 && section('Apply to', html`<div class="chips" role="radiogroup" aria-label="Apply to">${chip('apply', 'current', `Version ${now.version}`, true, 'radio')}${chip('apply', 'all', `All ${out.length} versions`, false, 'radio')}</div>`, `AI usage, sexual content and executable files. The mod has the labels of ${now.version}. Each version can be edited under Versions.`)}`}
 ${p.status === 'locked' ? section('Visibility', html`<p><span class="hl">Locked by a moderator${p.lock_reason && `: ${p.lock_reason}`}</span></p>`, 'Only its team can open it.') : visibilityBox(p.status, true)}${await optionalBoxes(db, p)}
 ${section('Obsolete', html`<label class="tick"><input type="checkbox" name="obsolete" value="1" ${attr('checked', p.obsolete)}><span>Obsolete</span></label><label class="line"><span>Reason</span><input name="obsolete_note" maxlength="120" value="${p.obsolete_note}"></label>`)}
 ${section('Comments', html`<label class="tick"><input type="checkbox" name="comments_open" value="1" ${attr('checked', p.comments_open)}><span>Allow comments</span></label>`)}${finish('Save')}</form>
 ${section('Versions', html`${things(out.slice(0, 8).map(version))}${out.length > 8 && html`<details class="older"><summary>Older</summary>${things(out.slice(8).map(version))}</details>`}`, 'Changelog, game versions, AI usage and retraction.')}
 ${section('Team', html`<p>${[p.author, ...p.team.map((m) => m.author)].join(', ')}</p><p><a class="btn" href="${here}/team">Team${p.role === 'owner' && ' and ownership'}</a></p>`)}
-${p.role === 'owner' && p.official_page && linked && section('Mod DB', html`<form method="post" action="${here}/moddb"><p>${p.moddb_read_at ? html`Comments and download counts imported ${ago(p.moddb_read_at).toLowerCase()}.` : 'Comments and download counts are not imported.'}</p><p><button class="btn">${p.moddb_read_at ? 'Import again' : 'Import'}</button></p></form>`, 'New comments are added. Comments removed there are removed here.')}
+${p.role === 'owner' && p.official_page && linked && section('Mod DB', html`<form method="post" action="${here}/moddb"><p>${p.moddb_read_at ? html`Synced ${ago(p.moddb_read_at).toLowerCase()}.` : 'Not synced.'}</p>${differs.length > 0 && html`<p><span class="hl">Different there:</span> ${told(differs).join(', ')}. <a href="/account/import#mod-${p.official_id}">Choose</a></p>`}<p><button class="btn">Sync</button></p></form>`, 'New versions, game versions, changelogs, details, images, comments and download counts. What you changed here stays.')}
 ${p.role === 'owner' && section('Delete', html`<p><a class="btn" href="${here}/delete">Delete mod</a></p>`)}` });
 });
 editing.post('/account/mods/:slug', async (c) => {
@@ -59,7 +62,10 @@ editing.post('/account/mods/:slug', async (c) => {
   await db.tx(async (t) => {
     await stillMay(t, me, p.id);
     // A moderator can have decided something since. What they set stays.
-    const is = (await t.one('select source_correction, source_access::text, source_url, licence_spdx from projects where project_id = $1 for update', [p.id]))!; if (is.source_correction) Object.assign(d, { source: is.source_access, sourceUrl: is.source_url, licence: is.licence_spdx });
+    const is = (await t.one('select source_correction, source_access::text, source_url, licence_spdx, name, summary, body, body_format, tags, issues_url, wiki_url, website_url, donate_url, video_url from projects where project_id = $1 for update', [p.id]))!; if (is.source_correction) Object.assign(d, { source: is.source_access, sourceUrl: is.source_url, licence: is.licence_spdx });
+    // So can a sync, or somebody else on the team. What was not changed in this form is left as it is now.
+    const now = openedWith(is), x = await onlyChanged({ name: d.name, summary: d.summary, body: `${d.format}\n${d.body}`, tags: d.tags, ...d.links, source_url: d.source === 'public' ? d.sourceUrl : null }, f.get('was'), now as never) as typeof now;
+    Object.assign(d, { name: x.name, summary: x.summary, tags: x.tags, links: { issues_url: x.issues_url, wiki_url: x.wiki_url, website_url: x.website_url, donate_url: x.donate_url, video_url: x.video_url }, format: x.body.slice(0, x.body.indexOf('\n')), body: x.body.slice(x.body.indexOf('\n') + 1) }); if (d.source === 'public' && x.source_url) d.sourceUrl = x.source_url;
     await saveDetails(t, p.id, d); if (answers) await redeclare(t, me, p.id, ids, answers); if (f.has('program_reason')) await saveReason(t, p.id, ids, readReason(f));
     await t.one("update projects set status = case when status = 'locked' or $2::text = 'locked' then status else $2::text::project_status end, obsolete = $3, obsolete_note = $4, comments_open = $5 where project_id = $1", [p.id, to, f.get('obsolete') === '1', String(f.get('obsolete_note') ?? '').trim().slice(0, 120), f.get('comments_open') === '1']);
     await log(t, me.user_id, 'project.edit', 'project', p.id, { visibility: to, source: d.source, licence: d.licence });
@@ -67,7 +73,7 @@ editing.post('/account/mods/:slug', async (c) => {
   return c.redirect(`/mods/${p.slug}`, 303);
 });
 
-editing.post('/account/mods/:slug/moddb', async (c) => { const me = signedIn(c), p = await mine(c, ['owner']); await limit(c, 'moddb', 60, 600); await readAgain(c.get('s'), me, p); return c.redirect(`/account/mods/${p.slug}/import?open=1`, 303); });
+editing.post('/account/mods/:slug/moddb', async (c) => { const me = signedIn(c), p = await mine(c, ['owner']); await limit(c, 'moddb', 60, 600); await startSync(c.get('s'), me, p.id); return c.redirect(`/account/import#mod-${p.official_id}`, 303); });
 
 // ---- one version
 async function versionAt(c: Ctx, p: Project): Promise<Release> {
@@ -77,14 +83,15 @@ editing.get('/account/mods/:slug/versions/:id{[0-9]+}', async (c) => {
   if (!c.get('me')) return signIn(c);
   const p = await mine(c), r = await versionAt(c, p), here = `/account/mods/${p.slug}`, { db } = c.get('s'), v = await viewOf(c); if (r.state === 'held') return c.redirect(`${here}/finish`);
   return page(c, { v, title: `${p.name} ${r.version}`, index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`<p class="crumb"><a href="${here}">${p.name}</a></p><h1>Version ${r.version}</h1>${r.state === 'retracted' && html`<p class="intro"><span class="hl">Retracted.</span> ${r.retraction}</p>`}
-<form id="declare" method="post" data-kind="version">${await gamesBox(db, r.games)}${changelogBox(r.changelog_md)}${await answersOf(db, r)}${programsBox(r.programs, r.program_reason)}${finish('Save')}</form>
+<form id="declare" method="post" data-kind="version"><input type="hidden" name="was" value="${await marksOf({ games: r.games, log: r.changelog_md })}">${await gamesBox(db, r.games)}${changelogBox(r.changelog_md)}${await answersOf(db, r)}${programsBox(r.programs, r.program_reason)}${finish('Save')}</form>
 ${r.state === 'retracted' ? section('Retracted', html`<form method="post" action="${here}/versions/${r.release_id}/restore"><button class="btn">Undo retraction</button></form>`, 'Players who have this version are warned.')
     : section('Retract', html`<form class="add" method="post" action="${here}/versions/${r.release_id}/retract"><input name="reason" required maxlength="300" placeholder="Reason" aria-label="Reason"><button class="btn">Retract</button></form>`, 'A retracted version stays downloadable. Players who have it are warned.')}` });
 });
 editing.post('/account/mods/:slug/versions/:id{[0-9]+}', async (c) => {
-  const me = signedIn(c), { db } = c.get('s'), f = await c.req.formData(), p = await mine(c), r = await versionAt(c, p), games = await readVersions(db, f), answers = f.has('code') ? readDeclaration(f) : null; if (r.state === 'held') throw new Refused(`Finish ${p.name} first.`, 409);
+  const me = signedIn(c), { db } = c.get('s'), f = await c.req.formData(), p = await mine(c), r = await versionAt(c, p), sent = await readVersions(db, f), answers = f.has('code') ? readDeclaration(f) : null; if (r.state === 'held') throw new Refused(`Finish ${p.name} first.`, 409);
   await db.tx(async (t) => {
-    await stillMay(t, me, p.id); await t.one('update releases set changelog_md = $2 where release_id = $1', [r.release_id, String(f.get('changelog') ?? '').slice(0, 50_000)]);
+    await stillMay(t, me, p.id); const now = (await t.one('select changelog_md as log, array(select game_version from release_game_versions g where g.release_id = r.release_id) as games from releases r where release_id = $1', [r.release_id]))!, x = await onlyChanged({ games: sent, log: String(f.get('changelog') ?? '').slice(0, 50_000) }, f.get('was'), { games: now.games as string[], log: now.log as string }), { games } = x;
+    await t.one('update releases set changelog_md = $2 where release_id = $1', [r.release_id, x.log]);
     await t.one('delete from release_game_versions where release_id = $1 and game_version <> all ($2::text[])', [r.release_id, games]); await t.one('insert into release_game_versions (release_id, game_version) select $1, unnest($2::text[]) on conflict do nothing', [r.release_id, games]);
     if (answers) await redeclare(t, me, p.id, [r.release_id], answers); if (f.has('program_reason')) await saveReason(t, p.id, [r.release_id], readReason(f));
     await settle(t, p.id); await log(t, me.user_id, 'release.edit', 'release', r.release_id, { games });

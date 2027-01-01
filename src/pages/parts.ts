@@ -30,7 +30,7 @@ export const day = (at: Date | string): string => new Date(at).toLocaleDateStrin
 export const bytes = (n: number): string => (n < 1024 ** 2 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
 
 /** A page's name, with what can be done there at the other end of the line. */
-export const titled = (t: string, actions: Part = ''): Html => html`<div class="title"><h1 class="${t.length > 26 ? 'long' : ''}">${t}</h1>${actions && html`<p>${actions}</p>`}</div>`;
+export const titled = (t: string, actions: Part = ''): Html => html`<div class="title"><h1 class="${t.length > 26 ? 'long' : ''}">${t}</h1>${actions && html`<div>${actions}</div>`}</div>`;
 
 /** A drawing, or its first letter where there are no drawings. */
 export const art = (v: View, name: string, letter = name, lazy = true): Html => v.art.has(name) ? html`<img src="/art/${name}.png" alt="" ${lazy ? raw('loading="lazy"') : ''}>` : html`<b class="letter" aria-hidden="true">${([...letter][0] ?? '?').toUpperCase()}</b>`;
@@ -66,21 +66,24 @@ export function versions(v: View, lines: string[]): Html | string {
   const text = works(lines, v.lines); if (!lines.length) return text;
   return html`<span class="vers" tabindex="0">${text}<span class="pop" role="tooltip" aria-label="${lines.join(', ')}"><span class="lines">${[...v.lines].reverse().map((l) => html`<i class="${lines.includes(l) ? 'y' : ''}">${l}</i>`)}</span></span></span>`;
 }
-export const warned = (v: View, labels: bigint): Part => { const w = [...contentOf(labels), ...(labels & PROGRAMS.bit ? [PROGRAMS.title] : []), ...warningsFor(labels, v.prefs.warn)]; return w.length > 0 && html`<span class="wl">${w.map((t) => html`<span class="warn">${t}</span>`)}</span>`; };
+export const warned = (v: View, labels: bigint, first: Part[] = []): Part => { const w = [...contentOf(labels), ...(labels & PROGRAMS.bit ? [PROGRAMS.title] : []), ...warningsFor(labels, v.prefs.warn)]; return first.length + w.length > 0 && html`<span class="wl">${first}${w.map((t) => html`<span class="warn">${t}</span>`)}</span>`; };
+/** What somebody sees of their own mod in a list, in place of who made it and of Follow and Download. */
+export interface Own { chips: Part[]; by: Part; acts: Part }
 
-export function row(v: View, m: Card, tagUrl = (t: string) => `/mods?tag=${encodeURIComponent(t)}`, on: string[] = []): Html {
-  return html`<li class="row${m.obsolete ? ' gone' : ''}"><div class="in"><label class="cmp" hidden><input type="checkbox" value="${m.slug}" data-pick="${m.name}" aria-label="Compare ${m.name}"></label>
+export function row(v: View, m: Card, tagUrl = (t: string) => `/mods?tag=${encodeURIComponent(t)}`, on: string[] = [], own?: Own): Html {
+  return html`<li class="row${m.obsolete ? ' gone' : ''}"><div class="in">${!own && html`<label class="cmp" hidden><input type="checkbox" value="${m.slug}" data-pick="${m.name}" aria-label="Compare ${m.name}"></label>`}
 <a class="t" href="${modUrl(m)}" tabindex="-1" aria-hidden="true">${thumb(v, m)}</a>
-<div class="what"><a class="n" href="${modUrl(m)}">${m.name}</a>${m.obsolete && html` <small>Obsolete${m.obsolete_note && `: ${m.obsolete_note}`}</small>`} ${warned(v, m.labels)}<p>${m.summary}</p><p class="by">${byline(v, m)}${m.side && html`<span>${title(SIDES, m.side)}</span>`}${m.tags.slice(0, 5).map((t) => html`<a class="tag${on.includes(t) ? ' on' : ''}" href="${tagUrl(t)}">${t}</a>`)}</p></div>
-<div class="c v">${versions(v, m.lines)}</div><div class="c d">${downloads(m.downloads)}</div><div class="c f"><b>${num(m.follows)}</b> <i>followers</i></div><div class="c w">${ago(m.updated_at)}</div><div class="c a">${followButton(v, m)}${m.kind === 'modpack' ? '' : html`<a class="btn" href="${modUrl(m, 'download')}" rel="nofollow" aria-label="Download ${m.name}">Download</a>`}</div></div></li>`;
+<div class="what"><a class="n" href="${modUrl(m)}">${m.name}</a>${m.obsolete && html` <small>Obsolete${m.obsolete_note && `: ${m.obsolete_note}`}</small>`} ${warned(v, m.labels, own?.chips)}<p>${m.summary}</p><p class="by">${own ? own.by : byline(v, m)}${m.side && html`<span>${title(SIDES, m.side)}</span>`}${m.tags.slice(0, 5).map((t) => html`<a class="tag${on.includes(t) ? ' on' : ''}" href="${tagUrl(t)}">${t}</a>`)}</p></div>
+<div class="c v">${versions(v, m.lines)}</div><div class="c d">${downloads(m.downloads)}</div><div class="c f"><b>${num(m.follows)}</b> <i>followers</i></div><div class="c w">${ago(m.updated_at)}</div><div class="c a">${own ? own.acts : html`${followButton(v, m)}${m.kind === 'modpack' ? '' : html`<a class="btn" href="${modUrl(m, 'download')}" rel="nofollow" aria-label="Download ${m.name}">Download</a>`}`}</div></div></li>`;
 }
-export function rows(v: View, ms: Card[], { sort, sortUrl, tagUrl, on, head = true }: { sort?: string; sortUrl?: (k: string) => string; tagUrl?: (t: string) => string; on?: string[]; head?: boolean } = {}): Html {
+export function rows(v: View, ms: Card[], { sort, sortUrl, tagUrl, on, head = true, own }: { sort?: string; sortUrl?: (k: string) => string; tagUrl?: (t: string) => string; on?: string[]; head?: boolean; own?: (m: Card) => Own } = {}): Html {
   const h = (k: string, t: string) => (sortUrl ? html`<a href="${sortUrl(k)}" ${sort === k ? raw('aria-current="true"') : ''}>${t}</a>` : t);
-  return html`<div class="rows">${head && html`<div class="cols"><span class="m">${h('name', 'Mod')}</span><span class="c v">Versions</span><span class="c d">${h('downloads', 'Downloads')}</span><span class="c f">${h('followers', 'Followers')}</span><span class="c w">${h('updated', 'Updated')}</span><span class="c a"></span></div>`}<ul id="items">${ms.map((m) => row(v, m, tagUrl, on))}</ul></div>`;
+  return html`<div class="rows${own ? ' mine' : ''}">${head && html`<div class="cols"><span class="m">${h('name', 'Mod')}</span><span class="c v">Versions</span><span class="c d">${h('downloads', 'Downloads')}</span><span class="c f">${h('followers', 'Followers')}</span><span class="c w">${h('updated', 'Updated')}</span><span class="c a"></span></div>`}<ul id="items">${ms.map((m) => row(v, m, tagUrl, on, own?.(m)))}</ul></div>`;
 }
-export const tile = (v: View, m: Card, note?: string): Html => html`<a class="tile" href="${modUrl(m)}">${thumb(v, m)}${warned(v, m.labels)}<span class="txt"><span class="say3"><b>${m.name}</b><br>${m.summary}</span><span class="foot">${face(v, m.author, m.avatar, 'mini')}<span>${m.author}</span>${note ? html`<span>${note}</span>` : downloads(m.downloads)}</span></span></a>`;
+export const tile = (v: View, m: Card, note?: string, chips?: Part[]): Html => html`<a class="tile" href="${modUrl(m)}">${thumb(v, m)}${warned(v, m.labels, chips)}<span class="txt"><span class="say3"><b>${m.name}</b><br>${m.summary}</span><span class="foot">${face(v, m.author, m.avatar, 'mini')}<span>${m.author}</span>${note ? html`<span>${note}</span>` : downloads(m.downloads)}</span></span></a>`;
 export const tiles = (v: View, ms: Card[], lines = 0, note?: (m: Card) => string, id = ''): Html => html`<div class="tiles" ${id && html`id="${id}"`} ${lines ? html`data-rows="${lines}" data-least="${lines + 2}"` : ''}>${ms.map((m) => tile(v, m, note?.(m)))}</div>`;
 
+export const viewSwitch = (v: View): Html => html`<span class="seg" role="group" aria-label="View"><button form="set-view" name="view" value="list" aria-pressed="${String(v.prefs.view === 'list')}">List</button><button form="set-view" name="view" value="grid" aria-pressed="${String(v.prefs.view === 'grid')}">Grid</button></span>`;
 export const heading = (t: Part, more: Part = '', note: Part = ''): Html => html`<div class="head"><h2>${t}</h2>${note && html`<p>${note}</p>`}${more && html`<p class="more">${more}</p>`}</div>`;
 export const link = (href: string, t: Part): Html => html`<a href="${href}">${t}</a>`;
 export const option = (value: string, t: string, current: string): Html => html`<option value="${value}" ${value === current ? raw('selected') : ''}>${t}</option>`;

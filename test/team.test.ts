@@ -214,3 +214,10 @@ test('two things at once do not stop each other', async () => {
     assert.ok(who!.open || (who!.closed ? who!.status === 'locked' : !who!.heir), `a mod nobody answers for: ${n} ${JSON.stringify(who)}`);
   }
 });
+test('My mods has the list and the grid, with what only its author needs', async () => {
+  const { db } = site, { b, user } = await join('minelist'), one = await addMod(site, 'minepub', { name: 'Mine A' }), two = await addMod(site, 'minepriv', { name: 'Mine B' }), three = await addMod(site, 'minehelp', { name: 'Mine C' });
+  await db.one("update projects set owner_id = $2, downloads = 50 where project_id = $1", [one.project, user]); await db.one("update projects set owner_id = $2, status = 'private', downloads = 70 where project_id = $1", [two.project, user]); await db.one("insert into project_members (project_id, user_id, role, accepted_at) values ($1, $2, 'contributor', now())", [three.project, user]);
+  const page = async (q = '') => (await b.go(`/account/mods${q}`)).text(), l = await page('?sort=downloads'), rows = l.split('class="row"').slice(1); assert.match(l, /3 mods/); assert.deepEqual(rows.map((r) => /Mine [ABC]/.exec(r)![0]), ['Mine B', 'Mine A', 'Mine C']);
+  const of = (n: string) => rows.find((r) => r.includes(n))!; assert.match(of('Mine B'), />Private</); assert.match(of('Mine B'), /\/account\/mods\/minepriv"[^>]*>Edit</); assert.match(of('Mine A'), />New version</); assert.doesNotMatch(of('Mine A'), />Private</); assert.match(of('Mine C'), />Contributor</); assert.match(of('Mine C'), />Team</); assert.doesNotMatch(of('Mine C'), />Edit<|>New version</); assert.doesNotMatch(l, />Follow<|Compare/);
+  await b.go('/preferences/set', { form: { view: 'grid' } }); const g = await page('?sort=name'); assert.equal(g.split('class="held"').length, 4); assert.ok(g.indexOf('Mine A') < g.indexOf('Mine B') && g.indexOf('Mine B') < g.indexOf('Mine C')); assert.match(g, />Private</); assert.match(g, />Edit</); assert.equal((await b.go('/account/mods?sort=nonsense')).status, 200);
+});

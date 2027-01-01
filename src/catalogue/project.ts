@@ -9,7 +9,7 @@ export interface Release {
 export interface Project {
   id: number; slug: string; name: string; summary: string; body: string; body_format: string; body_text: string; tags: string[]; kind: string; status: string; side: string | null; obsolete: boolean; obsolete_note: string;
   licence_spdx: string | null; source_access: string | null; source_url: string | null; issues_url: string | null; wiki_url: string | null; website_url: string | null; donate_url: string | null; video_url: string | null;
-  comments_open: boolean; official_id: number | null; official_page: number | null; downloads: number; moddb_downloads: number; moddb_read_at: Date | null; follows: number; comments: number; labels: bigint; category_id: string; current_release: number | null; updated_at: Date; published_at: Date | null; created_at: Date;
+  comments_open: boolean; official_id: number | null; official_page: number | null; downloads: number; moddb_downloads: number; moddb_read_at: Date | null; moddb_differs: Record<string, { mark: string; there: string }>; follows: number; comments: number; labels: bigint; category_id: string; current_release: number | null; updated_at: Date; published_at: Date | null; created_at: Date;
   owner_id: number; handle: string; author: string; avatar: string; image: string | null; lines: string[]; ids: string[]; lock_reason: string | null; source_correction: string | null; role: 'owner' | 'maintainer' | 'contributor' | null;
   /** Besides the owner. */ team: { handle: string; author: string; avatar: string; role: 'maintainer' | 'contributor' }[];
 }
