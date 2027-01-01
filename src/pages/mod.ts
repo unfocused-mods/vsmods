@@ -59,7 +59,7 @@ mod.get('/mods/:slug/:tab?', async (c) => {
     return c.html(html`<section id="comments" data-n="${p.comments}">${commentsPart(c, v, p, talk, await newsOf(c, p, talk))}</section>`);
   }
   // All of it is asked for by the address, at once. Nothing of a mod that this reader may not see gets any further.
-  const waiting = Promise.all([releasesOf(db, slug, true), db.all("select i.object_key, i.small, i.caption, i.width, i.height from project_images i join projects p using (project_id) where p.slug = $1 and i.role <> 'icon' order by i.role = 'card' desc, i.position", [slug]), beside(db, slug, prefs), talkOf(c, slug)]); waiting.catch(() => {});
+  const waiting = Promise.all([releasesOf(db, slug, true), db.all("select i.object_key, i.small, i.caption, i.width, i.height, i.hidden from project_images i join projects p using (project_id) where p.slug = $1 and i.role <> 'icon' order by i.role = 'card' desc, i.position", [slug]), beside(db, slug, prefs), talkOf(c, slug)]); waiting.catch(() => {});
   const [p, v] = await Promise.all([projectAt(c), viewOf(c)]), cat = v.cats.get(p.category_id), top = cat?.parent ? v.cats.get(cat.parent) : undefined;
   if (concealed(v.prefs, p.labels) && !p.role) {  // asked not to see this, or to be told first
     const seen = (getCookie(c, 'shown') ?? '').split('.').filter((x) => /^\d+$/.test(x)), me = String(p.id);
@@ -94,6 +94,8 @@ mod.get('/film/:id{[A-Za-z0-9_-]{6,20}\\.jpg}', async (c) => {
 function gallery(v: View, p: Project, pictures: Record<string, any>[]): Html {
   const video = p.video_url && youtube(p.video_url);
   if (!pictures.length && !video) return html`<div class="view">${thumb(v, p)}</div>`;
+  // A thumbnail that is only for lists is shown here where there is nothing else.
+  const among = pictures.filter((x) => !x.hidden); if (among.length || video) pictures = among;
   const first = pictures[0], items = [...pictures.map((x, i) => html`<a href="${imageUrl(x.object_key)}" target="_blank" aria-label="Image ${i + 1}" data-caption="${x.caption}"><img src="${imageUrl(x.small ?? x.object_key)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></a>`), ...(video ? [html`<a class="vid" href="https://www.youtube.com/watch?v=${video}" target="_blank" rel="noopener noreferrer" data-film="${video}" aria-label="Video"><img src="/film/${video}.jpg" alt="" loading="lazy"></a>`] : [])];
   return html`<div id="gallery" role="group" aria-label="Images"><div class="view" id="view">${first ? html`<a class="ph" href="${imageUrl(first.object_key)}" target="_blank"><img src="${imageUrl(first.object_key)}" alt="${first.caption || p.name}" fetchpriority="high" referrerpolicy="no-referrer"></a>` : html`<a class="film" href="https://www.youtube.com/watch?v=${video}" target="_blank" rel="noopener noreferrer" data-film="${video}"><img src="/film/${video}.jpg" alt=""><span>Play video</span></a>`}</div><div class="strip" id="strip" ${attr('hidden', items.length < 2)}>${items}</div></div>`;
 }

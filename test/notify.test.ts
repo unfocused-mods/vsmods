@@ -13,7 +13,7 @@ async function join(handle: string): Promise<{ b: Browser; user: number; email: 
   const b = site.browser(), email = `${handle}@example.org`; await b.go('/sign-in/email', { form: { email, next: '/' } }); const link = /http:\/\/localhost:8787(\/sign-in\/email\/\S+)/.exec(site.sent.at(-1)!.text)![1]!;
   const r = await b.go(link, { form: { handle, agree: '1' } }); assert.equal(r.status, 303, await r.text()); return { b, email, user: (await site.db.one('select user_id from users where handle = $1', [handle]))!.user_id as number };
 }
-const bell = async (b: Browser) => { const t = await text(b.go('/popular')); assert.match(t, /id="unread"/); return Number(/id="unread"[^>]*>(\d+)/.exec(t)![1]); };
+const bell = async (b: Browser) => { const t = await text(b.go('/mods')); assert.match(t, /id="unread"/); return Number(/id="unread"[^>]*>(\d+)/.exec(t)![1]); };
 const page = (b: Browser) => text(b.go('/account/notifications')), titles = async (b: Browser) => [...(await page(b)).matchAll(/<a class="n" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => m[2]!.replace(/&#39;/g, "'"));
 const say = async (b: Browser, mod: string, body: string, o: Record<string, string> = {}) => { site.s.cache = (await import('../src/run/memory.ts')).memoryCache(); const r = await b.go(`/mods/${mod}/comments`, { form: { body, ...o }, headers: { accept: 'application/json' } }); assert.equal(r.status, 200, await r.clone().text()); return (await r.json() as { id: number }).id; };
 /** A further version, as publishing makes one. */

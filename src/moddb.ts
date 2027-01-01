@@ -98,7 +98,7 @@ export async function isTheirs(s: Services, user: number, mod: number): Promise<
 }
 
 export interface TheirRelease { n: number; fileId: number; id: string; version: string; games: string[]; file: string; url: string; log: string; at: string; downloads: number; problem: string }
-export interface TheirPage { id: number; page: number; name: string; summary: string; text: string; side: string; type: string; tags: string[]; links: Record<'source' | 'issues' | 'wiki' | 'website' | 'video', string>; images: string[]; downloads: number; releases: TheirRelease[] }
+export interface TheirPage { id: number; page: number; name: string; summary: string; text: string; side: string; type: string; tags: string[]; links: Record<'source' | 'issues' | 'wiki' | 'website' | 'video', string>; images: string[]; /** The first of them is the thumbnail, and not among the pictures on the mod's page. */ apart: boolean; downloads: number; releases: TheirRelease[] }
 const amount = (n: unknown): number => Math.min(Math.max(Math.trunc(Number(n)) || 0, 0), 2_000_000_000);
 const utc = (d: unknown): string => { const t = Date.parse(`${String(d ?? '').replace(' ', 'T')}Z`); return new Date(Number.isNaN(t) ? 0 : t).toISOString(); };
 
@@ -115,15 +115,15 @@ export async function readMod(s: Services, mine: TheirMod): Promise<TheirPage> {
     const problem = !key ? 'Version not readable' : !/\.zip$/i.test(file) ? 'Not a zip' : !url ? 'No file' : !games.length ? 'No supported game version' : seen.has(key) ? 'Listed twice' : ''; if (!problem) seen.add(key);
     return { n: Number(r.releaseid), fileId: Number(r.fileid) || 0, id: String(r.modidstr ?? '').toLowerCase(), version, games, file, url, log: cut(plainText(String(r.changelog ?? '')), 50_000), at: utc(r.created), downloads: amount(r.downloads), problem };
   });
-  const images = [...new Set([m.logofiledb || m.logofile, ...(Array.isArray(m.screenshots) ? m.screenshots as any[] : []).map((x) => x.mainfile)].map(from).filter(Boolean))].slice(0, 30);
-  return { id: mine.id, page: mine.asset, name: String(m.name ?? ''), summary: mine.summary, text: String(m.text ?? ''), side: ['client', 'server'].includes(m.side) ? m.side : 'both', type: String(m.type ?? ''), tags: (Array.isArray(m.tags) ? m.tags : []).map(String), images, downloads: amount(m.downloads), releases,
+  const logo = from(m.logofiledb || m.logofile), shots = (Array.isArray(m.screenshots) ? m.screenshots as any[] : []).map((x) => from(x.mainfile)), images = [...new Set([logo, ...shots].filter(Boolean))].slice(0, 30), apart = !!logo && !shots.includes(logo);
+  return { id: mine.id, page: mine.asset, name: String(m.name ?? ''), summary: mine.summary, text: String(m.text ?? ''), side: ['client', 'server'].includes(m.side) ? m.side : 'both', type: String(m.type ?? ''), tags: (Array.isArray(m.tags) ? m.tags : []).map(String), images, apart, downloads: amount(m.downloads), releases,
     links: { source: web(m.sourcecodeurl), issues: web(m.issuetrackerurl), wiki: web(m.wikiurl), website: web(m.homepageurl), video: web(m.trailervideourl) } };
 }
 
 // ---- copying
 interface FileDetail { /** Its number there. */ n?: number; id: string; version?: string; fileId?: number; official: number; games: string[]; log: string; at: string; downloads?: number; visibility?: string; declaration?: Declaration; reason?: string }
 export const waitingFor = (mod: TheirPage, r: TheirRelease) => ({ kind: 'file', url: r.url, file: r.file, detail: { n: r.n, id: r.id, version: r.version, official: mod.id, fileId: r.fileId, games: r.games, log: r.log, at: r.at, downloads: r.downloads } satisfies FileDetail });
-export const imagesOf = (mod: TheirPage): { kind: string; position: number; url: string; file: string; detail: object }[] => mod.images.map((url, i) => ({ kind: 'image', position: i, url, file: nameIn(url), detail: i ? {} : { card: true } }));
+export const imagesOf = (mod: TheirPage): { kind: string; position: number; url: string; file: string; detail: object }[] => mod.images.map((url, i) => ({ kind: 'image', position: i, url, file: nameIn(url), detail: i ? {} : { card: true, ...(mod.apart ? { hidden: true } : {}) } }));
 const nameIn = (url: string): string => { const n = new URL(url).pathname.split('/').pop()!; try { return sound(decodeURIComponent(n)); } catch { return n; } };
 /** What was said about it there, and how often it was downloaded. */
 interface TalkDetail { id: number; page: number; counts?: { all: number; each: [string, number][] } }
@@ -213,7 +213,7 @@ export async function copyOne(s: Services, id: number): Promise<void> {
     if (j.kind === 'sync') { const report = await syncMod(s, id, j.project_id, j.user_id, j.detail as SyncDetail); await s.db.one("update imports set state = 'done', problem = '', detail = jsonb_build_object('report', $2::text::jsonb) where import_id = $1", [id, JSON.stringify(report)]); return; }
     const r = await s.fetch(j.url, { headers: { 'user-agent': 'vsmods', 'accept-encoding': 'identity' }, signal: AbortSignal.timeout(10 * 60_000) }).catch(() => null); if (!r?.ok || !r.body) throw new Error('The Mod DB did not send the file.');
     const size = Number(r.headers.get('content-length')) || undefined;
-    if (j.kind === 'image') await addPicture(s, j.project_id, r.body, size, { position: j.position, from: j.url, more: j.detail.drop ? 1 : 0, allow: async (t) => {
+    if (j.kind === 'image') await addPicture(s, j.project_id, r.body, size, { position: j.position, from: j.url, more: j.detail.drop ? 1 : 0, hidden: !!j.detail.hidden, allow: async (t) => {
       await stillMay(t, j as { user_id: number }, j.project_id); if (!await t.one('select 1 from imports where import_id = $1', [id])) throw new Refused('This import was removed.');
       await arrived(t, j.project_id, 'images', j.url); return !!j.detail.card && takesOver(t, j.project_id, j.url, j.detail.drop);
     } });
