@@ -4,9 +4,12 @@ import { parseVersion } from '../lib/version.ts';
 import { BadZip, readZip, type ReadAt } from './zip.ts';
 
 export interface PackageInfo {
-  id: string; name: string; version: string; side: 'client' | 'server' | 'both'; type: string; description: string; authors: string[];
-  dependencies: { id: string; version: string }[]; game: string; compiled: boolean; programs: string[]; files: number; unpacked: number; notes: string[];
+  /** In lower case, as the key. */ id: string; /** As the mod writes it. */ spelled?: string; name: string; version: string; side: 'client' | 'server' | 'both'; type: string; description: string; authors: string[];
+  dependencies: { id: string; spelled?: string; version: string }[]; game: string; compiled: boolean; programs: string[]; files: number; unpacked: number; notes: string[];
 }
+/** The game loads a mod with any ID. These are the ones in use, with room for more: nothing that means something in an address or a file name. */
+export const MOD_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const CORE = ['game', 'survival', 'creative'];
 /** What a computer runs by itself. A mod may hold it, with a label and its author's reason. The first kind is compiled code as well. */
 const BINARY = /\.(exe|com|scr|pif|cpl|msi|jar|appimage)$/i, SCRIPT = /\.(bat|cmd|ps1|psm1|vbs|vbe|wsf|wsh|hta|lnk|reg|sh|command)$/i, NATIVE = /\.(so|dylib)(\.\d+)*$/i;
 
@@ -20,15 +23,16 @@ export async function scanPackage(read: ReadAt, size: number): Promise<PackageIn
   try { raw = parseLooseJson(new TextDecoder().decode(await zip.extract(info, 256 * 1024))); } catch (e) { throw e instanceof BadZip ? e : new BadZip(`modinfo.json: ${(e as Error).message}`); }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new BadZip('modinfo.json is not an object.');
   const get = (k: string) => Object.entries(raw).find(([x]) => x.toLowerCase() === k)?.[1], text = (k: string, max: number) => { const x = get(k); return typeof x === 'string' ? x.trim().slice(0, max) : ''; };
-  const name = text('name', 80), id = text('modid', 80) || idFrom(name), version = text('version', 40), side = text('side', 20).toLowerCase(), wants = get('dependencies'), authors = get('authors');
+  const name = text('name', 80), spelled = text('modid', 80) || idFrom(name), id = spelled.toLowerCase(), version = text('version', 40), side = text('side', 20).toLowerCase(), wants = get('dependencies'), authors = get('authors');
   if (!name) throw new BadZip('modinfo.json has no name.');
-  if (!/^[a-z][a-z0-9]{0,63}$/.test(id)) throw new BadZip(`The mod ID in modinfo.json has to be lower-case letters and digits, and start with a letter: ${id}`);
+  if (!MOD_ID.test(spelled)) throw new BadZip(`The mod ID in modinfo.json can have letters, digits, ".", "_" and "-", up to 64 of them, and starts with a letter or a digit: ${spelled || 'none'}`);
+  if (CORE.includes(id)) throw new BadZip(`The mod ID ${spelled} is a part of the game.`);
   if (!parseVersion(version)) throw new BadZip(`The version in modinfo.json has to look like 1.2.3 or 1.2.3-rc.1: ${version || 'none'}`);
-  const dependencies = wants && typeof wants === 'object' && !Array.isArray(wants) ? Object.entries(wants).slice(0, 100).map(([k, x]) => ({ id: k.trim().toLowerCase(), version: typeof x === 'string' && x !== '*' ? x.trim().slice(0, 40) : '' })) : [];
+  const dependencies = wants && typeof wants === 'object' && !Array.isArray(wants) ? Object.entries(wants).slice(0, 100).map(([k, x]) => ({ id: k.trim().toLowerCase(), spelled: k.trim(), version: typeof x === 'string' && x !== '*' ? x.trim().slice(0, 40) : '' })) : [];
   const native = files.filter((e) => NATIVE.test(e.name)).length;
   return {
-    id, name, version, side: side === 'client' || side === 'server' ? side : 'both', type: text('type', 20).toLowerCase() || 'code', description: text('description', 1000), authors: Array.isArray(authors) ? authors.filter((x) => typeof x === 'string').map((x) => x.slice(0, 60)).slice(0, 20) : [],
-    dependencies: dependencies.filter((d) => /^[a-z0-9]{1,64}$/.test(d.id) && !['game', 'survival', 'creative'].includes(d.id)), game: dependencies.find((d) => d.id === 'game')?.version ?? '',
+    id, spelled, name, version, side: side === 'client' || side === 'server' ? side : 'both', type: text('type', 20).toLowerCase() || 'code', description: text('description', 1000), authors: Array.isArray(authors) ? authors.filter((x) => typeof x === 'string').map((x) => x.slice(0, 60)).slice(0, 20) : [],
+    dependencies: dependencies.filter((d) => MOD_ID.test(d.id) && !CORE.includes(d.id)), game: dependencies.find((d) => d.id === 'game')?.version ?? '',
     compiled: files.some((e) => /\.dll$/i.test(e.name) || BINARY.test(e.name)) || native > 0, programs: files.filter((e) => BINARY.test(e.name) || SCRIPT.test(e.name)).map((e) => e.name.slice(0, 200)).slice(0, 100), files: files.length, unpacked: files.reduce((n, e) => n + e.size, 0), notes: native ? [`${native} native ${native === 1 ? 'library' : 'libraries'}`] : [],
   };
 }

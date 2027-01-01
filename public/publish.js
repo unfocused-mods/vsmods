@@ -34,9 +34,9 @@ if (form) {
 
   // ---- the file
   const showOwner = (o, up) => {
-    const box = $('own'), ids = (form.dataset.id ?? '').split(' '); owned = isNew ? o.state === 'free' || (o.state === 'official' && o.proved) : ids.includes(up.info.id); box.hidden = false;
+    const box = $('own'), ids = (form.dataset.id ?? '').split(' '); owned = isNew ? o.state === 'free' || (o.state === 'official' && o.proved) : ids.some((x) => x.toLowerCase() === up.info.id); box.hidden = false;
     const again = () => el('button', { type: 'button', className: 'btn', textContent: 'Verify', onclick: async (e) => { e.target.disabled = true; try { up.owner = await send(`/account/uploads/${up.upload}/owner`, { method: 'POST' }); showOwner(up.owner, up); if (!owned) toast('Code not found.'); } catch (x) { toast(x.message); } e.target.disabled = false; } });
-    if (!isNew) box.replaceChildren(owned ? '' : el('p', {}, el('span', { className: 'hl', textContent: `This file is ${up.info.id}, not ${ids.join(' or ')}.` })));
+    if (!isNew) box.replaceChildren(owned ? '' : el('p', {}, el('span', { className: 'hl', textContent: `This file is ${up.info.spelled ?? up.info.id}, not ${ids.join(' or ')}.` })));
     else if (o.state === 'free') box.replaceChildren(); else if (o.state === 'yours') box.replaceChildren(el('p', {}, `${up.info.id} is already yours. `, up.project ? el('a', { href: `/account/mods/${up.project}/release`, textContent: 'Add a version' }) : ''));
     else if (o.state === 'taken') box.replaceChildren(el('p', {}, el('span', { className: 'hl', textContent: `The mod ID ${up.info.id} belongs to somebody else.` })));
     else if (o.state === 'unknown') box.replaceChildren(el('p', {}, 'The official Mod DB did not answer, so ownership could not be checked. '), again());

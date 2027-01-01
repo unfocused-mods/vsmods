@@ -16,7 +16,7 @@ export interface Project {
 /** A project that this reader may see. Drafts and private ones exist only for their team. */
 export async function findProject(db: Db, slug: string, me: Me | null): Promise<Project | { moved: string } | null> {
   const p = await db.one(`select p.*, p.project_id as id, p.slug::text as slug, p.kind::text as kind, p.status::text as status, p.side::text as side, p.source_access::text as source_access, p.comment_count as comments, p.game_lines as lines,
-      u.handle::text as handle, u.display_name as author, u.avatar, (select object_key from project_images i where i.project_id = p.project_id and i.role = 'card') as image, array(select identifier from mod_ids m where m.project_id = p.project_id order by 1) as ids,
+      u.handle::text as handle, u.display_name as author, u.avatar, (select object_key from project_images i where i.project_id = p.project_id and i.role = 'card') as image, array(select coalesce(m.spelled, m.identifier) from mod_ids m where m.project_id = p.project_id order by 1) as ids,
       case when p.owner_id = $2 then 'owner' else (select m.role::text from project_members m where m.project_id = p.project_id and m.user_id = $2 and m.accepted_at is not null) end as role
     from projects p join users u on u.user_id = p.owner_id where p.slug = $1`, [slug, me?.user_id ?? 0]);
   if (!p) { const old = await db.one('select p.slug::text from project_slugs s join projects p using (project_id) where s.slug = $1', [slug]); return old ? { moved: old.slug } : null; }
@@ -26,7 +26,7 @@ export async function findProject(db: Db, slug: string, me: Me | null): Promise<
 
 /** By its number, or by its address when nothing else is known of it yet. */
 export async function releasesOf(db: Db, project: number | string, all = false): Promise<Release[]> {
-  return db.all<Release>(`select r.release_id, r.version, r.version_key, r.identifier, r.changelog_md, r.state::text, r.retraction, r.downloads, r.moddb_downloads, r.public_at, r.created_at, r.source_ref, r.sexual_content, r.published_by, r.programs, r.program_reason, r.compiled_code, f.file_id, f.file_name, f.size_bytes, f.sha256, f.signature,
+  return db.all<Release>(`select r.release_id, r.version, r.version_key, (select coalesce(m.spelled, m.identifier) from mod_ids m where m.identifier = r.identifier) as identifier, r.changelog_md, r.state::text, r.retraction, r.downloads, r.moddb_downloads, r.public_at, r.created_at, r.source_ref, r.sexual_content, r.published_by, r.programs, r.program_reason, r.compiled_code, f.file_id, f.file_name, f.size_bytes, f.sha256, f.signature,
       coalesce(g.games, '{}') as games, coalesce(g.lines, '{}') as lines
     from releases r left join release_files f on f.release_id = r.release_id and f.platform = 'any'
       left join lateral (select array_agg(v.version order by v.version_key) as games, array_agg(distinct v.line) as lines from release_game_versions x join game_versions v on v.version = x.game_version where x.release_id = r.release_id) g on true
