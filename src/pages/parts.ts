@@ -40,9 +40,9 @@ export const face = (v: View, name: string, avatar = '', cls = ''): Html => html
 /** The reader asked for a warning about this, or not to see it: no picture, and the page asks first. */
 export const concealed = (p: Prefs, labels: bigint): boolean => !!(labels & (p.hide | p.warn) & SEXUAL_MASK);
 /** Every picture fills the same 3:2 tile. One of another shape is cropped and keeps its top; in a tile with text, a square one goes on below the text. */
-export function thumb(v: View, m: Pick<Card, 'name' | 'summary' | 'image' | 'category_id' | 'labels'> & { small?: string | null; tall?: boolean }, size: 'small' | 'large' = 'small'): Html {
+export function thumb(v: View, m: Pick<Card, 'name' | 'summary' | 'image' | 'category_id' | 'labels'> & { small?: string | null; tall?: boolean }): Html {
   const d = drawingFor(m);
-  return m.image && !concealed(v.prefs, m.labels) ? html`<span class="ph${m.tall ? ' tall' : ''}"><img src="${imageUrl(size === 'small' && m.small ? m.small : m.image)}" alt="" ${size === 'large' ? raw('fetchpriority="high"') : raw('loading="lazy"')} decoding="async" referrerpolicy="no-referrer" data-art="${v.art.has(d) ? d : ''}"></span>` : html`<span class="ph art">${art(v, d, m.name)}</span>`;
+  return m.image && !concealed(v.prefs, m.labels) ? html`<span class="ph${m.tall ? ' tall' : ''}"><img src="${imageUrl(m.small || m.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-art="${v.art.has(d) ? d : ''}"></span>` : html`<span class="ph art">${art(v, d, m.name)}</span>`;
 }
 
 /** Who made it: their picture and their name. */
@@ -78,8 +78,8 @@ export function rows(v: View, ms: Card[], { sort, sortUrl, tagUrl, on, head = tr
   const h = (k: string, t: string) => (sortUrl ? html`<a href="${sortUrl(k)}" ${sort === k ? raw('aria-current="true"') : ''}>${t}</a>` : t);
   return html`<div class="rows">${head && html`<div class="cols"><span class="m">${h('name', 'Mod')}</span><span class="c v">Versions</span><span class="c d">${h('downloads', 'Downloads')}</span><span class="c f">${h('followers', 'Followers')}</span><span class="c w">${h('updated', 'Updated')}</span><span class="c a"></span></div>`}<ul id="items">${ms.map((m) => row(v, m, tagUrl, on))}</ul></div>`;
 }
-export const tile = (v: View, m: Card, note?: string): Html => html`<a class="tile" href="${modUrl(m)}">${thumb(v, m)}<b>${m.name}</b><span>${m.summary}</span>${warned(v, m.labels)}<span class="foot">${face(v, m.author, m.avatar, 'mini')}<span>${m.author}</span>${note ? html`<span>${note}</span>` : downloads(m.downloads)}</span></a>`;
-export const tiles = (v: View, ms: Card[], lines = 0, note?: (m: Card) => string, id = ''): Html => html`<div class="tiles" ${id && html`id="${id}"`} ${lines ? html`data-rows="${lines}"` : ''}>${ms.map((m) => tile(v, m, note?.(m)))}</div>`;
+export const tile = (v: View, m: Card, note?: string): Html => html`<a class="tile" href="${modUrl(m)}">${thumb(v, m)}${warned(v, m.labels)}<span class="txt"><span class="say3"><b>${m.name}</b><br>${m.summary}</span><span class="foot">${face(v, m.author, m.avatar, 'mini')}<span>${m.author}</span>${note ? html`<span>${note}</span>` : downloads(m.downloads)}</span></span></a>`;
+export const tiles = (v: View, ms: Card[], lines = 0, note?: (m: Card) => string, id = ''): Html => html`<div class="tiles" ${id && html`id="${id}"`} ${lines ? html`data-rows="${lines}" data-least="${lines + 2}"` : ''}>${ms.map((m) => tile(v, m, note?.(m)))}</div>`;
 
 export const heading = (t: Part, more: Part = '', note: Part = ''): Html => html`<div class="head"><h2>${t}</h2>${note && html`<p>${note}</p>`}${more && html`<p class="more">${more}</p>`}</div>`;
 export const link = (href: string, t: Part): Html => html`<a href="${href}">${t}</a>`;
