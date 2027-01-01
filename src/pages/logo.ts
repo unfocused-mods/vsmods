@@ -176,7 +176,9 @@ const svg = (w: number, h: number, ink: Pixels, colour: string, more = '', under
 const YELLOW = '#ffe100', INK = '#111', PALE = '#ededed';
 const inPage = (w: number, h: number, ink: Pixels): string => svg(w, h, ink, 'currentColor', ` width="${w}" height="${h}" aria-hidden="true"`);
 /** What the header is made of, in the colour of the text around it. At their own size, 1 unit is 1 pixel. */
-export const GEAR = inPage(26, 26, gear(BODY, HOLE)), WORD = inPage(word.to, 26, word.ink), UPLOAD = inPage(18, 18, drawn(ARROW, 18, 1)), PERSON_ICON = inPage(18, 18, drawn(PERSON, 18, 1)), BELL = inPage(18, 18, drawn(BELL_DRAWN, 18, 1));
+export const GEAR = inPage(26, 26, gear(BODY, HOLE)), WORD = inPage(word.to, 26, word.ink), UPLOAD = inPage(18, 18, drawn(ARROW, 18, 1)), PERSON_ICON = inPage(18, 18, drawn(PERSON, 18, 1)), BELL = inPage(18, 18, drawn(BELL_DRAWN, 18, 1)),
+  /** Crossed out, with a gap beside the line. */
+  BELL_OFF = inPage(18, 18, new Set([...[...drawn(BELL_DRAWN, 18, 1)].filter((k) => { const [x, y] = k.split(',').map(Number) as [number, number]; return x - y < -1 || x - y > 3; }), ...Array.from({ length: 18 }, (_, i) => [`${i},${i}`, `${Math.min(i + 1, 17)},${i}`]).flat()]));
 /** The word on the test site. */
 export const TEST_WORD = inPage(test.to, 26, word.ink).replace('</svg>', `<path fill="var(--y)" d="${outline(test.ink)}"/></svg>`);
 const icon = gear(BODY, HOLE, 3, 3), small = gear(SMALL, SMALL_HOLE, 1, 1);

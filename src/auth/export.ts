@@ -47,7 +47,7 @@ export async function exportAccount(s: Services, user: number, prefs: Prefs): Pr
     unpublished_uploads: await all('select file_name, size_bytes as bytes, info, created_at from uploads where user_id = $1 order by created_at'),
     comments: await all(`select p.slug::text as mod, c.comment_id as number, c.parent_id as reply_to, c.kind, c.about, c.body_md as text, case when c.moddb_id is not null then $2 || '/show/mod/' || p.official_page || '#cmt-' || c.moddb_id end as imported_from, c.created_at, c.edited_at, c.hidden_at as removed_at, c.removal as removed_because from comments c join projects p using (project_id) where c.user_id = $1 order by c.created_at`, [config.official]),
     reports: await all('select subject, subject_id as subject_number, category, body as text, state, resolution, created_at, resolved_at from reports where reporter_id = $1 order by created_at'),
-    notifications: await all('select n.kind, p.slug::text as mod, n.thread_id as thread, n.refs as numbers, n.created_at, n.updated_at, n.read_at, n.mailed_at as emailed_at from notifications n join projects p using (project_id) where n.user_id = $1 order by n.created_at'),
+    notifications: await all('select n.kind, p.slug::text as mod, n.thread_id as thread, n.refs as numbers, n.created_at, n.updated_at, n.read_at, n.mailed as emailed from notifications n join projects p using (project_id) where n.user_id = $1 order by n.created_at'),
     log: await all("select action, via, subject, subject_id as subject_number, detail, created_at from audit_log where actor_id = $1 or (subject = 'user' and subject_id = $1 and action not like 'report.%') order by created_at, entry_id"),
   };
 }

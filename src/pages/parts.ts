@@ -6,7 +6,7 @@ import type { Card } from '../catalogue/list.ts';
 import { drawingFor } from '../catalogue/drawings.ts';
 import { SIDES, title } from '../catalogue/query.ts';
 import type { Prefs } from '../prefs.ts';
-import { BELL } from './logo.ts';
+import { BELL, BELL_OFF } from './logo.ts';
 
 export { html, raw };
 export type Html = ReturnType<typeof html>;
@@ -57,7 +57,7 @@ export const followButton = (v: View, m: { id: number; name: string }, text = fa
 };
 
 /** Beside it on the page of a mod: whether new versions are told. */
-export const ringButton = (v: View, m: { id: number }): Html | false => { const on = !v.muted.has(m.id); return v.signedIn && html`<button class="btn ring" form="follow" name="ring" value="${m.id}" aria-pressed="${String(on)}" aria-label="Notifications" title="Notifications: ${on ? 'on' : 'off'}" ${attr('hidden', !v.following.has(m.id))}>${raw(BELL)}</button>`; };
+export const ringButton = (v: View, m: { id: number }): Html | false => { const on = !v.muted.has(m.id); return v.signedIn && html`<button class="btn ring" form="follow" name="ring" value="${m.id}" aria-pressed="${String(on)}" aria-label="Notify me of new versions" title="Notifications: ${on ? 'on' : 'off'}" ${attr('hidden', !v.following.has(m.id))}>${raw(BELL)}${raw(BELL_OFF)}</button>`; };
 
 /** Game versions in few words: "1.21 to 1.22". */
 export function works(lines: string[], known: string[]): string {

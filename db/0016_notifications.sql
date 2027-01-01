@@ -8,7 +8,7 @@ alter table notifications
   add column thread_id  bigint references comments on delete cascade,      -- of a reply: the comment that the thread began with
   add column refs       bigint[] not null,                                 -- releases or comments, the newest last
   add column updated_at timestamptz not null default now(),
-  add column mailed_at  timestamptz,
+  add column mailed     bigint[] not null default '{}',                    -- those of refs that an email has named
   add constraint notifications_kind_check check (kind in ('release', 'comment', 'bug', 'reply')),
   add constraint notifications_refs_check check (cardinality(refs) between 1 and 100);
 create unique index notifications_unread on notifications (user_id, kind, project_id, coalesce(thread_id, 0)) where read_at is null;

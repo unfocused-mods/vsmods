@@ -1,6 +1,6 @@
 // What is new for the reader, and the page that stops the emails about it.
 import { Hono } from 'hono';
-import { KINDS, keyExists, markRead, noticesOf, OFTEN, saveSettings, settingsOf, stopEmails, titleOf, urlOf, WAYS, type Kind, type Notice, type Settings } from '../notify.ts';
+import { KINDS, keyExists, markRead, markSeen, noticesOf, OFTEN, saveSettings, settingsOf, stopEmails, titleOf, urlOf, WAYS, type Kind, type Notice, type Settings } from '../notify.ts';
 import { Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { plainText, safeMarkdown } from '../lib/markdown.ts';
 import { askedOf } from '../team.ts';
@@ -12,18 +12,18 @@ export const notifications = new Hono<App>();
 
 const names = (n: Notice): string => { const l = [...new Set(n.said.map((x) => x.name))]; return l.length > 3 ? `${l.slice(0, 2).join(', ')} and ${l.length - 2} others` : l.join(', '); };
 const words = (n: Notice): string => { const t = n.said[0] ? plainText(safeMarkdown(n.said[0].body)).replace(/\s+/g, ' ').replace(/ ([,.;:!?)])/g, '$1') : ''; return t.length > 200 ? `${t.slice(0, 199).trimEnd()}…` : t; };
-const row = (v: View, n: Notice): Html => html`<li class="${n.fresh ? 'new' : ''}"><a class="t" href="${urlOf(n)}" tabindex="-1" aria-hidden="true">${thumb(v, n)}</a><div><a class="n" href="${urlOf(n)}">${titleOf(n)}</a>${n.fresh && html` <span class="hl">New</span>`}${words(n) && html`<p>${words(n)}</p>`}<small>${n.said.length > 0 && html`<span>${names(n)}</span>`}<span>${ago(n.at)}</span></small></div>${n.fresh && html`<form method="post" action="/account/notifications/read"><input type="hidden" name="row" value="${n.id} ${n.until}"><button class="link">Mark as read</button></form>`}</li>`;
+const row = (v: View, n: Notice): Html => html`<li class="${n.fresh ? 'new' : ''}"><a class="t" href="${urlOf(n)}" tabindex="-1" aria-hidden="true">${thumb(v, n)}</a><div><a class="n" href="${urlOf(n)}">${titleOf(n)}</a>${n.fresh && html` <span class="hl">New</span>`}${words(n) && html`<p>${words(n)}</p>`}<small>${n.said.length > 0 && html`<span>${names(n)}</span>`}<span>${ago(n.at)}</span></small></div>${n.fresh && html`<form method="post" action="/account/notifications/read"><input type="hidden" name="row" value="${n.id} ${n.until}"><button class="link" aria-label="Mark as read: ${titleOf(n)}">Mark as read</button></form>`}</li>`;
 
 notifications.get('/account/notifications', async (c) => {
   const me = c.get('me'); if (!me) return c.redirect('/sign-in?next=/account/notifications');
   const { db } = c.get('s'), [v, l, asked] = await Promise.all([viewOf(c), noticesOf(db, me.user_id), askedOf(db, me.user_id)]), fresh = l.filter((n) => n.fresh);
   return page(c, { v, title: 'Notifications', index: false, side: accountNav(c, v), main: html`${titled('Notifications', html`<a class="btn" href="/account/preferences#notifications">Settings</a>${fresh.length > 0 && html`<form method="post" action="/account/notifications/read"><input type="hidden" name="until" value="${fresh[0]!.until}"><button class="btn">Mark all as read</button></form>`}`)}${askedPart(asked)}${l.length ? html`<ul class="notices">${l.map((n) => row(v, n))}</ul>` : !asked.length && html`<div class="empty"><p>No notifications.</p></div>`}` });
 });
-const TIME = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d+)?[+-]\d\d(:\d\d)?$/;
+const whole = (n: number): boolean => Number.isSafeInteger(n) && n > 0;
 notifications.post('/account/notifications/read', async (c) => {
-  const me = signedIn(c), f = await c.req.formData(), until = String(f.get('until') ?? ''), rows = f.getAll('row').slice(0, 200).map((x) => { const t = String(x), at = t.indexOf(' '); return { id: Number(t.slice(0, at)), until: t.slice(at + 1) }; });
-  if (rows.some((r) => !Number.isSafeInteger(r.id) || !TIME.test(r.until)) || (!rows.length && !TIME.test(until))) throw new Refused('Notification not found.', 404);
-  const unread = await markRead(c.get('s').db, me.user_id, rows.length ? rows : null, until);
+  const me = signedIn(c), f = await c.req.formData(), until = Number(f.get('until')), mod = Number(f.get('mod')), seen = String(f.get('seen') ?? '').split(' ').slice(0, 2000).map(Number), rows = f.getAll('row').slice(0, 200).map((x) => { const [id, until] = String(x).split(' ').map(Number); return { id: id!, until: until! }; }), { db } = c.get('s');
+  if (f.has('seen') ? !whole(mod) || !seen.every(whole) : rows.length ? !rows.every((r) => whole(r.id) && whole(r.until)) : !whole(until)) throw new Refused('Notification not found.', 404);
+  const unread = f.has('seen') ? await markSeen(db, me.user_id, mod, seen) : await markRead(db, me.user_id, rows.length ? rows : null, until);
   return c.req.header('accept')?.includes('json') ? c.json({ unread }) : c.redirect('/account/notifications', 303);
 });
 

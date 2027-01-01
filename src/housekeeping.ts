@@ -21,7 +21,7 @@ export async function hourly(s: Services): Promise<void> {
   await idleAccounts(s);
   await removeFiles(s);
   await copyRest(s);
-  await announceMissed(s.db).then(() => sendSummaries(s)).catch((e: unknown) => console.error('notify', e));
+  for (const part of [() => announceMissed(s.db), () => sendSummaries(s)]) await part().catch((e: unknown) => console.error('notify', e));
   for (const x of await s.db.all("select image_id from project_images where small is null and (width > 640 or object_key !~ '[.]gif$') and (small_tried_at is null or small_tried_at < now() - interval '7 days') order by image_id desc limit 40")) await smaller(s, x.image_id);
   // Once a day. The official site being down is no reason to fail.
   if (await s.cache.add('sync-official', 86_000) === 1) await syncOfficial(s).catch((e: unknown) => console.error('sync', e));

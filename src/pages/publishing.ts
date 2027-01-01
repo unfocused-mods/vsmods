@@ -47,7 +47,7 @@ publishing.post('/account/upload', async (c) => {
     await addRelease(s, t, me, project, u, games, String(f.get('changelog') ?? ''), d, visibility, undefined, readReason(f));
     return slug;
   });
-  await s.files.remove(u.object_key);
+  await s.files.remove(u.object_key); await announceNow(s, (await s.db.one('select project_id from projects where slug = $1', [slug]))!.project_id);  // to nobody: whoever follows it later is not told of this one
   return c.redirect(`/account/mods/${slug}?new=1`, 303);
 });
 
