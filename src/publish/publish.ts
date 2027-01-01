@@ -183,7 +183,8 @@ export async function addRelease(s: Services, db: Db, me: Me, project: number, u
   const id = r.release_id as number;
   await db.one('insert into release_files (release_id, file_name, object_key, size_bytes, sha256, signature) values ($1, $2, $3, $4, $5, $6)', [id, u.file_name, file, u.size_bytes, u.sha256, sign]);
   await db.one('insert into release_game_versions (release_id, game_version) select $1, unnest($2::text[])', [id, games]);
-  await db.one('insert into release_dependencies (release_id, identifier, min_version) select $1, x, v from unnest($2::text[], $3::text[]) as t(x, v) on conflict do nothing', [id, u.info.dependencies.map((x) => x.id), u.info.dependencies.map((x) => x.version)]);
+  if (u.info.spelled) await db.one('update mod_ids set spelled = nullif($2, $1) where identifier = $1', [u.info.id, u.info.spelled]);  // as the newest file writes it
+  await db.one('insert into release_dependencies (release_id, identifier, min_version, spelled) select $1, x, v, nullif(w, x) from unnest($2::text[], $3::text[], $4::text[]) as t(x, v, w) on conflict do nothing', [id, u.info.dependencies.map((x) => x.id), u.info.dependencies.map((x) => x.version), u.info.dependencies.map((x) => x.spelled ?? x.id)]);
   await db.one("insert into scans (release_id, scanner, verdict) values ($1, 'package', 'pass')", [id]);
   if (d) { await declare(db, me, [id], d); await makePublic(db, [id], visibility); } else await db.one("update releases set state = 'held' where release_id = $1", [id]);
   if (at) { await db.one('update releases set public_at = $2 where release_id = $1', [id, at]); if (d) await keepDates(db, project); }

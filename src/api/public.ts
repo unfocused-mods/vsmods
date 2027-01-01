@@ -54,7 +54,7 @@ async function find(s: Services, id: string): Promise<Project> {
   for (let i = 0; i < 3; i++) {
     const p = await findProject(s.db, slug, null);
     if (p && !('moved' in p)) return p;
-    const next = p?.moved ?? (await s.db.one('select p.slug::text as slug from mod_ids m join projects p using (project_id) where m.identifier = $1', [slug]))?.slug as string | undefined;
+    const next = p?.moved ?? (await s.db.one('select p.slug::text as slug from mod_ids m join projects p using (project_id) where m.identifier = lower($1)', [slug]))?.slug as string | undefined;
     if (!next || next === slug) break;
     slug = next;
   }
@@ -62,7 +62,7 @@ async function find(s: Services, id: string): Promise<Project> {
 }
 type Needs = Map<number, { mod_id: string; min_version: string }[]>;
 async function needs(s: Services, ids: number[]): Promise<Needs> {
-  const rows = await s.db.all('select release_id, identifier, min_version from release_dependencies where release_id = any ($1::bigint[]) order by identifier', [ids]), out: Needs = new Map();
+  const rows = await s.db.all('select release_id, coalesce(spelled, identifier) as identifier, min_version from release_dependencies where release_id = any ($1::bigint[]) order by identifier', [ids]), out: Needs = new Map();
   for (const r of rows) out.set(Number(r.release_id), [...out.get(Number(r.release_id)) ?? [], { mod_id: r.identifier, min_version: r.min_version }]);
   return out;
 }

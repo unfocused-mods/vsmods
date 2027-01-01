@@ -40,12 +40,12 @@ test('a test site asks for its password, and stays out of search engines', async
 test('the official list adds game versions and reserves ids, and never takes one from a mod here', async () => {
   const { syncOfficial } = await import('../src/sync.ts'), answers: Record<string, unknown> = {
     gameversions: { gameversions: [{ name: '1.17.9' }, { name: '1.97.0-rc.1' }, { name: '1.97.0' }, { name: 'nonsense' }] },
-    mods: { mods: [{ modid: 9, modidstrs: ['TwiceUsed', 'bad id'] }, { modid: 4, modidstrs: ['twiceused'] }, { modid: 5, modidstrs: null }] },
+    mods: { mods: [{ modid: 9, modidstrs: ['TwiceUsed', 'bad id', 'Odd_One'] }, { modid: 4, modidstrs: ['twiceused'] }, { modid: 5, modidstrs: null }] },
     authors: { authors: [{ userid: 1, name: 'OldHand' }, { userid: 2, name: 'oldhand' }, { userid: 3, name: 'Somebody_Else' }, { userid: 4, name: 'not a name' }] } };
   const s = { db: site.db, config: site.s.config, fetch: (async (u: string) => Response.json(answers[u.split('/').at(-1)!])) as unknown as typeof fetch };
-  assert.deepEqual(await syncOfficial(s), { versions: ['1.97.0-rc.1', '1.97.0'], ids: 1, names: 2 }); assert.deepEqual(await syncOfficial(s), { versions: [], ids: 0, names: 0 });
+  assert.deepEqual(await syncOfficial(s), { versions: ['1.97.0-rc.1', '1.97.0'], ids: 2, names: 2 }); assert.deepEqual(await syncOfficial(s), { versions: [], ids: 0, names: 0 });
   assert.doesNotMatch(JSON.stringify(await site.db.all('select * from official_names')), /oldhand/i, 'only checksums are kept');
-  assert.deepEqual(await site.db.all("select identifier, state::text, official_id from mod_ids where identifier like 'twice%'"), [{ identifier: 'twiceused', state: 'reserved', official_id: 4 }]);
+  assert.deepEqual(await site.db.all("select identifier, state::text, official_id from mod_ids where identifier like 'twice%'"), [{ identifier: 'twiceused', state: 'reserved', official_id: 4 }]); assert.deepEqual(await site.db.one("select spelled, official_id from mod_ids where identifier = 'odd_one'"), { spelled: 'Odd_One', official_id: 9 });
   assert.deepEqual((await site.db.all("select version, stable from game_versions where version like '1.97%' order by version_key")).map((v) => v.stable), [false, true]);
   await assert.rejects(syncOfficial({ ...s, fetch: (async () => new Response('', { status: 503 })) as unknown as typeof fetch }), /answered 503/);
 });

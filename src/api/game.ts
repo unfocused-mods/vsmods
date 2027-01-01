@@ -4,6 +4,7 @@ import { SEXUAL_MASK } from '../catalogue/ai.ts';
 import { Hono } from 'hono';
 import { type App, masked } from '../http.ts';
 import { compareVersions, isFinished, parseVersion, type VersionKey } from '../lib/version.ts';
+import { MOD_ID } from '../publish/scan.ts';
 import type { Services } from '../services.ts';
 import { askOfficial, type InstallInfo } from './official.ts';
 
@@ -23,7 +24,7 @@ game.get('/api/v2/mods/install-information', async (c) => {
   // "/moddb install lanterns" sends an empty version, and the game prints this text. It prints only "Bad Request" for a failed answer.
   if (q.gv === '' && specs.length === 1 && !q.ids.includes('@')) {
     const now = (await s.db.all<{ version: string; version_key: VersionKey }>('select version, version_key from game_versions order by version_key desc limit 60')).find((r) => isFinished(r.version_key));
-    return c.json({ error: `Add the game version: /moddb install ${/^[a-z0-9]{1,64}$/.test(q.ids) ? q.ids : 'modid'} ${now?.version ?? '1.22.8'}` });
+    return c.json({ error: `Add the game version: /moddb install ${MOD_ID.test(q.ids) ? q.ids : 'modid'} ${now?.version ?? '1.22.8'}` });
   }
 
   const data: Record<string, InstallInfo> = {}, wanted = new Map<string, VersionKey | null>();
@@ -59,10 +60,12 @@ async function answerOurs(s: Services, wanted: Map<string, VersionKey | null>, g
     from mod_ids m left join projects p using (project_id)
       left join releases r on r.identifier = m.identifier and r.state in ('public', 'retracted', 'blocked')
       left join release_files f on f.release_id = r.release_id and f.platform = 'any'
-    where m.identifier = any ($1::text[]) and (m.project_id is not null or (m.state = 'retired' and m.official_id is null))`, [[...wanted.keys()], gv?.slice(0, 2) ?? [0, 0], gv ?? [0, 0, 0, 0, 0]]);
+    where m.identifier = any ($1::text[]) and (m.project_id is not null or (m.state = 'retired' and m.official_id is null))`, [[...new Set([...wanted.keys()].map((x) => x.toLowerCase()))], gv?.slice(0, 2) ?? [0, 0], gv ?? [0, 0, 0, 0, 0]]);
   const byId = Map.groupBy(rows, (r) => r.identifier), out = new Map<string, InstallInfo>();
-  for (const [id, all] of byId) {
-    const key = wanted.get(id) ?? null, status = all[0]!.status;
+  // Found by any spelling, and answered under the one that was asked for.
+  for (const [id, key] of wanted) {
+    const all = byId.get(id.toLowerCase()); if (!all) continue;
+    const status = all[0]!.status;
     // Deleted here, and never on the official site. Whoever uses the id there now is somebody else.
     if (!status) { out.set(id, { errorCode: Code.notFound }); continue; }
     if (status === 'locked') { out.set(id, { errorCode: Code.retractedForced, retractionReason: 'This mod is locked by a moderator.' }); continue; }
@@ -92,7 +95,7 @@ game.get('/api/gameversions', async (c) => {
 
 const SORTS: Record<string, string> = { downloads: 'p.downloads', follows: 'p.follows', comments: 'p.comment_count', trendingpoints: 'p.trend', created: 'p.published_at', lastreleased: 'p.updated_at', 'asset.created': 'p.published_at' };
 const MOD = `p.project_id as modid, p.project_id as assetid, p.downloads, p.follows, round(p.trend)::int as trendingpoints, p.comment_count as comments, p.name, p.summary,
-  array(select m.identifier from mod_ids m where m.project_id = p.project_id order by 1) as modidstrs, u.display_name as author, p.slug::text as urlalias,
+  array(select coalesce(m.spelled, m.identifier) from mod_ids m where m.project_id = p.project_id order by 1) as modidstrs, u.display_name as author, p.slug::text as urlalias,
   coalesce(p.side::text, 'both') as side, case when p.kind in ('mod', 'modpack') then 'mod' else p.kind::text end as type, p.tags,
   (select '/images/' || i.object_key from project_images i where i.project_id = p.project_id and i.role = 'card') as logo,
   to_char(p.updated_at at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS') as lastreleased`;
@@ -115,9 +118,9 @@ game.get('/api/mods', async (c) => {
 game.get('/api/mod/:id', async (c) => {
   const s = c.get('s'), id = c.req.param('id');
   const p = await s.db.one(`select ${MOD}, p.body as text from projects p join users u on u.user_id = p.owner_id
-    where p.status in ('published', 'unlisted', 'archived') and (p.slug = $1 or p.project_id::text = $1 or exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = $1)) limit 1`, [id]);
+    where p.status in ('published', 'unlisted', 'archived') and (p.slug = $1 or p.project_id::text = $1 or exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = lower($1))) order by p.project_id::text = $1 desc, exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = lower($1)) desc limit 1`, [id]);
   if (!p) return c.redirect(`${s.config.official}/api/mod/${encodeURIComponent(id)}`);
-  const releases = await s.db.all(`select r.release_id as releaseid, '/download/' || f.file_id || '/' || f.file_name as mainfile, f.file_name as filename, f.file_id as fileid, r.downloads, r.identifier as modidstr,
+  const releases = await s.db.all(`select r.release_id as releaseid, '/download/' || f.file_id || '/' || f.file_name as mainfile, f.file_name as filename, f.file_id as fileid, r.downloads, (select coalesce(m.spelled, m.identifier) from mod_ids m where m.identifier = r.identifier) as modidstr,
       r.version as modversion, to_char(r.public_at at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS') as created, r.changelog_md as changelog, array(select g.game_version from release_game_versions g where g.release_id = r.release_id order by 1) as tags
     from releases r join release_files f using (release_id) where r.project_id = $1 and r.state = 'public' order by r.version_key desc`, [p.modid]);
   return c.json({ statuscode: 200, mod: { ...p, releases } });

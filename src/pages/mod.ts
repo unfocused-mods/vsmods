@@ -64,7 +64,7 @@ mod.get('/mods/:slug/:tab?', async (c) => {
   }
   const [all, pictures, { needed, others, similar }, talk] = await waiting, releases = all.filter((r) => p.role || ['public', 'retracted', 'blocked'].includes(r.state)), up = releases.filter((r) => r.state === (p.status === 'draft' ? 'held' : 'public')), { release, fits } = pickRelease(up, prefs.line);
   const [needs, d] = release ? await Promise.all([
-    db.all("select d.identifier, d.min_version, d.kind::text, m.project_id, p.slug::text, p.name from release_dependencies d left join mod_ids m on m.identifier = d.identifier left join projects p on p.project_id = m.project_id and p.status in ('published', 'unlisted', 'archived') where d.release_id = $1 and d.identifier <> 'game' order by d.identifier", [release.release_id]),
+    db.all("select coalesce(d.spelled, d.identifier) as identifier, d.min_version, d.kind::text, m.project_id, p.slug::text, p.name from release_dependencies d left join mod_ids m on m.identifier = d.identifier left join projects p on p.project_id = m.project_id and p.status in ('published', 'unlisted', 'archived') where d.release_id = $1 and d.identifier <> 'game' order by d.identifier", [release.release_id]),
     disclosureOf(db, release.release_id)]) : [[], null];
   // Every tab is in the page, so that pressing one shows it at once (mod.js). Comments are below the description too.
   const part = (on: string[], inner: Part, more: Part = '') => html`<section data-on="${on.join(' ')}" ${more} ${attr('hidden', !on.includes(tab || 'description'))}>${inner}</section>`;

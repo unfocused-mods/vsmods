@@ -11,7 +11,7 @@ export interface Card {
 }
 const COLUMNS = `p.project_id as id, p.slug::text, p.name, p.summary, u.handle::text, u.display_name as author, u.avatar, p.owner_id, p.category_id, p.kind::text, p.tags, p.downloads, p.follows, p.comment_count as comments,
   p.updated_at, p.published_at, p.side::text, p.game_lines as lines, p.labels, p.obsolete, p.obsolete_note, (select i.object_key from project_images i where i.project_id = p.project_id and i.role = 'card') as image, (select i.small from project_images i where i.project_id = p.project_id and i.role = 'card') as small, coalesce((select i.height >= 0.9 * i.width from project_images i where i.project_id = p.project_id and i.role = 'card'), false) as tall,
-  array(select m.identifier from mod_ids m where m.project_id = p.project_id order by 1) as ids`;
+  array(select coalesce(m.spelled, m.identifier) from mod_ids m where m.project_id = p.project_id order by 1) as ids`;
 const FROM = 'from projects p join users u on u.user_id = p.owner_id';
 const asCard = (r: any): Card => ({ ...r, labels: BigInt(r.labels) });
 

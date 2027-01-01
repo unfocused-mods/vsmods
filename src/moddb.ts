@@ -219,7 +219,7 @@ async function copyFile(s: Services, job: number, project: number, user: number,
       const held = await t.one('select state::text, project_id, official_id from mod_ids where identifier = $1', [u.info.id]);
       if (Number(held?.project_id) !== project) {
         if (held ? held.state !== 'reserved' || held.project_id || (held.official_id !== null && held.official_id !== d.official) : u.info.id !== d.id) throw new Refused(`The mod ID ${u.info.id} belongs to another mod.`, 409);
-        await t.one("insert into mod_ids (identifier, state, project_id, official_id, claimed_at) values ($1, 'claimed', $2, $3, now()) on conflict (identifier) do update set state = 'claimed', project_id = excluded.project_id, claimed_at = now()", [u.info.id, project, d.official]);
+        await t.one("insert into mod_ids (identifier, state, project_id, official_id, claimed_at, spelled) values ($1, 'claimed', $2, $3, now(), nullif($4, $1)) on conflict (identifier) do update set state = 'claimed', project_id = excluded.project_id, claimed_at = now(), spelled = excluded.spelled", [u.info.id, project, d.official, u.info.spelled ?? u.info.id]);
       }
       const asks = u.info.programs.length > 0 && !d.reason;  // nobody has said yet why it holds executable files
       const release = await addRelease(s, t, me, project, u, d.games, d.log, asks ? null : d.declaration ?? null, d.visibility ?? 'private', d.at, d.reason ?? '');

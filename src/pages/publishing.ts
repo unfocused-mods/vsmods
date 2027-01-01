@@ -41,7 +41,7 @@ publishing.post('/account/upload', async (c) => {
   await placeFile(s, u);
   const slug = await s.db.tx(async (t) => {
     const slug = await freeSlug(t, details.name, u.info.id), project = await newProject(t, me, details, u.info.side, slug, own.state === 'official' ? own.official : null);
-    if (!await t.one("insert into mod_ids (identifier, state, project_id, claimed_at) values ($1, 'claimed', $2, now()) on conflict (identifier) do update set state = 'claimed', project_id = excluded.project_id, claimed_at = now() where mod_ids.state = 'reserved' and mod_ids.project_id is null returning 1", [u.info.id, project])) throw new Refused(`The mod ID ${u.info.id} belongs to somebody else.`, 409);
+    if (!await t.one("insert into mod_ids (identifier, state, project_id, claimed_at, spelled) values ($1, 'claimed', $2, now(), nullif($3, $1)) on conflict (identifier) do update set state = 'claimed', project_id = excluded.project_id, claimed_at = now(), spelled = excluded.spelled where mod_ids.state = 'reserved' and mod_ids.project_id is null returning 1", [u.info.id, project, u.info.spelled ?? u.info.id])) throw new Refused(`The mod ID ${u.info.id} belongs to somebody else.`, 409);
     await addRelease(s, t, me, project, u, games, String(f.get('changelog') ?? ''), d, visibility, undefined, readReason(f));
     return slug;
   });
@@ -61,7 +61,7 @@ publishing.post('/account/mods/:slug/release', async (c) => {
   const me = confirmed(c, PUBLISHING), p = await mine(c), s = c.get('s'), f = await c.req.formData(), u = await findUpload(s.db, me, String(f.get('upload'))), d = readDeclaration(f), games = await readVersions(s.db, f);
   await limit(c, 'publish', 30, 3600);
   if (p.status === 'draft') throw new Refused(`Finish ${p.name} first.`, 409);
-  if (!p.ids.includes(u.info.id)) throw new Refused(`This file is ${u.info.id}. ${p.name} is ${p.ids.join(', ') || 'not a mod'}.`, 409);
+  if (!p.ids.some((x) => x.toLowerCase() === u.info.id)) throw new Refused(`This file is ${u.info.spelled ?? u.info.id}. ${p.name} is ${p.ids.join(', ') || 'not a mod'}.`, 409);
   await placeFile(s, u);
   await s.db.tx(async (t) => { await addRelease(s, t, me, p.id, u, games, String(f.get('changelog') ?? ''), d, 'published', undefined, readReason(f)); await t.one('update projects set side = $2::text::mod_side where project_id = $1', [p.id, u.info.side]); });
   await s.files.remove(u.object_key);
