@@ -39,7 +39,7 @@ ${e.example && html`<p><a href="${fill(e.example)}"><code>${fill(e.example)}</co
 <h2 id="pages">Pages</h2><p><code>/api/v1/mods</code> has 20 on a page and 100 at most, <code>/api/v1/mods/{mod}/comments</code> the same in threads, and the tool <code>search_mods</code> 10 and 50. Everything else comes whole.</p>
 <h2 id="errors">Errors</h2><pre><code>HTTP 404
 { "error": "Mod not found" }</code></pre><p>400 invalid request. 401 no token, or one that does not work. 403 not allowed. 404 not found. 409 it does not fit what is there. 413 too large. 429 too many requests.</p>
-<h2 id="limits">Limits</h2><p>For one account, in the API, MCP and on the site together:</p>${table(['What', 'Limit'], [['All requests', '300 a minute'], ...Object.entries(LIMITED).map(([k, t]) => [t, often(k as keyof typeof OFTEN)])])}
+<h2 id="limits">Limits</h2><p>All requests: 300 a minute from one IP address. For one account, in the API, MCP and on the site together:</p>${table(['What', 'Limit'], [...Object.entries(LIMITED).map(([k, t]) => [t, often(k as keyof typeof OFTEN)])])}
 <h2 id="mcp">MCP</h2><pre><code>${at}/mcp</code></pre><p>Streamable HTTP. Searching and reading needs no sign-in. For the rest, the assistant opens a page here where you connect it, or sends a token in the header above. Protocol versions 2026-07-28, 2025-11-25, 2025-06-18 and 2025-03-26.</p>
 ${table(['Tool', 'Arguments', 'Description'], TOOLS.map((t) => [html`<code>${t.name}</code>`, codes(Object.keys(t.properties)), html`${t.description}${!!t.scopes?.length && html` ${codes(t.scopes)}`}`]))}
 <h2 id="signatures">Signatures</h2><p>Every file is signed with Ed25519. The signature is over this text, with a line feed after each line:</p><pre><code>vsmods release 1
