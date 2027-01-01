@@ -1,4 +1,5 @@
 // The people of a mod: asking them, what they may do, and handing the mod to somebody else. The owner decides, and nobody joins or takes over without saying yes.
+import { nowNamed } from './auth/names.ts';
 import type { Me } from './auth/session.ts';
 import { Refused } from './http.ts';
 import { tell, type Told } from './lib/tell.ts';
@@ -65,7 +66,7 @@ const log = (t: Db, me: Me, action: string, id: number, detail: object) => t.one
 
 export interface Person { user_id: number; handle: string; name: string; email: string | null }
 export async function personNamed(db: Db, name: string): Promise<Person> {
-  const u = await db.one<Person>('select user_id, handle::text, display_name as name, email::text from users where handle = $1 and deleted_at is null', [name.trim().replace(/^.*\/users\//, '').replace(/^@/, '').slice(0, 40)]); if (!u) throw new Refused('User not found.', 404); return u;
+  const asked = name.trim().replace(/^.*\/users\//, '').replace(/^@/, '').slice(0, 40), find = (by: string, x: unknown) => db.one<Person>(`select user_id, handle::text, display_name as name, email::text from users where ${by} = $1 and deleted_at is null`, [x]), u = await find('handle', asked) ?? await find('user_id', (await nowNamed(db, asked))?.user_id ?? 0); if (!u) throw new Refused('User not found.', 404); return u;
 }
 /** Who hides this author, or has said no to them three times, is not asked again. The author is not told which. */
 async function willing(t: Db, p: Held, u: { user_id: number; name: string }): Promise<void> {

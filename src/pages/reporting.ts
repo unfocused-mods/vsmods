@@ -1,4 +1,5 @@
 // Reporting a mod, a comment or a user. Moderators answer under /moderation.
+import { nowNamed } from '../auth/names.ts';
 import { Hono } from 'hono';
 import { findProject, releasesOf } from '../catalogue/project.ts';
 import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
@@ -21,7 +22,7 @@ async function subjectOf(c: Ctx, get: (k: string) => string): Promise<Subject> {
     const r = await db.one("select c.comment_id, c.body_md, c.user_id, coalesce(u.display_name, c.moddb_name, '') as who, p.slug::text, p.name from comments c join projects p using (project_id) left join users u on u.user_id = c.user_id where c.comment_id = $1 and c.hidden_at is null and p.status in ('published', 'unlisted', 'archived')", [comment]);
     if (r) return { kind: 'comment', id: comment, name: `a comment on ${r.name}`, url: `${modUrl(r as { slug: string }, 'comments')}?at=${comment}#c${comment}`, param: ['comment', String(comment)], title: 'Comment', shown: html`<p>${r.who} on ${link(modUrl(r as { slug: string }), r.name)}</p><div class="copy quote"><div>${raw(safeMarkdown(r.body_md))}</div></div>`, mine: !!me && Number(r.user_id) === Number(me.user_id), versions: [] };
   } else if (user) {
-    const r = await db.one('select user_id, handle::text, display_name from users where handle = $1 and deleted_at is null', [user]);
+    const r = await db.one('select user_id, handle::text, display_name from users where handle = $1 and deleted_at is null', [(await nowNamed(db, user))?.handle ?? user]);
     if (r) return { kind: 'user', id: r.user_id, name: r.handle, url: userUrl(r.handle), param: ['user', r.handle], title: 'User', shown: link(userUrl(r.handle), r.display_name), mine: !!me && Number(r.user_id) === Number(me.user_id), versions: [] };
   }
   throw new Refused('There is nothing to report at this address.', 404);

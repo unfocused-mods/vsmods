@@ -38,7 +38,7 @@ export function conditions(q: Query, prefs: Prefs): { where: Where; text: string
   const tagNames = (l: string[]) => `(select coalesce(array_agg(name), '{}') from tags where lower(name) = any (${w.arg(low(l))}::text[]))`;
   if (tags.length) w.add(q.any ? `p.tags && ${tagNames(tags)}` : `p.tags @> ${tagNames(tags)} and cardinality(${tagNames(tags)}) = ${w.arg(new Set(low(tags)).size)}::int`);
   if (notags.length) w.add(`not p.tags && ${tagNames(notags)}`);
-  const people = (l: string[]) => `(lower(u.handle::text) = any (${w.arg(l)}::text[]) or lower(u.display_name) = any (${w.arg(l)}::text[]))`;
+  const people = (l: string[]) => `(lower(u.handle::text) = any (${w.arg(l)}::text[]) or lower(u.display_name) = any (${w.arg(l)}::text[]) or u.user_id in (select user_id from old_handles where leads and handle = any (${w.arg(l)}::text[]::citext[])))`;
   if (by.length) w.add(people(by));
   if (noby.length) w.add(`not ${people(noby)}`);
   for (const k of ['side', 'kind'] as const) if (q[k] && q[k].length < every(k).length) w.add(`p.${k}::text = any (${w.arg(q[k])}::text[])`);

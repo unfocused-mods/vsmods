@@ -1,4 +1,5 @@
 // The public lists: the front page, every list, advanced search, an author's page and comparing.
+import { nowNamed } from '../auth/names.ts';
 import { Hono } from 'hono';
 import { AI_PARTS, AI_PLACES, AI_TICKS, contentOf, METHODS, SOURCES, type AiPart } from '../catalogue/ai.ts';
 import { categories, type Categories } from '../catalogue/categories.ts';
@@ -8,7 +9,7 @@ import { Refused, type App, type Ctx } from '../http.ts';
 import { kept } from '../lib/kept.ts';
 import { whereIs } from '../moddb.ts';
 import { browse, LISTED, page, viewOf } from './layout.ts';
-import { ago, aiSummary, art, attr, byline, chip, day, downloads, face, heading, html, link, many, modUrl, num, option, outLink, rows, thumb, tick, tiles, viewSwitch, userUrl, works, type Html, type Part, type View } from './parts.ts';
+import { ago, aiSummary, art, attr, byline, chip, day, downloads, face, heading, html, imageUrl, link, many, modUrl, num, option, outLink, rows, thumb, tick, tiles, uploaded, viewSwitch, userUrl, works, type Html, type Part, type View } from './parts.ts';
 
 const PAGE = 60;
 /** All mods are one list, and its order says what it is. These addresses are from before that. */
@@ -26,7 +27,7 @@ lists.get('/', async (c) => {
     kept(s, `week:${prefs.line}:${prefs.hide}`, 60, async () => (await db.one<{ whole: number; born: number; changed: number }>(`select count(*) filter (where $1 = '' or game_lines @> array[$1::text])::int as whole, count(*) filter (where ok and published_at > now() - interval '7 days')::int as born, count(*) filter (where ok and updated_at > now() - interval '7 days')::int as changed
       from (select *, ($1 = '' or game_lines @> array[$1::text]) and labels & $2::bigint = 0 as ok from projects where status = 'published') p`, [prefs.line, String(prefs.hide)]))!)]);
   const rise = take(up.cards, 8), added = take(fresh.cards, 4), updated = take(changed.cards, 4), top = take(most.cards, 40), rate = take(liked.cards, 4);
-  return page(c, { v, main: html`<h1 class="said">vsmods</h1><nav class="places" aria-label="Mods">${[...LISTED, ['#categories', 'Categories']].map(([u, t]) => html`<a class="btn" href="${u}">${t}</a>`)}</nav>${listed('Trending', '/mods?sort=trending')}${rise.length > 0 ? tiles(v, rise, 2) : html`<p class="quiet">No mods.</p>`}
+  return page(c, { v, about: { text: 'Mods for Vintage Story.', path: '/', image: ICON }, main: html`<h1 class="said">vsmods</h1><nav class="places" aria-label="Mods">${[...LISTED, ['#categories', 'Categories']].map(([u, t]) => html`<a class="btn" href="${u}">${t}</a>`)}</nav>${listed('Trending', '/mods?sort=trending')}${rise.length > 0 ? tiles(v, rise, 2) : html`<p class="quiet">No mods.</p>`}
 ${added.length > 0 && html`${listed('New', '/mods?sort=new', `${num(sum.born)} this week`)}${tiles(v, added, 1, (m) => ago(m.published_at))}`}
 ${updated.length > 0 && html`${listed('Recently updated', '/mods?sort=updated', `${num(sum.changed)} this week`)}${tiles(v, updated, 1, (m) => ago(m.updated_at))}`}
 ${top.length > 0 && html`${listed('Most downloaded', '/mods')}<ol class="rank" data-rows="4" data-least="6">${top.map((m, i) => html`<li><a href="${modUrl(m)}"><i>${i + 1}</i>${thumb(v, m)}<span><b>${m.name}</b><small>${downloads(m.downloads)}</small></span></a></li>`)}</ol>`}
@@ -42,10 +43,11 @@ lists.get('/users/:handle', async (c) => {
   // From an imported comment: whoever wrote it may have no account here.
   const to = c.req.query('moddb') ? await whereIs(c.get('s'), c.req.query('moddb')!) : null; if (to) return c.redirect(to, 302);
   const u = await c.get('s').db.one('select user_id, handle::text, display_name, avatar, bio, website, deleted_at is not null and closure is not null as closed from users u where handle = $1 and (deleted_at is null or closure is not null or exists (select 1 from projects p where p.owner_id = u.user_id and p.status = \'published\'))', [c.req.param('handle')]);
-  if (!u) throw new Refused('User not found.', 404); if (u.closed) { u.bio = ''; u.website = ''; }
+  if (!u) { const now = await nowNamed(c.get('s').db, c.req.param('handle')); if (now) return c.redirect(userUrl(now.handle) + new URL(c.req.url).search, 302); throw new Refused('User not found.', 404); } if (u.closed) { u.bio = ''; u.website = ''; }
   return listing(c, userUrl(u.handle), { by: u.handle, person: u });
 });
 
+const ICON = { url: '/icon.png', width: 192, height: 192 };
 async function listing(c: Ctx, path: string, o: { cat?: string; by?: string; person?: Record<string, any> } = {}): Promise<Response> {
   const s = c.get('s'), { db } = s, prefs = c.get('prefs'), asked = new URL(c.req.url).searchParams, q = settle(readQuery(asked), prefs), from = (Math.max(1, Math.min(500, Number(asked.get('page')) || 1)) - 1) * PAGE;
   const ask: Query = { ...q, cat: o.cat ? [o.cat] : q.cat, by: o.by ? [o.by] : q.by }, sort = q.sort || (q.q ? '' : 'downloads');
@@ -74,7 +76,7 @@ ${!r.total ? html`<div class="none"><p><b>No mods found.</b></p>${elsewhere > 0 
     : v.prefs.view === 'grid' ? tiles(v, r.cards, 0, undefined, 'items') : rows(v, r.cards, { sort, sortUrl: (k) => url({ sort: k }), tagUrl: (x) => toggleTag(q, x, url), on: q.tag })}
 ${r.total > shown ? html`<p class="all"><a class="btn" id="more" href="${url({}, `page=${from / PAGE + 2}`)}">Show ${Math.min(PAGE, r.total - shown)} more</a> <span>${num(shown)} of ${num(r.total)}</span></p>` : ''}${helps.length > 0 && html`${heading('On the team of')}${tiles(v, helps)}`}`;
   const side = html`<div class="seg" role="group" aria-label="Sidebar"><button type="button" data-panel="browse" aria-pressed="true">Browse</button><button type="button" data-panel="filters" aria-pressed="false">Filters${on.length > 0 && html`<i class="n">${on.length}</i>`}</button></div><div data-shows="browse">${browse(v, path + (path === '/mods' && q.sort ? `?sort=${q.sort}` : ''))}</div><div data-shows="filters" hidden>${filters(v, q, cats, t, r.total, path, on.length > 0, url)}</div>`;
-  return page(c, { v, title: name, main, side, q: path === '/mods' ? q.q : '', index: !asked.size });
+  return page(c, { v, title: name, main, side, q: path === '/mods' ? q.q : '', index: !asked.size, about: { path: path + (q.sort && path === '/mods' ? `?sort=${q.sort}` : ''), text: o.person ? `${many(mine!.n, 'mod')} for Vintage Story. ${o.person.bio}` : `${many(r.total, 'mod')} for Vintage Story${cat ? `: ${top && top !== cat ? `${top.title}, ` : ''}${cat.title}` : ''}.`, image: o.person && uploaded(o.person.avatar) ? { url: imageUrl(o.person.avatar) } : ICON } });
 }
 const toggleTag = (q: Query, t: string, url: (c: Partial<Query>) => string) => url({ tag: q.tag.includes(t) ? q.tag.filter((x) => x !== t) : [...q.tag, t], notag: q.notag.filter((x) => x !== t) });
 
