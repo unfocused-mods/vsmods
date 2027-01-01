@@ -18,12 +18,12 @@ function showPanel(p) {
   for (const b of boxes) b.hidden = b.dataset.shows !== p; for (const b of $('side').querySelectorAll('.seg [data-panel]')) b.setAttribute('aria-pressed', b.dataset.panel === p);
 }
 
-// ---- a row of pictures shows as many whole ones as fit, never half a line
+// ---- a row of pictures shows as many as fill its lines
 function fit() {
   for (const g of document.querySelectorAll('[data-rows]')) {
     const kids = [...g.children]; for (const k of kids) k.hidden = false; if (!g.offsetParent) continue;
-    const across = getComputedStyle(g).gridTemplateColumns.split(' ').length, lines = Math.max(+g.dataset.rows, Math.ceil((+g.dataset.least || 0) / across)), room = across * lines, whole = kids.length >= across ? Math.floor(Math.min(kids.length, room) / across) * across : kids.length;
-    kids.forEach((k, i) => { k.hidden = i >= whole; });
+    const across = getComputedStyle(g).gridTemplateColumns.split(' ').length, lines = Math.max(+g.dataset.rows, Math.ceil((+g.dataset.least || 0) / across)), room = across * lines;
+    kids.forEach((k, i) => { k.hidden = i >= room; });
   }
   for (const g of document.querySelectorAll('.tagline')) {
     const tags = [...g.querySelectorAll('a.tag')], all = g.querySelector('.all'); for (const t of tags) t.hidden = false; if (!all) continue;

@@ -93,15 +93,14 @@ What keeps the site fast, as the database is in one place and its readers are no
 
 ## Moderation
 
-Moderators, set by `users.role`, remove comments on the site. The rest has no page yet and is done in the database, which logs it in `audit_log`. Tell the author the reason by email: the terms promise it.
+Readers report mods, comments and users (`src/pages/reporting.ts`). Moderators and admins see them under `/moderation` (`src/pages/moderation.ts`) and can lock a mod, block a version, correct a declaration, remove a comment and close an account, and undo each of these. They can also reset a profile, and an admin can delete a mod for good: neither can be undone. `src/moderation.ts` makes the change, writes the log and sends the emails that the terms promise: what was decided, the rule and the reason. Acting needs a passkey or a two-factor code from the last hour.
 
-| | |
-| --- | --- |
-| Lock a mod | `projects.status = 'locked'` |
-| Block a version, so that the game warns those who have it | `releases.state = 'blocked'`, with the reason in `retraction` |
-| Correct a disclosure | the answers, then `ai_disclosures.corrected_by` and `correction` |
-| Remove a comment imported from the Mod DB | `comments.hidden_at = now()`. It is not imported again |
-| Close an account | `users.deleted_at = now()` |
+- The operator is sent an email about new reports, once an hour at most.
+- Only an admin can change roles, delete a mod, and act on moderators. A moderator does not see who reported them, or another moderator, and does not decide about it.
+- A corrected declaration also applies to new versions, until a moderator lets the author change it. It goes when the author deletes the mod.
+- The first admin is made with the workflow **Role**, which also works on the live site once somebody approves it: `gh workflow run role.yml -f site=test -f username=NAME -f role=admin`. The account has to exist.
+- What is changed by hand in the database is logged too, without a name.
+- Players who have a deleted mod are not warned. A lock or a block does warn them.
 
 ## Drawings
 

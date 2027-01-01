@@ -255,3 +255,8 @@ footer li{font-size:15px;line-height:1.3;padding:3.5px 0;color:var(--k)}footer l
 .tally{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline}
 th{overflow-wrap:normal;word-break:normal}
 @container main (max-width:480px){.api h2{font-size:19px;line-height:1.5}.api .verb{display:block;width:max-content;margin-bottom:6px}}
+
+/* Reporting, and the moderation pages. */
+.decide{max-width:620px}.decide :is(select,textarea,input:not([type=checkbox],[type=radio])){display:block;width:100%;margin:0 0 10px}.decide .tick{margin:0 0 2px}.decide .tick+select{margin-top:10px}.decide .act{margin-top:2px!important}
+.report{border-bottom:1px solid var(--rule);padding:0 0 12px;margin:0 0 14px}.report p{margin:4px 0 0;overflow-wrap:anywhere}.report small,.log-list small{font-size:13.5px;color:var(--soft)}.report .tick{padding:0}.report .tick+p{margin-left:26px}.older .report{margin-top:14px}
+.quote{border-left:4px solid var(--rule);padding-left:14px;margin-top:12px;max-height:420px;overflow:auto}.seek{display:flex;gap:8px;max-width:420px;margin:14px 0}.title+.tabs{margin-top:0}.seek input{flex:1;min-width:0}.fold .wrap{white-space:normal;overflow-wrap:anywhere}.sect>div>.fold{margin-top:-6px}

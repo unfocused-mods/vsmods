@@ -10,7 +10,7 @@ export interface Project {
   id: number; slug: string; name: string; summary: string; body: string; body_format: string; body_text: string; tags: string[]; kind: string; status: string; side: string | null; obsolete: boolean; obsolete_note: string;
   licence_spdx: string | null; source_access: string | null; source_url: string | null; issues_url: string | null; wiki_url: string | null; website_url: string | null; donate_url: string | null; video_url: string | null;
   comments_open: boolean; official_id: number | null; official_page: number | null; downloads: number; moddb_downloads: number; moddb_read_at: Date | null; follows: number; comments: number; labels: bigint; category_id: string; current_release: number | null; updated_at: Date; published_at: Date | null; created_at: Date;
-  owner_id: number; handle: string; author: string; avatar: string; image: string | null; lines: string[]; ids: string[]; role: 'owner' | 'maintainer' | 'contributor' | null;
+  owner_id: number; handle: string; author: string; avatar: string; image: string | null; lines: string[]; ids: string[]; lock_reason: string | null; source_correction: string | null; role: 'owner' | 'maintainer' | 'contributor' | null;
 }
 
 /** A project that this reader may see. Drafts and private ones exist only for their team. */
@@ -45,4 +45,5 @@ export async function disclosureOf(db: Db, release: number): Promise<Disclosure 
     (select jsonb_object_agg(category || ':' || place, methods::text[]) from ai_answers a where a.release_id = d.release_id) as answers from ai_disclosures d where release_id = $1`, [release]);
   return d ? { ...d, answers: new Map(Object.entries(d.answers ?? {})) } as Disclosure : null;
 }
-export const recount = (db: Db, project: number) => db.one('update projects set comment_count = (select count(*) from comments where project_id = $1 and hidden_at is null) where project_id = $1', [project]);
+/** The mod is locked first, so that two changes at once are both counted. */
+export const recount = async (db: Db, project: number): Promise<void> => { await db.one('select 1 from projects where project_id = $1 for update', [project]); await db.one('update projects set comment_count = (select count(*) from comments where project_id = $1 and hidden_at is null) where project_id = $1', [project]); };

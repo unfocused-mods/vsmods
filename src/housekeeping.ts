@@ -1,6 +1,7 @@
 // What has to happen every hour: by a timer in Node, by a cron trigger on Cloudflare.
 import { idleAccounts } from './auth/idle.ts';
 import { copyRest } from './moddb.ts';
+import { announceReports } from './moderation.ts';
 import { smaller } from './publish/publish.ts';
 import { KEEP } from './policy.ts';
 import type { Services } from './services.ts';
@@ -10,6 +11,7 @@ import { syncOfficial } from './sync.ts';
 export const ERASED = '[deleted]';
 
 export async function hourly(s: Services): Promise<void> {
+  await announceReports(s).catch((e: unknown) => console.error('mail', e));  // first: nothing below may stop it
   await s.db.one('select refresh_trends()');
   for (const table of ['email_links', 'sessions', 'passkey_challenges']) await s.db.one(`delete from ${table} where expires_at < now()`);
   await s.db.one('delete from cache where until < now()');
@@ -17,7 +19,7 @@ export async function hourly(s: Services): Promise<void> {
   await idleAccounts(s);
   await removeFiles(s);
   await copyRest(s);
-  for (const x of await s.db.all("select image_id from project_images where small is null and width > 640 and (small_tried_at is null or small_tried_at < now() - interval '7 days') order by image_id desc limit 40")) await smaller(s, x.image_id);
+  for (const x of await s.db.all("select image_id from project_images where small is null and (width > 640 or object_key !~ '[.]gif$') and (small_tried_at is null or small_tried_at < now() - interval '7 days') order by image_id desc limit 40")) await smaller(s, x.image_id);
   // Once a day. The official site being down is no reason to fail.
   if (await s.cache.add('sync-official', 86_000) === 1) await syncOfficial(s).catch((e: unknown) => console.error('sync', e));
 }
@@ -25,10 +27,11 @@ export async function hourly(s: Services): Promise<void> {
 /** How long things are kept is stated in the privacy policy. */
 async function forget({ db }: Services): Promise<void> {
   const old = (column: string, days: number) => `${column} < now() - interval '${days} days'`;
+  const gone = `(${old('hidden_at', KEEP.moderatedComment)} or removal is null and ${old('hidden_at', KEEP.removedComment)})`;
   await db.one(`delete from uploads where ${old('created_at', KEEP.upload)}`);  // sent and never published
   await db.one(`delete from imports where ${old('created_at', KEEP.importList)}`);
-  await db.one(`delete from comments c where ${old('hidden_at', KEEP.removedComment)} and not exists (select 1 from comments k where k.parent_id = c.comment_id)`);
-  await db.one(`update comments set body_md = $1, about = '', moddb_user = null, moddb_name = null where ${old('hidden_at', KEEP.removedComment)} and body_md <> $1`, [ERASED]);
+  await db.one(`delete from comments c where ${gone} and not exists (select 1 from comments k where k.parent_id = c.comment_id)`);
+  await db.one(`update comments set body_md = $1, about = '', moddb_user = null, moddb_name = null where ${gone} and body_md <> $1`, [ERASED]);
   await db.one(`delete from audit_log where ${old('created_at', KEEP.log)}`);
   await db.one(`delete from reports where state <> 'open' and ${old('coalesce(resolved_at, created_at)', KEEP.closedReport)}`);
   await db.one(`delete from notifications where ${old('created_at', KEEP.notification)}`);

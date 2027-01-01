@@ -4,7 +4,7 @@ import { removeMods } from '../auth/delete.ts';
 import { disclosureOf, releasesOf, type Project, type Release } from '../catalogue/project.ts';
 import { confirmed, limit, PUBLISHING, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { readAgain, unfinishedOf } from '../moddb.ts';
-import { columns, readDeclaration, readDetails, readReason, readVersions, redeclare, type Details } from '../publish/publish.ts';
+import { columns, readDeclaration, readDetails, readReason, readVersions, redeclare, settle, type Details } from '../publish/publish.ts';
 import type { Db } from '../services.ts';
 import { categoryBox, changelogBox, declaration, finish, gamesBox, isConfirmed, mine, nameBox, needsKey, optionalBoxes, programsBox, sourceBox, visibilityBox } from './forms.ts';
 import { accountNav, page, viewOf } from './layout.ts';
@@ -25,12 +25,6 @@ async function saveReason(t: Db, project: number, releases: number[], reason: st
   if (!await t.one("select 1 from releases where project_id = $1 and release_id = any ($2::bigint[]) and programs <> '{}' limit 1", [project, releases])) return;
   if (!reason) throw new Refused('Executable files: say why the mod needs them.'); await t.one("update releases set program_reason = $3 where project_id = $1 and release_id = any ($2::bigint[]) and programs <> '{}'", [project, releases, reason]);
 }
-/** The mod as its versions have it: which one is offered, for which games, and with which labels. */
-async function settle(t: Db, project: number): Promise<void> {
-  await t.one(`update projects p set current_release = coalesce((select release_id from releases x where x.project_id = p.project_id and x.state = 'public' order by (x.version_key[4] = 15) desc, x.version_key desc limit 1), current_release),
-    game_lines = coalesce((select array_agg(distinct v.line) from releases x join release_game_versions g using (release_id) join game_versions v on v.version = g.game_version where x.project_id = p.project_id and x.state = 'public'), game_lines) where project_id = $1`, [project]);
-  await t.one('select refresh_labels($1)', [project]);
-}
 const log = (t: Db, user: number, action: string, subject: string, id: number, detail: object) => t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', $2, $3, $4, $5::text::jsonb)", [user, action, subject, id, JSON.stringify(detail)]);
 /** The version whose labels the mod has. */
 const currentOf = (p: Project, l: Release[]): Release | undefined => l.find((r) => r.release_id === p.current_release) ?? l.find((r) => r.state === 'public');
@@ -44,9 +38,9 @@ editing.get('/account/mods/:slug', async (c) => {
   return page(c, { v, title: `Edit ${p.name}`, index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`${titled(p.name, html`<a class="btn" href="/mods/${p.slug}">View</a><a class="btn go" href="${here}/release">New version</a>`)}${c.req.query('new') && html`<p class="intro"><span class="hl">Published.</span> Add images below.</p>`}
 ${left && html`<p class="intro"><span class="hl">${left.held ? `${many(left.held, 'imported version')} not finished.` : 'Versions are being copied.'}</span> <a href="${here}/${left.held ? 'finish' : 'import'}">${left.held ? 'Finish' : 'Details'}</a></p>`}
 ${section('Images', html`${pictures.length > 0 && html`<ul class="pictures">${pictures.map(picture)}</ul>`}<input type="file" id="image" accept="image/png,image/jpeg,image/webp,image/gif" multiple aria-label="Images" data-to="${here}/images"><div id="image-out" role="status"></div>`, 'PNG, JPEG, WebP or GIF, up to 5 MB. The first is the thumbnail.')}
-<form id="declare" method="post" action="${here}" data-kind="edit" ${attr('data-compiled', out.some((r) => r.state === 'public' && r.compiled_code !== false))}>${nameBox(p)}${categoryBox(v, p.category_id)}${sourceBox(p)}
+<form id="declare" method="post" action="${here}" data-kind="edit" ${attr('data-compiled', out.some((r) => r.state === 'public' && r.compiled_code !== false))}>${nameBox(p)}${categoryBox(v, p.category_id)}${p.source_correction ? html`${section('Source and licence', html`<p><span class="hl">Corrected by a moderator: ${p.source_correction}</span></p>`, 'Cannot be changed here.')}` : sourceBox(p)}
 ${now && html`${await answersOf(db, now)}${programsBox(now.programs, now.program_reason)}${out.length > 1 && section('Apply to', html`<div class="chips" role="radiogroup" aria-label="Apply to">${chip('apply', 'current', `Version ${now.version}`, true, 'radio')}${chip('apply', 'all', `All ${out.length} versions`, false, 'radio')}</div>`, `AI usage, sexual content and executable files. The mod has the labels of ${now.version}. Each version can be edited under Versions.`)}`}
-${visibilityBox(p.status, true)}${await optionalBoxes(db, p)}
+${p.status === 'locked' ? section('Visibility', html`<p><span class="hl">Locked by a moderator${p.lock_reason && `: ${p.lock_reason}`}</span></p>`, 'Only its team can open it.') : visibilityBox(p.status, true)}${await optionalBoxes(db, p)}
 ${section('Obsolete', html`<label class="tick"><input type="checkbox" name="obsolete" value="1" ${attr('checked', p.obsolete)}><span>Obsolete</span></label><label class="line"><span>Reason</span><input name="obsolete_note" maxlength="120" value="${p.obsolete_note}"></label>`)}
 ${section('Comments', html`<label class="tick"><input type="checkbox" name="comments_open" value="1" ${attr('checked', p.comments_open)}><span>Allow comments</span></label>`)}${finish('Save')}</form>
 ${section('Versions', html`${things(out.slice(0, 8).map(version))}${out.length > 8 && html`<details class="older"><summary>Older</summary>${things(out.slice(8).map(version))}</details>`}`, 'Changelog, game versions, AI usage and retraction.')}
@@ -54,13 +48,17 @@ ${p.role === 'owner' && p.official_page && section('Mod DB', html`<form method="
 ${p.role === 'owner' && section('Delete', html`<p><a class="btn" href="${here}/delete">Delete mod</a></p>`)}` });
 });
 editing.post('/account/mods/:slug', async (c) => {
-  const me = signedIn(c), p = await mine(c), { db } = c.get('s'), f = await c.req.formData(), d = await readDetails(db, f), to = String(f.get('visibility') ?? p.status);
-  if (p.status === 'draft') throw new Refused(`Finish ${p.name} first.`, 409); if (!['published', 'unlisted', 'private', 'archived'].includes(to) || p.status === 'locked') throw new Refused('This mod is locked.', 403);
+  const me = signedIn(c), { db } = c.get('s'); await mine(c); const f = await c.req.formData(), p = await mine(c), to = p.status === 'locked' ? 'locked' : String(f.get('visibility') ?? p.status);
+  if (p.source_correction) for (const [k, x] of [['source', p.source_access], ['source_url', p.source_url], ['licence', p.licence_spdx]] as const) f.set(k, x ?? '');
+  const d = await readDetails(db, f);
+  if (p.status === 'draft') throw new Refused(`Finish ${p.name} first.`, 409); if (!['published', 'unlisted', 'private', 'archived'].includes(to) && p.status !== 'locked') throw new Refused('Visibility has no answer.');
   const l = (await releasesOf(db, p.id, true)).filter((r) => r.state !== 'held'), now = currentOf(p, l), ids = f.get('apply') === 'all' ? l.map((r) => r.release_id) : now ? [now.release_id] : [], answers = f.has('code') ? readDeclaration(f) : null;
   if (d.source === 'in_package' && l.some((r) => r.state === 'public' && r.compiled_code !== false)) throw new Refused(COMPILED);
   await db.tx(async (t) => {
+    // A moderator can have decided something since. What they set stays.
+    const is = (await t.one('select source_correction, source_access::text, source_url, licence_spdx from projects where project_id = $1 for update', [p.id]))!; if (is.source_correction) Object.assign(d, { source: is.source_access, sourceUrl: is.source_url, licence: is.licence_spdx });
     await saveDetails(t, p.id, d); if (answers) await redeclare(t, me, p.id, ids, answers); if (f.has('program_reason')) await saveReason(t, p.id, ids, readReason(f));
-    await t.one('update projects set status = $2::text::project_status, obsolete = $3, obsolete_note = $4, comments_open = $5 where project_id = $1', [p.id, to, f.get('obsolete') === '1', String(f.get('obsolete_note') ?? '').trim().slice(0, 120), f.get('comments_open') === '1']);
+    await t.one("update projects set status = case when status = 'locked' or $2::text = 'locked' then status else $2::text::project_status end, obsolete = $3, obsolete_note = $4, comments_open = $5 where project_id = $1", [p.id, to, f.get('obsolete') === '1', String(f.get('obsolete_note') ?? '').trim().slice(0, 120), f.get('comments_open') === '1']);
     await log(t, me.user_id, 'project.edit', 'project', p.id, { visibility: to, source: d.source, licence: d.licence });
   });
   return c.redirect(`/mods/${p.slug}`, 303);
@@ -109,7 +107,7 @@ editing.post('/account/mods/:slug/versions/:id{[0-9]+}/restore', async (c) => {
 
 // ---- deleting a mod
 /** Players who have a blocked version, or a locked mod, are warned by it. */
-const mayGo = async (db: Db, p: Project): Promise<boolean> => p.status !== 'locked' && !await db.one("select 1 from releases where project_id = $1 and state = 'blocked' limit 1", [p.id]);
+const mayGo = async (db: Db, p: Project): Promise<boolean> => !await db.one("select 1 from projects p where project_id = $1 and (status = 'locked' or exists (select 1 from releases r where r.project_id = p.project_id and r.state = 'blocked'))", [p.id]);
 editing.get('/account/mods/:slug/delete', async (c) => {
   if (!c.get('me')) return signIn(c); if (!isConfirmed(c)) return c.redirect(needsKey(c));
   const p = await mine(c, ['owner']), v = await viewOf(c), { db } = c.get('s'), n = (await releasesOf(db, p.id, true)).length, can = await mayGo(db, p), theirs = (await db.all('select coalesce(spelled, identifier) as identifier from mod_ids where project_id = $1 and official_id is not null', [p.id])).map((x) => x.identifier), ids = (l: string[], then: string) => l.length > 0 && html`<li>${l.length > 1 ? 'The mod IDs' : 'The mod ID'} ${l.join(', ')} ${then}</li>`;
@@ -117,6 +115,6 @@ editing.get('/account/mods/:slug/delete', async (c) => {
 });
 editing.post('/account/mods/:slug/delete', async (c) => {
   const me = confirmed(c, PUBLISHING), p = await mine(c, ['owner']), { db } = c.get('s'); await limit(c, 'delete', 30, 3600); if (p.status === 'draft') throw new Refused('Remove it under Finish import.', 409); if (!await mayGo(db, p)) throw new Refused('This mod cannot be deleted.', 403);
-  await db.tx(async (t) => { await t.one('select 1 from projects where project_id = $1 for update', [p.id]); await removeMods(t, [p.id]); await log(t, me.user_id, 'project.delete', 'project', p.id, { name: p.name, slug: p.slug, ids: p.ids }); });
+  await db.tx(async (t) => { await t.one('select 1 from projects where project_id = $1 for update', [p.id]); if (!await mayGo(t, p)) throw new Refused('This mod cannot be deleted.', 403); await removeMods(t, [p.id]); await log(t, me.user_id, 'project.delete', 'project', p.id, { name: p.name, slug: p.slug, ids: p.ids }); });
   return c.redirect('/account/mods', 303);
 });

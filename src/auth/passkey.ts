@@ -32,12 +32,12 @@ export async function offerSignIn(s: Services) {
 /** Whose passkey this is. */
 export async function signInWith(s: Services, answer: any): Promise<number> {
   const id = typeof answer?.id === 'string' && /^[\w-]{1,1400}$/.test(answer.id) ? answer.id : '', k = id && await s.db.one('select p.*, u.deleted_at from passkeys p join users u using (user_id) where credential_id = $1', [fromBase64url(id)]);
-  if (!k || k.deleted_at) throw new Refused('This passkey is not on any account.', 401);
+  if (!k) throw new Refused('This passkey is not on any account.', 401);
   const v = await verifyAuthenticationResponse({
     response: answer, expectedChallenge: (x) => use(s, x, 'sign_in', null), expectedOrigin: s.config.origin, expectedRPID: host(s), requireUserVerification: true,
     credential: { id, publicKey: new Uint8Array(k.public_key), counter: Number(k.sign_count), transports: k.transports },
   }).catch(() => null);
-  if (!v?.verified) throw new Refused('The passkey was not accepted. Try again.', 401);
+  if (!v?.verified) throw new Refused('The passkey was not accepted. Try again.', 401); if (k.deleted_at) throw new Refused('This account was closed by a moderator. The reason was sent by email.', 403);
   await s.db.one('update passkeys set sign_count = $2, last_used_at = now() where credential_id = $1', [k.credential_id, v.authenticationInfo.newCounter]);
   return Number(k.user_id);
 }
