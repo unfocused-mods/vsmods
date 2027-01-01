@@ -19,7 +19,7 @@ export async function viewOf(c: Ctx): Promise<View> {
 const REPOSITORY = 'https://github.com/unfocused-mods/vsmods';
 /** The foot of every page. Whatever is listed here has to exist. */
 const foot = (signedIn: boolean): Html => html`<nav aria-label="Footer">${([
-  ['Browse', [...LISTED.map(([u, t]) => [u, t]), ['/search', 'Advanced search']]],
+  ['Browse', [...LISTED.map(([u, t]) => [u, t]), ['/search', 'Advanced search'], ['/setup', 'Set up the game']]],
   ['Account', [...(signedIn ? [] : [['/sign-in', 'Sign in']]), ['/account/upload', 'Upload mod'], ['/account/mods', 'My mods'], ['/account/preferences', 'Preferences'], ...(signedIn ? [['/account/security', 'Security'], ['/account/data', 'Your data']] : [])]],
   ['Developers', [['/api', 'API'], ['/api#mcp', 'MCP server'], [REPOSITORY, 'Source code'], [`${REPOSITORY}/issues`, 'Issues'], [`${REPOSITORY}/security/policy`, 'Report a vulnerability']]],
   ['Policies', [['/policies/privacy', 'Privacy'], ['/policies/terms', 'Terms of use'], ['/policies/content', 'Content rules'], ['/policies/copyright', 'Copyright'], ['/policies/cookies', 'Cookies'], ['/policies/ai', 'AI usage'], ['/policies#contact', 'Contact']]],

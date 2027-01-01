@@ -106,7 +106,7 @@ const picture = (s: Services, key: string): string => (/^https:/.test(key) ? key
 game.get('/api/mods', async (c) => {
   const s = c.get('s'), text = (c.req.query('text') ?? '').trim().slice(0, 100), limit = Math.min(Math.max(Number(c.req.query('limit')) || 100, 1), 500);
   const tags = [...c.req.queries('gv[]') ?? [], ...c.req.queries('gv') ?? []].map(Number).filter((n) => Number.isInteger(n) && Math.abs(n) < 2 ** 31), line = /^v?(\d+\.\d+)/.exec(c.req.query('mv') ?? '')?.[1] ?? null;
-  const by = SORTS[(c.req.query('sortBy') ?? c.req.query('orderby') ?? '').toLowerCase()] ?? 'p.trend';
+  const by = SORTS[(c.req.query('sortBy') ?? c.req.query('sortby') ?? c.req.query('orderby') ?? '').toLowerCase()] ?? 'p.trend';
   const mods = await s.db.all(`select ${MOD} from projects p join users u on u.user_id = p.owner_id
     where p.status = 'published' and p.kind <> 'modpack' and p.labels & ${SEXUAL_MASK} = 0 and ($1 = '' or p.search @@ websearch_to_tsquery('english', $1) or p.name_key like '%' || regexp_replace(lower($1), '[^[:alnum:]]+', '', 'g') || '%')
       and (cardinality($2::int[]) = 0 or exists (select 1 from releases r join release_game_versions g using (release_id) join game_versions v on v.version = g.game_version
@@ -135,6 +135,9 @@ game.get('/api/mod/:id', async (c) => {
     screenshots: images.filter((i) => !i.hidden).map((i) => ({ fileid: FIRST + Number(i.image_id), mainfile: picture(s, i.object_key), filename: at(i.object_key), thumbnailfilename: picture(s, i.object_key), created: mod.created })),
   } });
 });
+
+// Up to 1.21 the game asks with the number alone. The numbers below ours are of files on the Mod DB.
+game.get('/download', (c) => { const n = Number(c.req.query('fileid')); return Number.isSafeInteger(n) && n > 0 ? c.redirect(n > FIRST ? `/download/${n}` : `${c.get('s').config.official}/download?fileid=${n}`) : c.text('File not found.', 404); });
 
 // Counts the download, then sends the reader to the file itself, whose address never changes and can be cached for ever.
 game.get('/download/:file/:name?', async (c) => {

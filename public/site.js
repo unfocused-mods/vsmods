@@ -108,6 +108,7 @@ function addName(button) {  // a tag or an author typed into a box becomes one o
 document.addEventListener('click', async (e) => {
   const t = e.target.closest?.('button, a, label, #shade, summary'), who = $('who'); if (who?.open && !e.target.closest('#who')) who.open = false; if (!t) return; const d = t.dataset;
   if (t.id === 'menu') showSide(!sideOpen()); else if (t.id === 'shade') showSide(false);
+  else if ('copy' in d) { try { await navigator.clipboard.writeText(d.copy); toast('Copied.'); } catch { getSelection().selectAllChildren(t.previousElementSibling); } }
   else if (d.panel) { const back = t.closest('.tools') && sideOpen() && panel === d.panel; showPanel(back ? 'browse' : d.panel); if (!sideOpen()) showSide(true); if (!t.closest('#side')) $('side').scrollTop = 0; }
   else if (t.id === 'picking') { const on = body.classList.toggle('picking'); if (!on) picked.clear(); bar(); }
   else if (t.id === 'more') {
