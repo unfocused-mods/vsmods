@@ -58,3 +58,8 @@ export const changelogBox = (now = ''): Html => section('Changelog', html`<texta
 
 /** The button at the end. It works once nothing is missing. */
 export const finish = (label: string, more: Part = ''): Html => html`<p class="act publish"><button class="btn go" data-publish disabled>${label}</button>${more}<span id="missing" role="status"></span></p>`;
+/** Where the files of a mod from the Mod DB are. */
+export const FILES = [['here', 'Copy to vsmods'], ['there', 'Leave on the Mod DB']] as const, FILES_NOTE = 'Left there: downloads here are passed on to the Mod DB. A version that is removed there cannot be downloaded here.';
+export const filesPick = (there: boolean): Html => html`<select name="files">${FILES.map(([k, t]) => html`<option value="${k}" ${attr('selected', there === (k === 'there'))}>${t}</option>`)}</select>`;
+/** Undefined: nothing was asked. */
+export function readFiles(f: FormData): boolean | undefined { const v = f.get('files'); if (v === null) return undefined; if (!FILES.some(([k]) => k === v)) throw new Refused('Files has no answer.'); return v === 'there'; }

@@ -139,7 +139,7 @@ game.get('/api/mod/:id', async (c) => {
 // Up to 1.21 the game asks with the number alone. The numbers below ours are of files on the Mod DB.
 game.get('/download', (c) => { const n = Number(c.req.query('fileid')); return Number.isSafeInteger(n) && n > 0 ? c.redirect(n > FIRST ? `/download/${n}` : `${c.get('s').config.official}/download?fileid=${n}`) : c.text('File not found.', 404); });
 
-// Counts the download, then sends the reader to the file itself, whose address never changes and can be cached for ever.
+// Counts the download, then sends the reader to the file itself, whose address never changes and can be cached for ever. Some files are on the Mod DB, because their author left them there.
 game.get('/download/:file/:name?', async (c) => {
   const s = c.get('s'), n = Number(c.req.param('file')), id = n > FIRST ? n - FIRST : n;
   const f = Number.isSafeInteger(id) ? await s.db.one(`select f.object_key, f.file_name, r.release_id, r.state::text, p.status::text, p.project_id from release_files f join releases r using (release_id) join projects p using (project_id) where f.file_id = $1`, [id]) : undefined;
@@ -148,5 +148,5 @@ game.get('/download/:file/:name?', async (c) => {
   const seen = `download:${id}:${await masked(c)}`;
   if (!team && await s.cache.add(seen, 3600) === 1) { s.count(f.release_id, c.req.header('sec-fetch-mode') ? 'web' : 'game'); }
   c.header('cache-control', 'no-store');
-  return c.redirect(`/${f.object_key.split('/').map(encodeURIComponent).join('/')}`);
+  return c.redirect(/^https:/.test(f.object_key) ? f.object_key : `/${f.object_key.split('/').map(encodeURIComponent).join('/')}`);
 });
