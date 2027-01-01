@@ -230,14 +230,16 @@ async function copyFile(s: Services, job: number, project: number, user: number,
 
 // ---- comments and download counts
 interface TheirComment { id: number; at: string; body: string; user: string; name: string; parent: number }
+/** Half a character, or none at all, is something Postgres refuses. */
+const sound = (t: string) => t.toWellFormed().replaceAll('\0', '');
 /** The list has the words and the dates. Who wrote each, and what it answers, is only on the page, in the lines above the words. */
 export function commentsOf(list: unknown, page: string): TheirComment[] {
   const said = new Map<number, { user: string; name: string; parent: number } | null>();
   for (const part of page.split('<div id="cmt-').slice(1)) {
     const head = part.slice(0, Math.max(part.indexOf('<div class="body">'), 0)), id = Number(/^(\d{1,9})"/.exec(head)?.[1]), who = /<a href="\/show\/user\/([\da-f]{20})">([^<]{1,100})<\/a>/i.exec(head); if (!id || !who) continue;
-    const user = who[1]!.toLowerCase(); said.set(id, said.has(id) || !isHash(user) ? null : { user, name: plainText(who[2]!), parent: Number(/class="reference" href="#cmt-(\d{1,9})"/.exec(head)?.[1]) || 0 });  // the same number twice: somebody wrote a comment that looks like one
+    const user = who[1]!.toLowerCase(); said.set(id, said.has(id) || !isHash(user) ? null : { user, name: sound(plainText(who[2]!)), parent: Number(/class="reference" href="#cmt-(\d{1,9})"/.exec(head)?.[1]) || 0 });  // the same number twice: somebody wrote a comment that looks like one
   }
-  return (Array.isArray(list) ? list as any[] : []).flatMap((x) => { const id = Number(x?.commentid), who = said.get(id); if (!who) return []; const text = toMarkdown(String(x.text ?? '')); return text ? [{ id, at: utc(x.created), body: text.length > 65_000 ? `${text.slice(0, 64_900)}…` : text, ...who }] : []; });
+  return (Array.isArray(list) ? list as any[] : []).flatMap((x) => { const id = Number(x?.commentid), who = said.get(id); if (!who) return []; const text = sound(toMarkdown(String(x.text ?? ''))); return text ? [{ id, at: utc(x.created), body: text.length > 65_000 ? `${sound(text.slice(0, 64_900))}…` : text, ...who }] : []; });
 }
 /** Adds what is new, changes what was changed there, and takes away what was removed there. What its writer changed here stays. */
 export async function copyTalk(s: Services, project: number, d: TalkDetail): Promise<void> {

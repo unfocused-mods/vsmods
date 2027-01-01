@@ -28,7 +28,7 @@ if (strip) {
   const say = () => { const a = items[at], t = a.dataset.caption ?? ''; for (const x of document.querySelectorAll('.nth')) x.textContent = `${at + 1} / ${items.length}`; for (const x of document.querySelectorAll('.caption')) { x.textContent = t; x.hidden = !t; } for (const x of items) x.setAttribute('aria-current', x === a); };
   async function put(box) {  // the one before stays until this one can be shown, so that nothing blinks
     const mine = ++turn, { node, im } = drawn(items[at]); if (im) await Promise.race([im.decode().catch(() => {}), new Promise((ok) => setTimeout(ok, 400))]);
-    if (mine === turn) box.firstElementChild.replaceWith(node);
+    if (mine !== turn) return; const old = box.firstElementChild, had = old.contains(document.activeElement); old.replaceWith(node); if (had) node.focus({ preventScroll: true });
   }
   function show(i) {
     at = (i + items.length) % items.length; started = true; say(); const a = items[at], side = a.offsetLeft - strip.offsetLeft; if (side < strip.scrollLeft || side + a.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollTo({ left: side - strip.clientWidth / 2 + a.offsetWidth / 2 });
@@ -50,7 +50,7 @@ if (strip) {
   strip.addEventListener('click', (e) => { const a = e.target.closest('a'); if (a && plain(e)) { e.preventDefault(); show(items.indexOf(a)); } });
   view.addEventListener('click', (e) => { const a = e.target.closest('a.ph'); if (a && plain(e)) { e.preventDefault(); enlarge(); } });
 }
-document.addEventListener('click', (e) => { const f = e.target.closest?.('.film'); if (f && plain(e)) { e.preventDefault(); f.replaceWith(player(f.dataset.film)); } });
+document.addEventListener('click', (e) => { const f = e.target.closest?.('.film'); if (f && plain(e)) { e.preventDefault(); const p = player(f.dataset.film); f.replaceWith(p); p.focus({ preventScroll: true }); } });
 
 // ---- the description
 // Links into the official Mod DB stay as they are; links to this site open here.

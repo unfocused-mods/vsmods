@@ -1,6 +1,6 @@
 // What every request goes through: who is asking, what they want to see, and the headers that keep a page safe.
 import type { Context, MiddlewareHandler } from 'hono';
-import { getCookie } from 'hono/cookie';
+import { getCookie, setCookie } from 'hono/cookie';
 import { prefsFromCookie, type Prefs } from './prefs.ts';
 import type { Services } from './services.ts';
 import { findReader, isStrong, type Me } from './auth/session.ts';
@@ -64,13 +64,20 @@ export const whoIsAsking: MiddlewareHandler<App> = async (c, next) => {
 };
 
 /** How long a page may be kept. One that shows nothing about its reader is the same for everybody without a cookie, and Cloudflare keeps it near them
- *  for a minute. Anyone with a cookie gets their own, never kept: except that the browser may use one it fetched early (site.js) when its link is pressed. */
+ *  for a minute, and so does their browser. Anyone with a cookie gets their own, never kept: except that the browser may use one it fetched early
+ *  (site.js) when its link is pressed. */
 export function forEverybody(c: Ctx, whole: boolean): void {
-  const open = whole && !PERSONAL.test(c.req.path);
-  c.header('cache-control', open && c.req.header('x-early') ? 'private, max-age=8' : 'private, no-cache');
-  if (open && c.req.method === 'GET' && !c.req.header('cookie')) c.header('cloudflare-cdn-cache-control', 'public, max-age=60, stale-while-revalidate=300');
+  const open = whole && !PERSONAL.test(c.req.path), guest = open && c.req.method === 'GET' && !c.req.header('cookie');
+  c.header('cache-control', guest && !c.get('s').config.dev ? 'private, max-age=60' : open && c.req.header('x-early') ? `private, max-age=${EARLY}` : 'private, no-cache');
+  if (guest) c.header('cloudflare-cdn-cache-control', 'public, max-age=60, stale-while-revalidate=300');
   c.header('vary', 'Cookie, Authorization');
 }
+const EARLY = 8;
+/** After a change, pages that the browser fetched before it must not be used: they vary by cookie, and this is one. It lasts longer than they do. */
+export const changed: MiddlewareHandler<App> = async (c, next) => {
+  await next();
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && c.res.status < 400) setCookie(c, 'changed', Date.now().toString(36), { path: '/', httpOnly: true, sameSite: 'Lax', secure: c.get('s').config.origin.startsWith('https:'), maxAge: EARLY + 4 });
+};
 const PERSONAL = /^\/(account|sign-|confirm|preferences)/;
 
 export function signedIn(c: Ctx): Me {

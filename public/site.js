@@ -154,7 +154,7 @@ addEventListener('popstate', () => { const now = location.pathname + location.se
 // ---- a page is fetched when its link is pointed at or touched, so most of it is here when the link is pressed. http.ts says how long it may be used.
 const early = new Map(), NOT_EARLY = /^\/(account|sign-|confirm|download|files|images|api|art|s\/|fonts)|\/download$/; let soon;
 function fetchEarly(a) {
-  if (!a || a.origin !== location.origin || a.target || navigator.connection?.saveData || a.hash && a.pathname === location.pathname || NOT_EARLY.test(a.pathname) || a.pathname + a.search === location.pathname + location.search || a.dataset.tab) return;
+  if (!a || a.origin !== location.origin || a.target || navigator.connection?.saveData || a.hash && a.pathname === location.pathname || NOT_EARLY.test(a.pathname) || a.pathname + a.search === location.pathname + location.search || ['tab', 'part', 'permalink'].some((x) => x in a.dataset) || /[?&]show=1/.test(a.search)) return;
   const url = a.pathname + a.search; if (Date.now() - (early.get(url) ?? 0) < 8000) return; early.set(url, Date.now()); fetch(url, { headers: { 'x-early': '1', accept: 'text/html' } }).then((r) => r.arrayBuffer()).catch(() => {});
 }
 const linkAt = (e) => e.target.closest?.('a[href]');

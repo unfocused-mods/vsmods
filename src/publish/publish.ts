@@ -127,7 +127,7 @@ export async function addPicture(s: Services, project: number, body: ReadableStr
       await t.one('select 1 from projects where project_id = $1 for update', [project]);  // so that two sent at once do not both become the thumbnail
       return (await t.one("insert into project_images (project_id, object_key, role, position, width, height) select $1, $2, case when exists (select 1 from project_images where project_id = $1 and role = 'card') then 'gallery' else 'card' end, coalesce($5::int, max(position) + 1, 1), $3, $4 from project_images where project_id = $1 returning image_id", [project, key, k.width, k.height, position ?? null]))!.image_id as number;
     });
-    if (k.width > 640) await smaller(s, id);
+    if (k.width > 640) await smaller(s, id).catch((e: unknown) => console.error('image', e));  // the hour's work tries again
     return key;
   } finally { await s.files.remove(part); }
 }

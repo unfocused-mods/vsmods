@@ -49,7 +49,7 @@ ${o.kinds && html`${tick('kind', 'bug', 'Bug report', false)}<div class="bug" hi
 /** The script puts the changed list into the page; without one, the page is loaded again. */
 const done = (c: Ctx, p: Project, id?: number): Response => (c.req.header('accept')?.includes('json') ? c.json({ id: id ?? null }) : c.redirect(`${modUrl(p, 'comments')}#${id ? `c${id}` : 'comments'}`, 303));
 
-const text = (f: FormData, k: string, max: number) => String(f.get(k) ?? '').trim().slice(0, max);
+const text = (f: FormData, k: string, max: number) => String(f.get(k) ?? '').replace(/\r\n?/g, '\n').trim().slice(0, max);
 comments.post('/mods/:slug/comments', async (c) => {
   const me = signedIn(c), p = await projectAt(c), { db } = c.get('s'), f = await c.req.formData(), body = text(f, 'body', LONGEST), kind = text(f, 'kind', 10) || 'comment', parent = Number(f.get('parent')) || null;
   if (!p.comments_open) throw new Refused('Comments are closed.', 403);

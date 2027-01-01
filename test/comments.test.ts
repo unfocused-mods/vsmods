@@ -1,6 +1,7 @@
 // Comments written here and comments that come from the official Mod DB, what is counted with them, and how pages are kept.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { deleteAccount } from '../src/auth/delete.ts';
 import { hourly } from '../src/housekeeping.ts';
 import { safeMarkdown, toMarkdown } from '../src/lib/markdown.ts';
 import { commentsOf, copyOne, copyTalk, unlink, whereIs } from '../src/moddb.ts';
@@ -23,6 +24,7 @@ before(async () => {
     if (u.pathname === '/api/comments/900') return Response.json({ statuscode: '200', comments: listOf(talk) });
     if (u.pathname === '/show/mod/900') return new Response(pageOf(talk));
     if (u.pathname === '/api/mod/90') return Response.json({ statuscode: '200', mod: { modid: 90, assetid: 900, name: 'Lamps', text: '', author: 'Ada', type: 'mod', side: 'both', tags: [], screenshots: [], downloads, releases: [{ releaseid: 1, mainfile: `${DB}/download/1/lamps.zip`, filename: 'lamps.zip', fileid: 1, tags: ['1.22.8'], modidstr: 'lamps', modversion: '1.0.0', created: '2026-01-01 10:00:00', downloads: 300, changelog: '' }] } });
+    if (u.pathname === '/a.png') return pictures.get('/a.png')!.clone();
     return new Response('', { status: 404 });
   });
 });
@@ -97,14 +99,43 @@ test('writing, answering, linking to and removing a comment', async () => {
   const left = await text(site.browser().go(at)); assert.match(left, /Comment removed\.[\s\S]*Same here/); assert.doesNotMatch(left, /Hello again/); assert.ok(user);
 });
 test('only pages that say nothing about their reader are kept near readers', async () => {
-  const { b } = await join('keeper2'), guest = site.browser(), kept = (r: Response) => r.headers.get('cloudflare-cdn-cache-control');
+  const { b } = await join('keeper2'), guest = site.browser(), kept = (r: Response) => r.headers.get('cloudflare-cdn-cache-control'), was = site.s.config.dev; site.s.config.dev = false;
   for (const u of ['/', '/mods', '/mods/lamps', '/mods/lamps/comments', '/users/ada', '/categories/storage', '/policies/terms']) {
-    const r = await guest.go(u); assert.equal(r.status, 200, u); assert.match(kept(r) ?? '', /^public, max-age=60/, u); assert.equal(r.headers.get('cache-control'), 'private, no-cache', u); assert.match(r.headers.get('vary') ?? '', /Cookie/, u); assert.equal(r.headers.getSetCookie().length, 0, u);
+    const r = await guest.go(u); assert.equal(r.status, 200, u); assert.match(kept(r) ?? '', /^public, max-age=60/, u); assert.equal(r.headers.get('cache-control'), 'private, max-age=60', u); assert.match(r.headers.get('vary') ?? '', /Cookie/, u); assert.equal(r.headers.getSetCookie().length, 0, u);
     const mine = await b.go(u); assert.equal(kept(mine), null, `${u}, signed in`); assert.match(mine.headers.get('cache-control')!, /private/); await mine.text(); await r.text();
   }
   for (const u of ['/sign-in', '/account/preferences', '/preferences', '/nothing-here', '/mods/nothing-here']) { const r = await guest.go(u); assert.equal(kept(r), null, u); await r.text(); }
   const set = site.browser(); await set.go('/preferences/set', { form: { view: 'grid', next: '/' } }); assert.equal(kept(await set.go('/')), null, 'a guest with preferences sees a page of their own');
   assert.equal((await b.go('/mods', { headers: { 'x-early': '1' } })).headers.get('cache-control'), 'private, max-age=8'); assert.equal((await b.go('/account', { headers: { 'x-early': '1' } })).headers.get('cache-control'), 'private, no-cache');
+  // What the browser fetched before a change varies by cookie, so the change has to bring one that outlasts it.
+  const r = await b.go('/preferences/set', { form: { view: 'grid', next: '/mods' } }), c = r.headers.getSetCookie().find((x) => x.startsWith('changed='))!; assert.ok(Number(/Max-Age=(\d+)/.exec(c)![1]) > 8, c); assert.match(c, /HttpOnly/);
+  for (const u of ['/', '/mods', '/account']) { const g = await b.go(u); assert.equal(g.headers.getSetCookie().length, 0, u); await g.text(); }
+  await site.s.files.put(`files/${'a'.repeat(64)}/x.zip`, new Uint8Array(5), 100); await site.s.files.put('images/avatars/abc.png', new Uint8Array(5), 100);
+  for (const u of [`/files/${'a'.repeat(64)}/x.zip`, '/images/avatars/abc.png']) { const f = await guest.go(u); assert.equal(f.status, 200, u); assert.equal(kept(f), 'public, max-age=3600', 'a file that is removed is gone everywhere within the hour'); await f.arrayBuffer(); }
+  site.s.config.dev = was;
+});
+test('an account that goes leaves the answers of others where they were, also of people without one', async () => {
+  const { project } = await addMod(site, 'leaving'), { b, user } = await join('leaver'), LEA = 'c3c3c3c3c3c3c3c3c3c3', counts = { all: 0, each: [] as [string, number][] }; await site.db.one('update projects set official_id = 92, official_page = 900 where project_id = $1', [project]);
+  await site.db.one("insert into user_identities (provider, subject, user_id, label, number) values ('moddb', $1, $2, 'Lea', 9)", [LEA, user]); const log = Array.from({ length: 400 }, (_, i) => `at Some.Class.Method${i}(Int32 x)`).join('\n');
+  talk = [{ id: 21, who: [LEA, 'Lea'], text: 'Question' }, { id: 22, who: [BO, 'Bo'], to: 21, text: 'Answer' }, { id: 23, who: [LEA, 'Lea'], text: `<pre>${log}</pre>` }]; await copyTalk(site.s, project, { id: 92, page: 900, counts });
+  const long = (await rows(project)).find((x) => Number(x.theirs) === 23)!; assert.ok(long.body.length > 10_000);
+  assert.ok((await b.go(`/mods/leaving/comments/${long.id}/edit`, { form: { body: long.body.replace('Method0', 'Method_').replace(/\n/g, '\r\n') }, ...json })).status < 400, 'line ends of a browser do not make it longer');
+  const now = (await rows(project)).find((x) => Number(x.theirs) === 23)!; assert.equal(now.body, long.body.replace('Method0', 'Method_'));
+  await deleteAccount(site.s, user, 'keep'); const left = async () => (await rows(project)).map((x) => [Number(x.theirs) || null, x.parent && Number(x.parent), x.hidden]);
+  const after = await left(); assert.equal(after.length, 2); assert.equal(after.filter((x) => x[2]).length, 1, 'the question is hidden'); assert.ok(after.some((x) => x[0] === 22 && x[1] === 21 && !x[2]), 'the answer is still below it');
+  await copyTalk(site.s, project, { id: 92, page: 900, counts }); assert.deepEqual(await left(), after, 'and an import changes nothing about that');
+});
+test('a comment that is cut in the middle of a character does not stop the others', async () => {
+  const { project } = await addMod(site, 'cut'); await site.db.one('update projects set official_id = 93, official_page = 900 where project_id = $1', [project]);
+  talk = [{ id: 31, who: [BO, 'Bo'], text: 'fine' }, { id: 32, who: [BO, 'Bo'], text: `${'a'.repeat(64_899)}\u{1F600}${'b'.repeat(500)}` }, { id: 33, who: [BO, 'B\0o'], text: 'none\0here' }]; await copyTalk(site.s, project, { id: 93, page: 900, counts: { all: 0, each: [] } });
+  assert.deepEqual((await rows(project)).map((x) => [Number(x.theirs), x.body.length > 64_000 ? 'long' : x.body]), [[31, 'fine'], [32, 'long'], [33, 'nonehere']]);
+});
+test('a picture is added once, also when its smaller copy cannot be stored', async () => {
+  const { project, owner } = await addMod(site, 'pics'), png = new Uint8Array(3000), at = new DataView(png.buffer), put = site.s.files.put; png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]); at.setUint32(16, 1600); at.setUint32(20, 900); pictures.set('/a.png', new Response(png, { headers: { 'content-length': '3000' } }));
+  site.s.shrink = async (p) => { await new Response(p).arrayBuffer(); return new Uint8Array(10); }; site.s.files.put = async (k, ...r) => { if (k.startsWith('images/small/')) throw new Error('storage'); return put.call(site.s.files, k, ...r); };
+  const id = (await site.db.one("insert into imports (project_id, user_id, kind, position, url, file_name) values ($1, $2, 'image', 0, $3, 'a.png') returning import_id", [project, owner, `${DB}/a.png`]))!.import_id;
+  try { await copyOne(site.s, id); } finally { site.s.files.put = put; delete site.s.shrink; }
+  assert.equal((await site.db.all('select 1 from project_images where project_id = $1', [project])).length, 1); assert.notEqual((await site.db.one('select state from imports where import_id = $1', [id]))!.state, 'waiting');
 });
 test('the picture of a video comes by way of this site', async () => {
   pictures = new Map([['/vi/abcdefghijk/hqdefault.jpg', new Response('jpg', { headers: { 'content-type': 'image/jpeg' } })], ['/vi/htmlhtmlhtm/hq720.jpg', new Response('<html>', { headers: { 'content-type': 'text/html' } })]]); const b = site.browser();

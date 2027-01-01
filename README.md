@@ -79,7 +79,9 @@ Hyperdrive's query cache is off because the site reads its own writes.
 
 What keeps the site fast, as the database is in one place and its readers are not:
 
-- A page for somebody without a cookie is kept near them for a minute (Workers Cache, `forEverybody` in `src/http.ts`). After that they get the old one once more while a new one is made. Each deploy starts with an empty cache.
+- A page for somebody without a cookie is kept near them for a minute (Workers Cache, `forEverybody` in `src/http.ts`). After that they get the old one once more while a new one is made. Each deploy starts with an empty cache. Their browser keeps it for a minute too.
+- Files and pictures are kept near readers for an hour (`keepForever` in `src/pages/publishing.ts`), so that one that is removed is gone within the hour. A browser that already has one keeps it.
+- A page that was fetched early is used for eight seconds. Every change sets the cookie `changed` for twelve, and pages vary by cookie, so an early page from before a change is never shown.
 - `tools/shelf.ts` runs before each deploy and puts the scripts and styles in `/s/<hash>/`, which browsers keep for good.
 - Lists use a 640-pixel WebP of each larger image, made when it is added or within the hour (Cloudflare Images). 5,000 a month are free. After that the full image is used until the next month, and nothing is charged.
 - Questions to the database that do not depend on each other are asked at the same time, and answers that are the same for everybody are kept for a minute or longer in the Worker (`src/lib/kept.ts`).
