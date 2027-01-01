@@ -6,7 +6,7 @@ import type { Services } from './services.ts';
 import { findReader, isStrong, type Me } from './auth/session.ts';
 import { hex, sha256, utf8 } from './lib/bytes.ts';
 
-export type App = { Bindings: { ip?: string; s?: Services }; Variables: { s: Services; me: Me | null; prefs: Prefs; following: Set<number> } };
+export type App = { Bindings: { ip?: string; s?: Services }; Variables: { s: Services; me: Me | null; prefs: Prefs; following: Set<number>; muted: Set<number> } };
 export type Ctx = Context<App>;
 
 export const clientIp = (c: Ctx): string => c.env?.ip ?? '';
@@ -53,13 +53,14 @@ export const testSite: MiddlewareHandler<App> = async (c, next) => {
 
 /** A change has to come from a page of this site: the browser says which site it is on, and cannot be made to lie. */
 export const sameSite: MiddlewareHandler<App> = async (c, next) => {
+  if (c.req.path === '/emails/stop') return next();  // pressed in a mail program. It looks at the key in the address and at no cookie
   if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && c.req.header('origin') !== c.get('s').config.origin) return c.text('This request did not come from the site.', 403);
   return next();
 };
 
 export const whoIsAsking: MiddlewareHandler<App> = async (c, next) => {
   const s = c.get('s'), token = getCookie(c, cookieName(s)), r = token ? await findReader(s, token) : null;
-  c.set('me', r?.me ?? null); c.set('prefs', r?.prefs ?? prefsFromCookie(getCookie(c, 'prefs'))); c.set('following', r?.following ?? new Set());
+  c.set('me', r?.me ?? null); c.set('prefs', r?.prefs ?? prefsFromCookie(getCookie(c, 'prefs'))); c.set('following', r?.following ?? new Set()); c.set('muted', r?.muted ?? new Set());
   return next();
 };
 
@@ -78,7 +79,7 @@ export const changed: MiddlewareHandler<App> = async (c, next) => {
   await next();
   if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && c.res.status < 400) setCookie(c, 'changed', Date.now().toString(36), { path: '/', httpOnly: true, sameSite: 'Lax', secure: c.get('s').config.origin.startsWith('https:'), maxAge: EARLY + 4 });
 };
-const PERSONAL = /^\/(account|sign-|confirm|preferences|report|moderation)/;
+const PERSONAL = /^\/(account|emails|sign-|confirm|preferences|report|moderation)/;
 
 export function signedIn(c: Ctx): Me {
   const me = c.get('me');

@@ -3,6 +3,9 @@ const $ = (id) => document.getElementById(id), body = document.body, wide = matc
 let toastOff, typing, waiting, asking, panel = 'browse', picked = new Map();
 
 export function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toastOff); toastOff = setTimeout(() => { t.hidden = true; }, 4200); }
+/** The number at the bell in the header. */
+export function ring(n) { const b = $('unread'); if (!b) return; b.textContent = n > 99 ? '99+' : n; b.hidden = !n; b.parentElement.setAttribute('aria-label', n ? `Notifications: ${n} unread` : 'Notifications'); }
+const rings = (b, on) => { b.setAttribute('aria-pressed', on); b.title = `Notifications: ${on ? 'on' : 'off'}`; };
 export async function send(url, init = {}) {
   const r = await fetch(url, { ...init, headers: { accept: 'application/json', ...init.headers } }).catch(() => null);
   if (!r) throw new Error('No connection.'); if (r.redirected && /\/sign-in/.test(r.url)) { location.href = r.url; throw new Error('Sign in first.'); } if (!r.ok) throw Object.assign(new Error((await r.text()).slice(0, 400)), { status: r.status });
@@ -112,7 +115,9 @@ document.addEventListener('click', async (e) => {
     const list = new DOMParser().parseFromString(await r.text(), 'text/html').getElementById('items'), next = new DOMParser().parseFromString(whole, 'text/html').getElementById('more')?.closest('p'); $('items').append(...list.children); const old = $('more').closest('p'); if (next) old.replaceWith(next); else old.remove(); bar();
   } else if (t.classList.contains('fol')) {
     e.preventDefault(); if (!document.querySelector('#who')) { location.href = `/sign-in?next=${encodeURIComponent(location.pathname + location.search)}`; return; }
-    try { const { on } = await send('/follow', { method: 'POST', body: new URLSearchParams({ project: t.value }) }); for (const b of document.querySelectorAll(`.fol[value="${t.value}"]`)) { b.setAttribute('aria-pressed', on); b.title = b.title.replace(/^\w+/, on ? 'Unfollow' : 'Follow'); const s = b.querySelector('span'); if (s) s.textContent = on ? 'Following' : 'Follow'; } toast(on ? 'Following.' : 'Unfollowed.'); } catch (x) { toast(x.message); }
+    try { const { on } = await send('/follow', { method: 'POST', body: new URLSearchParams({ project: t.value }) }); for (const b of document.querySelectorAll(`.fol[value="${t.value}"]`)) { b.setAttribute('aria-pressed', on); b.title = b.title.replace(/^\w+/, on ? 'Unfollow' : 'Follow'); const s = b.querySelector('span'); if (s) s.textContent = on ? 'Following' : 'Follow'; } for (const b of document.querySelectorAll(`.ring[value="${t.value}"]`)) { b.hidden = !on; rings(b, true); } toast(on ? 'Following.' : 'Unfollowed.'); } catch (x) { toast(x.message); }
+  } else if (t.classList.contains('ring')) {
+    e.preventDefault(); try { const { on } = await send('/follow', { method: 'POST', body: new URLSearchParams({ ring: t.value }) }); rings(t, on); toast(`Notifications ${on ? 'on' : 'off'}.`); } catch (x) { toast(x.message); }
   } else if ('moretags' in d) { const l = $('side').querySelector('.tags'); l.dataset.all = '1'; l.classList.add('full'); t.remove(); }
   else if (d.add) addName(t);
   else if ('only' in d) { const mine = t.parentElement.querySelector('input'), l = ticksOf(t.closest('[data-ticks]')), all = t.textContent === 'All'; for (const x of l) x.checked = all || x === mine; changed(t.form); }

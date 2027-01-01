@@ -9,9 +9,9 @@ import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { hex, toBase64url } from '../lib/bytes.ts';
 import { descriptionHtml, safeMarkdown } from '../lib/markdown.ts';
 import { isFinished, parseVersion } from '../lib/version.ts';
-import { commentsPart, talkOf } from './comments.ts';
+import { commentsPart, newsOf, talkOf } from './comments.ts';
 import { page, viewOf } from './layout.ts';
-import { ago, aiSummary, attr, byline, bytes, concealed, day, facts, followButton, heading, html, imageUrl, link, modUrl, num, outLink, raw, thumb, tiles, userUrl, versions, warned, type Html, type Part, type View } from './parts.ts';
+import { ago, aiSummary, attr, byline, bytes, concealed, day, facts, followButton, heading, html, imageUrl, link, modUrl, num, outLink, raw, ringButton, thumb, tiles, userUrl, versions, warned, type Html, type Part, type View } from './parts.ts';
 
 const TABS = [['', 'Description'], ['changelog', 'Changelog'], ['versions', 'Versions'], ['comments', 'Comments'], ['ai', 'AI usage']] as const;
 export const mod = new Hono<App>();
@@ -25,8 +25,12 @@ export async function projectAt(c: Ctx): Promise<Project> {
 export class Moved extends Error { readonly to: string; constructor(to: string) { super(to); this.to = to; } }
 
 mod.post('/follow', async (c) => {
-  const me = signedIn(c), { db } = c.get('s'), id = Number((await c.req.formData()).get('project'));
+  const me = signedIn(c), { db } = c.get('s'), f = await c.req.formData(), id = Number(f.get('project') ?? f.get('ring'));
   await limit(c, 'follow', 200, 3600);
+  if (f.has('ring')) {  // told of its new versions, or not
+    const r = Number.isSafeInteger(id) && await db.one('update follows set notify = not notify where user_id = $1 and project_id = $2 returning notify as on', [me.user_id, id]); if (!r) throw new Refused('You do not follow this mod.', 404);
+    return c.req.header('accept')?.includes('json') ? c.json(r) : c.redirect(safeBack(c), 303);
+  }
   const on = await db.tx(async (t) => {
     const p = Number.isSafeInteger(id) && await t.one("select project_id from projects where project_id = $1 and status in ('published', 'unlisted', 'archived') for update", [id]);
     if (!p) throw new Refused('Mod not found.', 404);
@@ -52,7 +56,7 @@ mod.get('/mods/:slug/:tab?', async (c) => {
   const s = c.get('s'), { db, config } = s, prefs = c.get('prefs');
   if (c.req.query('part') === 'comments') {  // the list alone, when it was sorted, filtered or added to
     const [p, v, talk] = await Promise.all([projectAt(c), viewOf(c), talkOf(c, slug)]); c.header('vary', 'Cookie, Authorization');
-    return c.html(html`<section id="comments" data-n="${p.comments}">${commentsPart(c, v, p, talk)}</section>`);
+    return c.html(html`<section id="comments" data-n="${p.comments}">${commentsPart(c, v, p, talk, await newsOf(c, p, talk))}</section>`);
   }
   // All of it is asked for by the address, at once. Nothing of a mod that this reader may not see gets any further.
   const waiting = Promise.all([releasesOf(db, slug, true), db.all("select i.object_key, i.small, i.caption, i.width, i.height from project_images i join projects p using (project_id) where p.slug = $1 and i.role <> 'icon' order by i.role = 'card' desc, i.position", [slug]), beside(db, slug, prefs), talkOf(c, slug)]); waiting.catch(() => {});
@@ -65,14 +69,14 @@ mod.get('/mods/:slug/:tab?', async (c) => {
   const [all, pictures, { needed, others, similar }, talk] = await waiting, releases = all.filter((r) => p.role || ['public', 'retracted', 'blocked'].includes(r.state)), up = releases.filter((r) => r.state === (p.status === 'draft' ? 'held' : 'public')), { release, fits } = pickRelease(up, prefs.line);
   const [needs, d] = release ? await Promise.all([
     db.all("select coalesce(d.spelled, d.identifier) as identifier, d.min_version, d.kind::text, m.project_id, p.slug::text, p.name from release_dependencies d left join mod_ids m on m.identifier = d.identifier left join projects p on p.project_id = m.project_id and p.status in ('published', 'unlisted', 'archived') where d.release_id = $1 and d.identifier <> 'game' order by d.identifier", [release.release_id]),
-    disclosureOf(db, release.release_id)]) : [[], null];
+    disclosureOf(db, release.release_id)]) : [[], null], news = await newsOf(c, p, talk);
   // Every tab is in the page, so that pressing one shows it at once (mod.js). Comments are below the description too.
   const part = (on: string[], inner: Part, more: Part = '') => html`<section data-on="${on.join(' ')}" ${more} ${attr('hidden', !on.includes(tab || 'description'))}>${inner}</section>`;
   return page(c, { v, title: p.name, index: p.status === 'published' && !tab, scripts: ['/mod.js'], needs: ['/clean.js', '/site.js'], main: html`<article class="mod" id="mod">${cat && html`<p class="crumb">${top && html`${link(`/categories/${top.id}`, top.title)} / `}${link(`/categories/${cat.id}`, cat.title)}</p>`}<h1 class="${p.name.length > 26 ? 'long' : ''}">${p.name}</h1><p class="say1">${p.summary}</p>
 ${p.status !== 'published' && html`<p><span class="hl">${p.status === 'locked' ? `Locked by a moderator${p.lock_reason ? `: ${p.lock_reason}` : ''}` : p.status === 'draft' ? 'Private. Unfinished.' : p.status[0]!.toUpperCase() + p.status.slice(1)}</span></p>`}${p.obsolete && html`<p><span class="hl">Obsolete${p.obsolete_note && `: ${p.obsolete_note}`}</span></p>`}
 <div class="two"><div id="show">${gallery(v, p, pictures)}</div><aside class="order" id="order">${order(v, p, release, fits, up, needs)}</aside>
 <nav class="tabs" id="tabs" aria-label="About this mod">${TABS.map(([k, t]) => html`<a href="${modUrl(p, k)}${k && '#tabs'}" data-tab="${k || 'description'}" ${attr('aria-current="page"', k === tab)}>${t}${k === 'versions' ? html` <small>${num(up.length)}</small>` : k === 'comments' ? html` <small id="talked">${num(p.comments)}</small>` : ''}</a>`)}</nav>
-<div id="body" data-tab="${tab || 'description'}">${part(['description'], description(p, v))}${part(['changelog'], changelog(up))}${part(['versions'], versionList(releases, release))}${part(['ai'], aiTable(d, release, p, config.sample && !release?.published_by && !d?.changed_at))}${part(['description', 'comments'], commentsPart(c, v, p, talk), raw('id="comments"'))}</div></div>
+<div id="body" data-tab="${tab || 'description'}">${part(['description'], description(p, v))}${part(['changelog'], changelog(up))}${part(['versions'], versionList(releases, release))}${part(['ai'], aiTable(d, release, p, config.sample && !release?.published_by && !d?.changed_at))}${part(['description', 'comments'], commentsPart(c, v, p, talk, news), raw('id="comments"'))}</div></div>
 ${needed.length > 0 && html`${heading('Required by')}${tiles(v, needed, 1)}`}${others.length > 0 && html`${heading(`More by ${p.author}`, link(userUrl(p.handle), 'View all'))}${tiles(v, others, 1)}`}${similar.length > 0 && html`${heading('Similar mods', link(`/categories/${p.category_id}`, 'View all'))}${tiles(v, similar, 1)}`}</article>` });
 });
 
@@ -106,7 +110,7 @@ function order(v: View, p: Project, r: Release | undefined, fits: boolean, up: R
   const draft = p.status === 'draft', missing = html`<span class="hl">Missing</span>`, newest = up[0], line = v.prefs.line, need = (kind: string) => needs.filter((x) => x.kind === kind).map((x, i) => html`${i > 0 && ', '}${x.slug ? link(`/mods/${x.slug}`, x.name) : x.identifier}${x.min_version && ` ${x.min_version}+`}`), required = need('required'), clash = need('incompatible'), w = warned(v, p.labels);
   return html`${w && html`<p class="warns">${w}</p>`}${p.role && html`<p class="two-btn">${draft ? html`<a class="btn" href="/account/mods/${p.slug}/finish">Finish</a>` : p.role === 'contributor' ? html`<a class="btn" href="/account/mods/${p.slug}/team">Team</a>` : html`<a class="btn" href="/account/mods/${p.slug}">Edit</a><a class="btn" href="/account/mods/${p.slug}/release">New version</a>`}</p>`}
 ${r?.file_id ? html`<a class="btn big" href="/download/${r.file_id}/${r.file_name}" rel="nofollow">Download ${r.version}</a>` : html`<p>No releases.</p>`}${line && r && !fits && html`<p class="note"><span class="hl">No release for ${line}.</span> Showing the latest.</p>`}${newest && r && newest !== r && html`<p class="note">Latest: ${newest.version}, for ${madeFor(newest)}.</p>`}
-${!draft && html`<p class="two-btn">${followButton(v, p, true)}</p>`}
+${!draft && html`<p class="two-btn">${followButton(v, p, true)}${ringButton(v, p)}</p>`}
 ${facts([['Author', byline(v, p)], p.team.length > 0 && ['Team', html`<span class="team">${p.team.map((m) => byline(v, m))}</span>`], ['AI usage', draft ? missing : html`<a href="${modUrl(p, 'ai')}#tabs" data-tab="ai">${aiSummary(p.labels)}</a>`], ['Sexual content', draft ? missing : contentOf(p.labels).join(', ') || 'None'], ['Source', !p.source_access && draft ? missing : p.source_access === 'public' ? outLink(p.source_url) : title(SOURCES, p.source_access ?? '')], ['Licence', !p.licence_spdx && draft ? missing : licenceName(p.licence_spdx)], r?.programs.length ? [PROGRAMS.title, html`<ul class="files">${r.programs.map((f) => html`<li><code>${f}</code></li>`)}</ul>${r.program_reason || missing}`] : null, r && ['Game version', madeFor(r)], draft ? null : ['All releases', versions(v, p.lines)], p.side ? ['Side', title(SIDES, p.side)] : null, required.length ? ['Requires', required] : null, clash.length ? ['Incompatible', clash] : null,
     ['Updated', ago(p.updated_at)], p.published_at ? ['Published', day(p.published_at)] : null, r?.size_bytes ? ['Size', bytes(r.size_bytes)] : null, ['Downloads', html`${num(p.downloads)}${p.moddb_downloads > 0 && html`<small class="of">${num(p.moddb_downloads)} from the Mod DB</small>`}`], ['Followers', num(p.follows)], ['Issues', outLink(p.issues_url)], ['Wiki', outLink(p.wiki_url)], ['Website', outLink(p.website_url)], ['Donate', outLink(p.donate_url)]])}
 <p class="tagset">${p.tags.map((t) => html`<a class="tag" href="/mods?tag=${encodeURIComponent(t)}">${t}</a>`)}</p>${!draft && p.ids.length > 0 && r?.file_id && r.games.length > 0 && html`<p class="cmd">Server command<code>${serverCommand(p.ids[0]!, r)}</code></p>`}${!draft && html`<p class="cmd apart">${!p.role && html`<a href="/report?mod=${p.slug}" rel="nofollow">Report</a>`}${v.staff && html` <a href="/moderation/project/${p.id}">Moderate</a>`}</p>`}<nav class="toc" id="toc"></nav>`;

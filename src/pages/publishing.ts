@@ -1,4 +1,5 @@
 // Uploading a mod or a new version, its images, and the files as they are stored.
+import { announceNow } from '../notify.ts';
 import { stillMay } from '../team.ts';
 import { Hono } from 'hono';
 import { disclosureOf, releasesOf } from '../catalogue/project.ts';
@@ -65,7 +66,7 @@ publishing.post('/account/mods/:slug/release', async (c) => {
   if (!p.ids.some((x) => x.toLowerCase() === u.info.id)) throw new Refused(`This file is ${u.info.spelled ?? u.info.id}. ${p.name} is ${p.ids.join(', ') || 'not a mod'}.`, 409);
   await placeFile(s, u);
   await s.db.tx(async (t) => { await stillMay(t, me, p.id); await addRelease(s, t, me, p.id, u, games, String(f.get('changelog') ?? ''), d, 'published', undefined, readReason(f)); await t.one('update projects set side = $2::text::mod_side where project_id = $1', [p.id, u.info.side]); });
-  await s.files.remove(u.object_key);
+  await s.files.remove(u.object_key); await announceNow(s, p.id);
   return c.redirect(`/mods/${p.slug}/versions`, 303);
 });
 

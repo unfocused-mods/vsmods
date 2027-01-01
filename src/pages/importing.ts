@@ -5,6 +5,7 @@ import { confirmed, limit, PUBLISHING, Refused, signedIn, type App, type Ctx } f
 import { bioCode, canFinish, copyAgain, discard, holdersOf, link, linkedTo, modsOf, readMod, startImport, startMany, unfinishedOf, unlink, whoHas, type Person, type TheirMod, type Unfinished } from '../moddb.ts';
 import { disclosureOf, releasesOf } from '../catalogue/project.ts';
 import { finishMod, officialUrl, readDeclaration, readDetails, readReason } from '../publish/publish.ts';
+import { announceNow } from '../notify.ts';
 import { answersBefore, canRepeat, inOrder, keepMine, repeat, startSync, told, type Report } from '../resync.ts';
 import type { Db } from '../services.ts';
 import { saveDetails } from './editing.ts';
@@ -86,7 +87,7 @@ importing.get('/account/import/finish', async (c) => {
 
 importing.post('/account/import/repeat', async (c) => {
   const me = confirmed(c, PUBLISHING), s = c.get('s'), want = new Set((await c.req.formData()).getAll('mod').map(Number)), l = (await unfinishedOf(s.db, me.user_id)).filter((p) => want.has(p.id)); if (!l.length) throw new Refused('This mod is finished already.', 409); await limit(c, 'publish', 300, 3600);
-  let n = 0; for (const p of l) if (await repeat(s, me, p)) n++; if (!n) throw new Refused('These versions need answers of their own.', 409);
+  let n = 0; for (const p of l) if (await repeat(s, me, p)) { n++; await announceNow(s, p.id); } if (!n) throw new Refused('These versions need answers of their own.', 409);
   return c.redirect((await unfinishedOf(s.db, me.user_id)).length ? '/account/import/finish' : '/account/mods', 303);
 });
 
@@ -113,7 +114,7 @@ importing.post('/account/mods/:slug/finish', async (c) => {
   const me = confirmed(c, PUBLISHING), { db } = c.get('s'), f = await c.req.formData(), p = await mine(c), draft = p.status === 'draft', d = draft ? await readDetails(db, f) : null, answers = readDeclaration(f), to = draft ? String(f.get('visibility')) : 'published', l = await unfinishedOf(db, p.owner_id), todo = l.find((x) => x.id === p.id); await limit(c, 'publish', 300, 3600);
   if (!todo) throw new Refused('This mod is finished already.', 409); if (!canFinish(todo)) throw new Refused('No version of this mod was copied.', 409); if (!['published', 'unlisted', 'private'].includes(to)) throw new Refused('Visibility has no answer.');
   if ((d?.source ?? p.source_access) === 'in_package' && todo.compiled) throw new Refused('The download holds compiled code, so its source is Public or Closed.');
-  await db.tx(async (t) => { await stillMay(t, me, p.id); if (!await t.one('select 1 from projects where project_id = $1 and status = $2::text::project_status for update', [p.id, p.status])) throw new Refused('This mod is finished already.', 409); if (d) await saveDetails(t, p.id, d); await finishMod(t, me, p.id, answers, to, readReason(f)); });
+  await db.tx(async (t) => { await stillMay(t, me, p.id); if (!await t.one('select 1 from projects where project_id = $1 and status = $2::text::project_status for update', [p.id, p.status])) throw new Refused('This mod is finished already.', 409); if (d) await saveDetails(t, p.id, d); await finishMod(t, me, p.id, answers, to, readReason(f)); }); await announceNow(c.get('s'), p.id);
   const next = p.owner_id === me.user_id && f.get('then') !== 'stop' ? after(l, p.id) : undefined;
   return c.redirect(next ? `/account/mods/${next.slug}/finish?done=${p.slug}` : todo.held ? `/mods/${p.slug}` : `/account/mods/${p.slug}/import?open=1`, 303);
 });

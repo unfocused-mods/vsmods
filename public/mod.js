@@ -1,6 +1,6 @@
 // A mod's page: its tabs, its pictures, its description as the author laid it out, and its comments.
 import { clean, film, full, lost, picture, player, readable } from './clean.js';
-import { send, toast } from './site.js';
+import { ring, send, toast } from './site.js';
 const $ = (id) => document.getElementById(id), plain = (e) => e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
 const el = (tag, set = {}, ...kids) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(set)) if (k in n) n[k] = v; else n.setAttribute(k, v); n.append(...kids); return n; };
 
@@ -73,7 +73,7 @@ async function list(url, to) {
   const u = new URL(url, location.href); u.searchParams.set('part', 'comments'); talk.setAttribute('aria-busy', 'true');
   const r = await fetch(u, { headers: { accept: 'text/html' } }).catch(() => null), next = r?.ok && new DOMParser().parseFromString(await r.text(), 'text/html').getElementById('comments'); if (!next) { location.href = url; return; }
   talk.replaceChildren(...next.childNodes); talk.removeAttribute('aria-busy'); $('talked').textContent = Number(next.dataset.n).toLocaleString('en-GB'); u.searchParams.delete('part'); u.hash = ''; asked = u.pathname + u.search;
-  if (body.dataset.tab === 'comments') history.replaceState(null, '', asked); fold(); const c = to && $(`c${to}`); if (c) { c.classList.add('lit'); c.scrollIntoView({ block: 'center' }); }
+  if (body.dataset.tab === 'comments') history.replaceState(null, '', asked); fold(); seen(); const c = to && $(`c${to}`); if (c) { c.classList.add('lit'); c.scrollIntoView({ block: 'center' }); }
 }
 talk.addEventListener('click', async (e) => {
   const a = e.target.closest('a'); if (!a || !plain(e)) return;
@@ -85,3 +85,6 @@ talk.addEventListener('submit', async (e) => {
   try { const r = await send(f.action, { method: 'POST', body: new FormData(f) }); await list(f.elements.parent || /\/(edit|remove)$/.test(f.action) ? asked : asked.split('?')[0], r?.id); } catch (x) { toast(x.message); } b.disabled = false;
 });
 fold(); document.fonts?.ready.then(fold);
+// What is new here has been seen once the page is in front.
+async function seen() { const f = $('seen'); if (!f || document.visibilityState !== 'visible') return; f.id = ''; try { ring((await send(f.getAttribute('action'), { method: 'POST', body: new FormData(f) })).unread); } catch { f.id = 'seen'; } }
+seen(); document.addEventListener('visibilitychange', seen);
