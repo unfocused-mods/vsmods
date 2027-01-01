@@ -4,7 +4,8 @@ import { Hono } from 'hono';
 import { removeMods } from '../auth/delete.ts';
 import { disclosureOf, releasesOf, type Project, type Release } from '../catalogue/project.ts';
 import { confirmed, limit, PUBLISHING, Refused, signedIn, type App, type Ctx } from '../http.ts';
-import { readAgain, unfinishedOf } from '../moddb.ts';
+import { unfinishedOf } from '../moddb.ts';
+import { startSync, told } from '../resync.ts';
 import { columns, readDeclaration, readDetails, readReason, readVersions, redeclare, settle, type Details } from '../publish/publish.ts';
 import type { Db } from '../services.ts';
 import { categoryBox, changelogBox, declaration, finish, gamesBox, isConfirmed, mine, nameBox, needsKey, optionalBoxes, programsBox, sourceBox, visibilityBox } from './forms.ts';
@@ -33,7 +34,7 @@ const currentOf = (p: Project, l: Release[]): Release | undefined => l.find((r) 
 editing.get('/account/mods/:slug', async (c) => {
   if (!c.get('me')) return signIn(c);
   const p = await mine(c), here = `/account/mods/${p.slug}`; if (p.status === 'draft') return c.redirect(`${here}/finish`);
-  const v = await viewOf(c), { db } = c.get('s'), [linked, pictures, releases, open] = await Promise.all([db.one("select 1 from user_identities where user_id = $1 and provider = 'moddb'", [c.get('me')!.user_id]), db.all("select image_id, object_key, role from project_images where project_id = $1 order by role = 'card' desc, position, image_id", [p.id]), releasesOf(db, p.id, true), unfinishedOf(db, p.owner_id)]), now = currentOf(p, releases), left = open.find((x) => x.id === p.id), out = releases.filter((r) => r.state !== 'held');
+  const v = await viewOf(c), { db } = c.get('s'), [linked, pictures, releases, open] = await Promise.all([db.one("select 1 from user_identities where user_id = $1 and provider = 'moddb'", [c.get('me')!.user_id]), db.all("select image_id, object_key, role from project_images where project_id = $1 order by role = 'card' desc, position, image_id", [p.id]), releasesOf(db, p.id, true), unfinishedOf(db, p.owner_id)]), now = currentOf(p, releases), left = open.find((x) => x.id === p.id), differs = Object.keys(p.moddb_differs), out = releases.filter((r) => r.state !== 'held');
   const picture = (x: Record<string, any>) => html`<li><img src="${imageUrl(x.object_key)}" alt=""><span>${x.role === 'card' ? html`<b>Thumbnail</b>` : html`<form method="post" action="${here}/images/${x.image_id}/card"><button class="link">Use as thumbnail</button></form>`}</span><form method="post" action="${here}/images/${x.image_id}/remove"><button class="link">Remove</button></form></li>`;
   const version = (r: Release) => ({ title: r.version, note: html`${r.public_at ? day(r.public_at) : r.state}${r.retraction && `. ${r.state === 'blocked' ? 'Blocked by a moderator' : 'Retracted'}: ${r.retraction}`}`, action: r.state === 'blocked' ? '' : html`<a class="btn" href="${here}/versions/${r.release_id}">Edit</a>` });
   return page(c, { v, title: `Edit ${p.name}`, index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`${titled(p.name, html`<a class="btn" href="/mods/${p.slug}">View</a><a class="btn go" href="${here}/release">New version</a>`)}${c.req.query('new') && html`<p class="intro"><span class="hl">Published.</span> Add images below.</p>`}
@@ -46,7 +47,7 @@ ${section('Obsolete', html`<label class="tick"><input type="checkbox" name="obso
 ${section('Comments', html`<label class="tick"><input type="checkbox" name="comments_open" value="1" ${attr('checked', p.comments_open)}><span>Allow comments</span></label>`)}${finish('Save')}</form>
 ${section('Versions', html`${things(out.slice(0, 8).map(version))}${out.length > 8 && html`<details class="older"><summary>Older</summary>${things(out.slice(8).map(version))}</details>`}`, 'Changelog, game versions, AI usage and retraction.')}
 ${section('Team', html`<p>${[p.author, ...p.team.map((m) => m.author)].join(', ')}</p><p><a class="btn" href="${here}/team">Team${p.role === 'owner' && ' and ownership'}</a></p>`)}
-${p.role === 'owner' && p.official_page && linked && section('Mod DB', html`<form method="post" action="${here}/moddb"><p>${p.moddb_read_at ? html`Comments and download counts imported ${ago(p.moddb_read_at).toLowerCase()}.` : 'Comments and download counts are not imported.'}</p><p><button class="btn">${p.moddb_read_at ? 'Import again' : 'Import'}</button></p></form>`, 'New comments are added. Comments removed there are removed here.')}
+${p.role === 'owner' && p.official_page && linked && section('Mod DB', html`<form method="post" action="${here}/moddb"><p>${p.moddb_read_at ? html`Synced ${ago(p.moddb_read_at).toLowerCase()}.` : 'Not synced.'}</p>${differs.length > 0 && html`<p><span class="hl">Different there:</span> ${told(differs).join(', ')}. <a href="/account/import#mod-${p.official_id}">Choose</a></p>`}<p><button class="btn">Sync</button></p></form>`, 'New versions, game versions, changelogs, details, images, comments and download counts. What you changed here stays.')}
 ${p.role === 'owner' && section('Delete', html`<p><a class="btn" href="${here}/delete">Delete mod</a></p>`)}` });
 });
 editing.post('/account/mods/:slug', async (c) => {
@@ -67,7 +68,7 @@ editing.post('/account/mods/:slug', async (c) => {
   return c.redirect(`/mods/${p.slug}`, 303);
 });
 
-editing.post('/account/mods/:slug/moddb', async (c) => { const me = signedIn(c), p = await mine(c, ['owner']); await limit(c, 'moddb', 60, 600); await readAgain(c.get('s'), me, p); return c.redirect(`/account/mods/${p.slug}/import?open=1`, 303); });
+editing.post('/account/mods/:slug/moddb', async (c) => { const me = signedIn(c), p = await mine(c, ['owner']); await limit(c, 'moddb', 60, 600); await startSync(c.get('s'), me, p.id); return c.redirect(`/account/import#mod-${p.official_id}`, 303); });
 
 // ---- one version
 async function versionAt(c: Ctx, p: Project): Promise<Release> {

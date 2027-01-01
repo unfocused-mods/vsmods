@@ -5,11 +5,12 @@ import { confirmed, limit, PUBLISHING, Refused, signedIn, type App, type Ctx } f
 import { bioCode, canFinish, copyAgain, discard, holdersOf, link, linkedTo, modsOf, readMod, startImport, startMany, unfinishedOf, unlink, whoHas, type Person, type TheirMod, type Unfinished } from '../moddb.ts';
 import { disclosureOf } from '../catalogue/project.ts';
 import { finishMod, officialUrl, readDeclaration, readDetails, readReason } from '../publish/publish.ts';
+import { answersBefore, canRepeat, inOrder, keepMine, repeat, startSync, told, type Report } from '../resync.ts';
 import type { Db } from '../services.ts';
 import { saveDetails } from './editing.ts';
 import { categoryBox, declaration, finish, isConfirmed, mine, nameBox, needsKey, optionalBoxes, programsBox, sourceBox, visibilityBox, type Answers } from './forms.ts';
 import { accountNav, page, viewOf } from './layout.ts';
-import { attr, day, html, many, modUrl, num, outLink as out, section, titled, type Html } from './parts.ts';
+import { ago, attr, day, html, many, modUrl, num, outLink as out, section, titled, type Html } from './parts.ts';
 
 export const importing = new Hono<App>();
 const NAME = /^[A-Za-z0-9_-]{2,32}$/;
@@ -21,17 +22,19 @@ export const BIO_NOTE = 'The code can be removed afterwards. Never add a code th
 
 importing.get('/account/import', async (c) => {
   const me = c.get('me'); if (!me) return c.redirect('/sign-in?next=/account/import');
-  const s = c.get('s'), v = await viewOf(c), side = accountNav(c, v), linked = await linkedTo(s, me.user_id), open = linked ? await unfinishedOf(s.db, me.user_id) : [], show = (main: Html) => page(c, { v, title: 'Import', index: false, side, scripts: linked ? ['/import.js'] : [], main: html`${titled('Import from the Mod DB', linked && unfinishedLink(open))}${main}` });
+  const s = c.get('s'), v = await viewOf(c), side = accountNav(c, v), linked = await linkedTo(s, me.user_id), open = linked ? await unfinishedOf(s.db, me.user_id) : [], show = (main: Html) => page(c, { v, title: 'Import', index: false, side, scripts: linked ? ['/import.js'] : [], main: html`${titled('Import from the Mod DB', linked && html`${unfinishedLink(open)}${syncable && html`<form method="post" action="/account/import/sync"><button class="btn">Sync all</button></form>`}`)}${main}` });
+  let syncable = false;
   if (!linked) {
     const name = (c.req.query('name') ?? '').trim(); if (name) await limit(c, 'moddb', 60, 600);
     const people = NAME.test(name) ? await holdersOf(s, name) : [], ask = html`<form class="add"><input name="name" aria-label="Mod DB username" placeholder="Mod DB username" value="${name || me.handle}" required minlength="2" maxlength="32" autocomplete="off"><button class="btn${name ? '' : ' go'}">${name ? 'Change' : 'Continue'}</button></form>`;
     return show(html`${section('Mod DB account', html`${ask}${name && (people === 'unknown' ? html`<p>The Mod DB did not answer. Try again later.</p>` : !people.length && html`<p><span class="hl">No Mod DB account is named ${name}.</span></p>`)}`, 'Proves that the mods are yours.')}
 ${people !== 'unknown' && people.length > 0 && section('Verify', html`${bioSteps(c, people, await bioCode(s, me.user_id, name))}<form method="post" action="/account/import/verify"><input type="hidden" name="name" value="${name}"><p><button class="btn go">Verify</button></p></form>`, BIO_NOTE)}`);
   }
-  const mods = linked.number === null ? null : await modsOf(s, linked.number), here = new Map((await s.db.all('select p.official_id, p.slug::text, p.status::text, (select count(*)::int from releases r where r.project_id = p.project_id) as versions from projects p where p.official_id = any ($1::int[]) and p.owner_id = $2', [(mods ?? []).map((m) => m.id), me.user_id])).map((r) => [Number(r.official_id), r]));
+  const mods = linked.number === null ? null : await modsOf(s, linked.number), here = new Map((await s.db.all(`select p.official_id, p.slug::text, p.status::text, (select count(*)::int from releases r where r.project_id = p.project_id) as versions, p.project_id, p.moddb_read_at, p.moddb_differs as differs, y.state, y.problem, y.detail from projects p left join lateral (select state, problem, detail from imports i where i.project_id = p.project_id and i.kind = 'sync' order by import_id desc limit 1) y on true where p.official_id = any ($1::int[]) and p.owner_id = $2`, [(mods ?? []).map((m) => m.id), me.user_id])).map((r) => [Number(r.official_id), r]));
+  syncable = [...here.values()].filter((p) => p.status !== 'draft').length > 1;
   const left = (mods ?? []).filter((m) => m.type === 'mod' && !here.has(m.id)).length, item = (m: TheirMod) => {
     const p = here.get(m.id), can = m.type === 'mod' && !p, todo = open.find((x) => x.slug === p?.slug);
-    return html`<li>${left > 1 && (can ? html`<input type="checkbox" form="many" name="mod" value="${m.id}" aria-label="Select ${m.name}">` : html`<i></i>`)}<span><b>${out(officialUrl(s, m.asset), m.name)}</b><small>${many(m.downloads, 'download')} there. Updated ${day(m.updated)}.${m.type !== 'mod' ? ' Not a mod.' : p && (todo ? html` ${stateOf(todo)}${!todo.unread && '.'}` : html` <a href="/account/mods/${p.slug}">Imported</a>, ${many(p.versions, 'version')}.`)}</small></span>${m.type === 'mod' && (todo ? doNext(todo) : html`<a class="btn" href="/account/import/${m.id}">${p ? 'More versions' : 'Import'}</a>`)}</li>`;
+    return html`<li id="mod-${m.id}" ${attr('data-live', p)}>${left > 1 && (can ? html`<input type="checkbox" form="many" name="mod" value="${m.id}" aria-label="Select ${m.name}">` : html`<i></i>`)}<span><b>${out(officialUrl(s, m.asset), m.name)}</b><small>${many(m.downloads, 'download')} there. Updated ${day(m.updated)}.${m.type !== 'mod' ? ' Not a mod.' : p && (p.status === 'draft' && todo ? html` ${stateOf(todo)}${!todo.unread && '.'}` : html` <a href="/mods/${p.slug}">Imported</a>, ${many(p.versions, 'version')}. <a href="/account/import/${m.id}">More versions</a><br>${synced(p)}${todo && html` ${many(todo.held + todo.coming, 'version')} unfinished. ${stateOf(todo)}.`}`)}</small></span>${m.type === 'mod' && (todo ? doNext(todo) : p ? p.status !== 'draft' && html`<form method="post" action="/account/import/sync"><input type="hidden" name="mod" value="${p.project_id}"><button class="btn" ${attr('disabled', p.state === 'waiting')}>Sync</button></form>` : html`<a class="btn" href="/account/import/${m.id}">Import</a>`)}${p && Object.keys(p.differs).length > 0 && different(p)}</li>`;
   };
   return show(html`${section('Mod DB account', html`<p><b>${out(`${s.config.official}/show/user/${linked.hash}`, linked.name)}</b> <span class="hl">Verified</span></p><form method="post" action="/account/import/unlink"><button class="link">Unlink</button></form>`)}
 ${section('Mods', mods === null ? html`<p>The Mod DB did not answer. Try again later.</p>` : mods.length ? html`${left > 1 && html`<form id="many" class="tick-all" method="post" action="/account/import/many"><label class="tick"><input type="checkbox" data-every="mod"><span>Select all</span></label><button class="btn go">Import selected</button></form>`}<ul class="things picks">${mods.map(item)}</ul>` : html`<p>None.</p>`, html`The mods that ${linked.name} owns there. A mod you only help with is imported by its owner.${left > 1 && ' Imported mods are private until you fill in the required fields of each.'}`)}`);
@@ -43,6 +46,21 @@ importing.post('/account/import/verify', async (c) => {
   await link(s, s.db, me.user_id, found); return c.redirect('/account/import', 303);
 });
 importing.post('/account/import/unlink', async (c) => { const me = signedIn(c); await unlink(c.get('s'), me.user_id); return c.redirect('/account/import', 303); });
+
+// ---- what is here already, read again
+/** When it was last read there, and what that changed here. */
+function synced(p: Record<string, any>): Html {
+  if (p.state === 'waiting') return html`<em class="state" data-busy>Syncing</em>.`; if (p.state === 'failed') return html`<span class="hl">Sync failed</span> ${p.problem}`;
+  const r = p.detail?.report as Report | undefined, did = r ? [r.added.length > 0 && `New: ${r.added.join(', ')}.`, r.changed.length > 0 && `Changed: ${told(r.changed).join(', ')}.`, r.images > 0 && `${many(r.images, 'new image')}.`, r.removed > 0 && `${many(r.removed, 'image')} removed.`, r.problems.length > 0 && `Not copied: ${r.problems.join(', ')}.`].filter(Boolean) : [];
+  return html`Synced ${ago(p.moddb_read_at).toLowerCase()}.${r && ` ${did.join(' ') || 'No changes.'}`}`;
+}
+const different = (p: Record<string, any>): Html => html`<form class="differs" method="post" action="/account/import/sync"><input type="hidden" name="mod" value="${p.project_id}"><fieldset><legend>Different there</legend>${inOrder(p.differs).map(([k, d]) => html`<label class="tick"><input type="checkbox" name="take" value="${k}" checked><span>${told([k])[0]}${d.there && html`<em>Mod DB: ${d.there}</em>`}</span></label>`)}</fieldset><p><button class="btn" name="then" value="take">Use the Mod DB’s</button><button class="btn" name="then" value="keep">Keep mine</button></p></form>`;
+importing.post('/account/import/sync', async (c) => {
+  const me = signedIn(c), s = c.get('s'), f = await c.req.formData(), id = f.has('mod') ? Number(f.get('mod')) : undefined, keys = f.getAll('take').map(String).slice(0, 1000), then = f.get('then'); await limit(c, 'moddb', 60, 600);
+  if (id !== undefined && !Number.isSafeInteger(id)) throw new Refused('Mod not found.', 404); if (then && (!id || !keys.length)) throw new Refused('Select at least one.');
+  if (then === 'keep') await keepMine(s, me, id!, keys); else await startSync(s, me, id, then === 'take' ? keys : []);
+  const at = id && (await s.db.one('select official_id from projects where project_id = $1', [id]))?.official_id; return c.redirect(`/account/import${at ? `#mod-${at}` : ''}`, 303);
+});
 
 // ---- many at once. The questions are answered afterwards, and until then only the author can open them.
 importing.post('/account/import/many', async (c) => {
@@ -61,8 +79,15 @@ export const unfinishedLink = (l: Unfinished[]): Html | false => l.length > 0 &&
 importing.get('/account/import/finish', async (c) => {
   const me = c.get('me'); if (!me) return c.redirect('/sign-in?next=/account/import/finish');
   const l = await unfinishedOf(c.get('s').db, me.user_id), v = await viewOf(c), ready = l.filter(canFinish).length;
-  const row = (p: Unfinished) => html`<li><span><b>${p.name}</b><small>${p.status !== 'draft' && html`${many(p.held + p.coming, 'new version')}. `}${stateOf(p)}</small></span>${p.status === 'draft' && html`<form method="post" action="/account/mods/${p.slug}/discard"><button class="link">Remove</button></form>`}${doNext(p)}</li>`;
-  return page(c, { v, title: 'Unfinished mods', index: false, side: accountNav(c, v), scripts: ['/import.js'], main: html`<p class="crumb"><a href="/account/import">Import from the Mod DB</a></p><h1>Unfinished mods</h1><div id="unfinished" data-live>${l.length ? html`<p class="intro">Private until finished. ${ready > 1 && 'Finishing one opens the next.'}</p><ul class="things wide-list">${l.map(row)}</ul>` : html`<div class="empty"><p>No unfinished mods.</p><p><a class="btn" href="/account/mods">My mods</a></p></div>`}</div>` });
+  const again = (await Promise.all(l.map(async (p) => [p.id, await canRepeat(c.get('s').db, p)] as const))).filter(([, b]) => b), before = new Map(again);
+  const row = (p: Unfinished) => html`<li><span><b>${p.name}</b><small>${p.status !== 'draft' && html`${many(p.held + p.coming, 'new version')}. `}${stateOf(p)}</small></span>${p.status === 'draft' && html`<form method="post" action="/account/mods/${p.slug}/discard"><button class="link">Remove</button></form>`}${before.get(p.id) && html`<form method="post" action="/account/import/repeat"><input type="hidden" name="mod" value="${p.id}"><button class="btn">Same answers as ${before.get(p.id)!.version}</button></form>`}${doNext(p)}</li>`;
+  return page(c, { v, title: 'Unfinished mods', index: false, side: accountNav(c, v), scripts: ['/import.js'], main: html`<p class="crumb"><a href="/account/import">Import from the Mod DB</a></p>${titled('Unfinished mods', again.length > 1 && html`<form method="post" action="/account/import/repeat">${again.map(([id]) => html`<input type="hidden" name="mod" value="${id}">`)}<button class="btn">Same answers as before for ${again.length} mods</button></form>`)}<div id="unfinished" data-live>${l.length ? html`<p class="intro">Private until finished. ${again.length > 0 && 'Same answers: AI usage, sexual content and executable files as in the version before. '}${ready > 1 && 'Finishing one opens the next.'}</p><ul class="things wide-list">${l.map(row)}</ul>` : html`<div class="empty"><p>No unfinished mods.</p><p><a class="btn" href="/account/mods">My mods</a></p></div>`}</div>` });
+});
+
+importing.post('/account/import/repeat', async (c) => {
+  const me = confirmed(c, PUBLISHING), s = c.get('s'), want = new Set((await c.req.formData()).getAll('mod').map(Number)), l = (await unfinishedOf(s.db, me.user_id)).filter((p) => want.has(p.id)); if (!l.length) throw new Refused('This mod is finished already.', 409); await limit(c, 'publish', 300, 3600);
+  let n = 0; for (const p of l) if (await repeat(s, me, p)) n++; if (!n) throw new Refused('These versions need answers of their own.', 409);
+  return c.redirect((await unfinishedOf(s.db, me.user_id)).length ? '/account/import/finish' : '/account/mods', 303);
 });
 
 /** What the author answered for other mods, the last one first. */
@@ -78,7 +103,7 @@ importing.get('/account/mods/:slug/finish', async (c) => {
   const p = await mine(c), { db } = c.get('s'), here = `/account/mods/${p.slug}`, draft = p.status === 'draft', l = await unfinishedOf(db, p.owner_id), todo = l.find((x) => x.id === p.id);
   if (!todo || !canFinish(todo)) return c.redirect(draft || todo ? `${here}/import` : here);  // nothing to answer yet, or only the copy to wait for
   if (!isConfirmed(c)) return c.redirect(needsKey(c));
-  const v = await viewOf(c), own = p.owner_id === me.user_id, next = own ? after(l, p.id) : undefined, ready = l.filter((x) => x.id !== p.id && canFinish(x)).length, copies = await givenBefore(db, me.user_id, p.id), was = c.req.query('done') ? await db.one('select name, slug::text from projects where slug = $1 and owner_id = $2', [c.req.query('done'), me.user_id]) : undefined;
+  const v = await viewOf(c), own = p.owner_id === me.user_id, next = own ? after(l, p.id) : undefined, ready = l.filter((x) => x.id !== p.id && canFinish(x)).length, before = draft ? null : await answersBefore(db, p.id), copies = [...(before ? [{ name: `${p.name} ${before.version}`, answers: before }] : []), ...await givenBefore(db, me.user_id, p.id)], was = c.req.query('done') ? await db.one('select name, slug::text from projects where slug = $1 and owner_id = $2', [c.req.query('done'), me.user_id]) : undefined;
   return page(c, { v, title: `Finish ${p.name}`, index: false, side: accountNav(c, v), scripts: ['/publish.js', '/import.js'], main: html`<p class="crumb"><a href="/account/import/finish">Unfinished mods</a></p>${titled(p.name, html`${next && html`<a class="btn" href="/account/mods/${next.slug}/finish">Skip</a>`}${draft && own && html`<button class="btn" form="discard">Remove</button>`}`)}
 ${was && html`<p class="intro"><span class="hl">Finished:</span> <a href="/mods/${was.slug}">${was.name}</a></p>`}<p class="intro" id="copied" data-live>${draft ? html`<a href="/mods/${p.slug}">Private</a> until finished.` : `${many(todo.held + todo.coming, 'new version')}.`} <a href="${here}/import">${stateOf(todo)}</a>.${next && ` ${many(ready, 'more mod')} to finish.`}</p>${draft && html`<form id="discard" method="post" action="${here}/discard"></form>`}
 <form id="declare" method="post" data-kind="finish" ${attr('data-compiled', todo.compiled)}>${draft && html`${nameBox(p)}${categoryBox(v, p.category_id)}${sourceBox(p)}`}${declaration({ copies })}<div id="held-programs" data-live="once">${programsBox(todo.programs)}</div>

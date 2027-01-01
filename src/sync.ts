@@ -13,11 +13,15 @@ async function ask(s: Needs, path: string): Promise<Record<string, unknown>[]> {
   return l;
 }
 
+/** Game versions that are new since the last time. */
+export async function syncVersions(s: Needs): Promise<string[]> {
+  const found = (await ask(s, 'gameversions')).map((v) => String(v.name)).map((name) => ({ name, key: parseVersion(name) })).filter((v) => v.key && (v.key[0] > 1 || v.key[1] >= 18));
+  return found.length ? (await s.db.all<{ version: string }>(`insert into game_versions (version, version_key, stable) select v.name, v.key, v.stable from jsonb_to_recordset($1::text::jsonb) as v(name text, key int[], stable boolean) order by v.key
+    on conflict do nothing returning version`, [JSON.stringify(found.map((v) => ({ ...v, stable: v.key![3] === 15 })))])).map((v) => v.version) : [];
+}
 /** Only ever adds. Safe to run at any time. */
 export async function syncOfficial(s: Needs): Promise<{ versions: string[]; ids: number; names: number }> {
-  const found = (await ask(s, 'gameversions')).map((v) => String(v.name)).map((name) => ({ name, key: parseVersion(name) })).filter((v) => v.key && (v.key[0] > 1 || v.key[1] >= 18));
-  const versions = found.length ? await s.db.all<{ version: string }>(`insert into game_versions (version, version_key, stable) select v.name, v.key, v.stable from jsonb_to_recordset($1::text::jsonb) as v(name text, key int[], stable boolean) order by v.key
-    on conflict do nothing returning version`, [JSON.stringify(found.map((v) => ({ ...v, stable: v.key![3] === 15 })))]) : [];
+  const versions = await syncVersions(s);
   const ids = new Map<string, { n: number; spelled: string }>();  // where two mods there use one id, the older has it
   for (const m of await ask(s, 'mods')) for (const x of Array.isArray(m.modidstrs) ? m.modidstrs : []) {
     const spelled = String(x), id = spelled.toLowerCase(), n = Number(m.modid);
@@ -27,5 +31,5 @@ export async function syncOfficial(s: Needs): Promise<{ versions: string[]; ids:
   // Only a checksum is kept of a name: src/moddb.ts asks whether one is there, and nothing here needs to list them.
   const people = (await ask(s, 'authors')).map((a) => String(a.name ?? '')).filter((x) => /^[A-Za-z0-9_-]{2,32}$/.test(x)); let names = 0;
   for (let i = 0; i < people.length; i += 20_000) names += (await s.db.one<{ n: number }>("with added as (insert into official_names (name_hash) select distinct sha256(convert_to(lower(x), 'UTF8')) from jsonb_array_elements_text($1::text::jsonb) x on conflict do nothing returning 1) select count(*)::int as n from added", [JSON.stringify(people.slice(i, i + 20_000))]))!.n;
-  return { versions: versions.map((v) => v.version), ids: added!.n, names };
+  return { versions, ids: added!.n, names };
 }
