@@ -141,6 +141,12 @@ export async function beside(db: Db, slug: string, prefs: Prefs): Promise<{ need
   const of = (why: string) => rows.filter((r) => r.why === why).map(asCard); return { needed: of('needed'), others: of('others'), similar: of('similar') };
 }
 
+/** Somebody's own mods and those they help with, whoever else can see them. What is unfinished comes first. */
+export interface OwnCard extends Card { status: string; /** Null: they own it. */ role: string | null; version: string | null }
+export async function ownCards(db: Db, user: number, sort: string): Promise<OwnCard[]> {
+  return (await db.all(`select ${COLUMNS}, p.status::text, case when p.owner_id <> $1 then (select m.role::text from project_members m where m.project_id = p.project_id and m.user_id = $1) end as role, (select r.version from releases r where r.release_id = p.current_release) as version
+    ${FROM} where p.owner_id = $1 or exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = $1 and m.accepted_at is not null) order by p.status = 'draft' desc, ${ORDER[sort] ?? ORDER.updated}, p.project_id limit 1000`, [user])).map(asCard) as OwnCard[];
+}
 export async function cardsById(db: Db, ids: number[], order = 'p.updated_at desc'): Promise<Card[]> {
   return (await db.all(`select ${COLUMNS} ${FROM} where p.project_id = any ($1::bigint[]) and p.status in ('published', 'unlisted', 'archived') order by ${order}`, [ids])).map(asCard);
 }

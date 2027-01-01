@@ -3,8 +3,8 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { setCookie } from 'hono/cookie';
 import { CLOSED, CODE_RULES, METHODS, PLACE_RULES, RULES, SEXUAL_RULES, type Label } from '../catalogue/ai.ts';
 import { categories } from '../catalogue/categories.ts';
-import { cardsById, count, list, tallies } from '../catalogue/list.ts';
-import { emptyQuery, filtersOn, readQuery } from '../catalogue/query.ts';
+import { cardsById, count, list, ownCards, tallies, type OwnCard } from '../catalogue/list.ts';
+import { emptyQuery, filtersOn, readQuery, SORTS } from '../catalogue/query.ts';
 import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { unfinishedOf } from '../moddb.ts';
 import { savePrefs, themeOf, THEMES, toCookie, type Prefs } from '../prefs.ts';
@@ -14,7 +14,7 @@ import { doNext, unfinishedLink } from './importing.ts';
 import { accountNav, page, viewOf } from './layout.ts';
 import { askedOf, roleName } from '../team.ts';
 import { askedPart } from './team.ts';
-import { ago, attr, chip, face, heading, html, imageUrl, many, num, option, outLink, rows, section, tick, titled, uploaded, userUrl, type Html, type Part } from './parts.ts';
+import { attr, byline, chip, face, heading, html, imageUrl, many, modUrl, num, option, outLink, rows, section, tick, tile, titled, uploaded, userUrl, viewSwitch, type Html, type Own, type Part } from './parts.ts';
 
 export const account = new Hono<App>();
 const field = (f: FormData, k: string, max: number) => String(f.get(k) ?? '').trim().slice(0, max);
@@ -93,16 +93,20 @@ account.post('/account/searches/:id', async (c) => {
 account.post('/account/searches/:id/remove', async (c) => { const me = signedIn(c); await c.get('s').db.one('delete from saved_searches where user_id = $1 and search_id = $2', [me.user_id, Number(c.req.param('id')) || 0]); return c.redirect('/account/searches', 303); });
 const done = (c: Ctx, to: string, more: object = {}): Response => (c.req.header('accept')?.includes('json') ? c.json({ ok: true, ...more }) : c.redirect(to, 303));
 
-// ---- somebody's own mods
+// ---- somebody's own mods, in the lists that everybody else sees
+const MINE = SORTS.filter(([k]) => ['updated', 'name', 'downloads', 'followers', 'comments'].includes(k));
 account.get('/account/mods', async (c) => {
-  const me = signedIn(c), { db } = c.get('s'), v = await viewOf(c);
-  const [l, unfinished, asked] = await Promise.all([db.all(`select p.slug::text, p.name, p.status::text, p.downloads, p.follows, p.comment_count, p.updated_at, r.version, case when p.owner_id <> $1 then (select m.role::text from project_members m where m.project_id = p.project_id and m.user_id = $1) end as role from projects p left join releases r on r.release_id = p.current_release
-    where p.owner_id = $1 or exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = $1 and m.accepted_at is not null) order by p.updated_at desc`, [me.user_id]), unfinishedOf(db, me.user_id), askedOf(db, me.user_id)]);
-  const status = (s: string): Part => (s === 'published' ? 'Public' : s === 'draft' ? html`<span class="hl">Unfinished</span>` : s[0]!.toUpperCase() + s.slice(1)), left = new Map(unfinished.map((p) => [p.slug, p]));
-  const act = (p: Record<string, any>): Html => { const todo = left.get(p.slug); return html`${todo ? doNext(todo) : p.status === 'draft' ? html`<a class="btn" href="/account/mods/${p.slug}/import">Details</a>` : ''}${p.role === 'contributor' ? html`<a class="btn" href="/account/mods/${p.slug}/team">Team</a>` : p.status !== 'draft' && html`<a class="btn" href="/account/mods/${p.slug}">Edit</a><a class="btn" href="/account/mods/${p.slug}/release">New version</a>`}`; };
-  return page(c, { v, title: 'My mods', index: false, side: accountNav(c, v), main: html`${titled('My mods', html`${unfinishedLink(unfinished)}<a class="btn" href="/account/import">Import</a><a class="btn go" href="/account/upload">Upload mod</a>`)}${askedPart(asked)}${l.length ? html`<table class="fold"><thead><tr><th>Mod</th><th>Version</th><th>Visibility</th><th class="r">Downloads</th><th class="r">Followers</th><th class="r">Comments</th><th>Updated</th><th></th></tr></thead><tbody>${l.map((p) => html`<tr><td><b><a href="/mods/${p.slug}">${p.name}</a></b>${p.role && html`<br><small>${roleName(p.role)}</small>`}</td><td>${p.version ?? ''}</td><td>${status(p.status)}</td>${([['download', p.downloads], ['follower', p.follows], ['comment', p.comment_count]] as const).map(([t, n]) => html`<td class="r" data-n="${t}${Number(n) !== 1 && 's'}">${p.status !== 'draft' && num(n)}</td>`)}<td>${ago(p.updated_at)}</td><td class="acts">${act(p)}</td></tr>`)}</tbody></table>` : html`<div class="empty"><p>No mods.</p></div>`}` });
+  const me = signedIn(c), { db } = c.get('s'), sort = MINE.find(([k]) => k === c.req.query('sort'))?.[0] ?? 'updated';
+  const [v, l, unfinished, asked] = await Promise.all([viewOf(c), ownCards(db, me.user_id, sort), unfinishedOf(db, me.user_id), askedOf(db, me.user_id)]), left = new Map(unfinished.map((p) => [p.slug, p])), grid = v.prefs.view === 'grid';
+  const own = (m: OwnCard): Own => {
+    const todo = left.get(m.slug), at = `/account/mods/${m.slug}`, chip = (t: string, cls = 'is') => html`<span class="${cls}">${t}</span>`;
+    return { chips: ([m.status === 'draft' ? chip('Unfinished', 'warn') : m.status !== 'published' ? chip(m.status[0]!.toUpperCase() + m.status.slice(1), m.status === 'locked' ? 'warn' : 'is') : false, m.role ? chip(roleName(m.role)) : false] as Part[]).filter((x) => x !== false),
+      by: html`${m.role && byline(v, m)}${m.version && html`<span class="st">${m.version}</span>`}${m.status !== 'draft' && html`<a class="st" href="${modUrl(m, 'comments')}">${many(m.comments, 'comment')}</a>`}`,
+      acts: html`${todo ? doNext(todo) : m.status === 'draft' ? html`<a class="btn" href="${at}/import">Details</a>` : ''}${m.role === 'contributor' ? html`<a class="btn" href="${at}/team">Team</a>` : m.status !== 'draft' && html`<a class="btn" href="${at}">Edit</a>${!todo && html`<a class="btn" href="${at}/release">New version</a>`}`}` };
+  };
+  return page(c, { v, title: 'My mods', index: false, side: accountNav(c, v), main: html`${titled('My mods', html`${unfinishedLink(unfinished)}<a class="btn" href="/account/import">Import</a><a class="btn go" href="/account/upload">Upload mod</a>`)}${askedPart(asked)}${!l.length ? html`<div class="empty"><p>No mods.</p></div>` : html`<form class="tools" id="sort-mine" action="/account/mods"><label>Sort <select name="sort" aria-label="Sort">${MINE.map(([k, x]) => option(k, x, sort))}</select></label><noscript><button class="btn">Sort</button></noscript>${viewSwitch(v)}<span class="count">${many(l.length, 'mod')}</span></form>
+${grid ? html`<div class="tiles" id="items">${l.map((m) => { const o = own(m); return html`<div class="held">${tile(v, m, undefined, o.chips)}<p>${o.acts}</p></div>`; })}</div>` : rows(v, l, { sort, sortUrl: (k) => `/account/mods?sort=${k}`, own: (m) => own(m as OwnCard) })}`}` });
 });
-
 // ---- preferences
 const CHOICES = [['0', 'Show'], ['1', 'Warn'], ['2', 'Hide']] as const;
 type Choice = '0' | '1' | '2' | '';

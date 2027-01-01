@@ -123,7 +123,7 @@ document.addEventListener('click', async (e) => {
 
 document.addEventListener('change', (e) => {
   const t = e.target, form = t.form; if (t.dataset.pick !== undefined) { if (t.checked) { picked.set(t.value, t.dataset.pick); if (picked.size > 4) picked.delete([...picked.keys()][0]); } else picked.delete(t.value); bar(); return; }
-  if (form?.id === 'set-line') { form.requestSubmit(); return; }
+  if (form?.id === 'set-line' || form?.id === 'sort-mine') { form.requestSubmit(); return; }
   if (t.name === 'v' && t.closest('[data-versions]')) { const all = [...t.closest('[data-versions]').querySelectorAll('input')], any = all.find((x) => x.value === 'any'); if (t === any) { for (const x of all) x.checked = x === any; } else any.checked = !all.some((x) => x !== any && x.checked); }
   if (t.dataset.column) for (const x of columnOf(t)) x.checked = t.checked;
   if (t.dataset.any) for (const x of form.querySelectorAll(`[name="${t.dataset.any}"]:checked`)) x.checked = false;
