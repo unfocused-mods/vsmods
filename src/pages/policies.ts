@@ -152,6 +152,7 @@ part('cookies', 'Cookies', table(['Name', 'Purpose', 'Set when', 'Kept'], [
     [html`<code>${cookieName(c.get('s'))}</code>`, 'Keeps you signed in', 'You sign in', `${days(KEEP.session)}, or until you sign out`],
     [html`<code>prefs</code>`, 'Preferences, theme, game version, list or grid, hidden authors, commenters and tags', 'You change one of these without an account', `${days(KEEP.guestCookie)}, or until you sign in`],
     [html`<code>shown</code>`, 'Mods with sexual content that you chose to open', 'You press “Show mod”', 'Until the browser is closed'],
+    [html`<code>setup</code>`, 'Keeps “Install mods from vsmods in the game” hidden on the main page', 'You press Hide there', days(KEEP.guestCookie)],
     [html`<code>changed</code>`, 'Keeps the browser from showing a page from before a change', 'You change or post something', '12 seconds']])),
 part('storage', 'Other browser storage', table(['Name', 'Purpose', 'Set when', 'Kept'], [
     ['Network Error Logging, by Cloudflare', 'The browser reports failed connections to vsmods to Cloudflare', 'Any page is loaded', '7 days']])),

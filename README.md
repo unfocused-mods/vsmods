@@ -2,7 +2,7 @@
 
 A mod database for Vintage Story: [vsmods.download](https://vsmods.download). Not affiliated with Anego Studios.
 
-- Works with the game's own mod installer. It answers the same requests as the official Mod DB, and passes on requests for mods it does not have.
+- Works with the game's own mod installer, from Vintage Story 1.21 on. `/setup` says how to point the game here. It answers the same requests as the official Mod DB, and passes on requests for mods it does not have.
 - AI usage, source, licence and sexual content are declared for every release, and can be changed later. People choose what to show, warn about or hide.
 - Two-factor authentication is required to publish. Every file is opened and checked: that it is a sound zip, its `modinfo.json`, and which compiled code and executable files it holds. The code is not analysed, and there is no virus scan. Each file is signed.
 - A mod with executable files is labelled. Its author has to say why it needs them before it can be published.

@@ -271,4 +271,9 @@ th{overflow-wrap:normal;word-break:normal}
 .decide{max-width:620px}.decide :is(select,textarea,input:not([type=checkbox],[type=radio])){display:block;width:100%;margin:0 0 10px}.decide .tick{margin:0 0 2px}.decide .tick+select{margin-top:10px}.decide .act{margin-top:2px!important}
 .decide .ticks{margin:0 0 12px}.yesno{display:flex;gap:8px 14px;flex-wrap:wrap}.yesno .btn+.btn{margin-left:-6px}.team{display:flex;flex-wrap:wrap;gap:5px 14px}
 .report{border-bottom:1px solid var(--rule);padding:0 0 12px;margin:0 0 14px}.report p{margin:4px 0 0;overflow-wrap:anywhere}.report small,.log-list small{font-size:13.5px;color:var(--soft)}.report .tick{padding:0}.report .tick+p{margin-left:26px}.older .report{margin-top:14px}
+/* setting up the game */
+.setup-banner{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;background:var(--tile);border-left:6px solid var(--y);padding:12px 16px;margin:0 0 18px}.setup-banner p{margin:0;flex:1 1 260px}.setup-banner b{display:block;font-size:17px}.setup-banner span{color:var(--soft)}
+.copyable{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}.copyable code{margin:0;padding:9px 11px;align-self:stretch}.steps .copyable{max-width:620px}.sect>div>.copyable{max-width:640px}
+.btn.big+.one-click{display:flex;justify-content:center;margin-top:8px}.steps+.facts{margin-top:18px}small.one-click{display:block;margin:5px 0 12px;color:var(--soft)}.acts .btn.one-click{margin:0}
+@media (hover:none) and (pointer:coarse){.one-click{display:none!important}}
 .quote{border-left:4px solid var(--rule);padding-left:14px;margin-top:12px;max-height:420px;overflow:auto}.seek{display:flex;gap:8px;max-width:420px;margin:14px 0}.title+.tabs{margin-top:0}.seek input{flex:1;min-width:0}.fold .wrap{white-space:normal;overflow-wrap:anywhere}.sect>div>.fold{margin-top:-6px}

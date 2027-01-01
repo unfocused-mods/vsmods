@@ -22,6 +22,7 @@ import { importing } from './pages/importing.ts';
 import { publishing } from './pages/publishing.ts';
 import { reference } from './pages/reference.ts';
 import { reporting } from './pages/reporting.ts';
+import { setup } from './pages/setup.ts';
 import { team } from './pages/team.ts';
 import type { Services } from './services.ts';
 
@@ -33,10 +34,12 @@ export function createApp(s?: Services): Hono<App> {
   for (const part of [v1, mcp, oauth]) app.route('/', part);  // for programs: these look at the token that came with the request, and never at a cookie
   // A page from before the last release asks for a script of that release.
   app.get('/s/:old/:file{[a-z]+\\.(?:js|css)}', (c) => { const { shelf } = c.get('s'), { old, file } = c.req.param(); return `/s/${old}` === shelf ? c.text('File not found.', 404) : c.redirect(`${shelf}/${file}`, 302); });
+  // Up to 1.21 the game asks for these with POST. Nothing is changed by it, and nobody is asking but the game.
+  app.on('POST', ['/api/mods', '/api/mod/:id', '/api/gameversions'], (c) => app.fetch(new Request(c.req.url, { headers: { accept: 'application/json' } }), c.env));
   app.use(sameSite, changed, whoIsAsking);
   app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /account\nDisallow: /sign-in\nDisallow: /search\nDisallow: /report\nDisallow: /emails\nDisallow: /oauth\n'));
   app.route('/', game);
-  for (const part of [lists, mod, comments, reporting, moderation, importing, notifications, publishing, team, editing, account, access, connecting, identity, data, auth, reference, policies]) app.route('/', part);
+  for (const part of [lists, mod, comments, reporting, moderation, importing, notifications, publishing, team, editing, account, access, connecting, identity, data, auth, reference, policies, setup]) app.route('/', part);
   app.notFound((c) => say(c, 'Page not found.', 404));
   app.onError((e, c) => {
     if (e instanceof Moved) return c.redirect(e.to, 301);
