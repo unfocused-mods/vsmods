@@ -1,4 +1,5 @@
 // The official Mod DB: who somebody is there, which mods are theirs, and copying one here.
+import { stillMay } from './team.ts';
 import type { Me } from './auth/session.ts';
 import { Refused } from './http.ts';
 import { hex, utf8 } from './lib/bytes.ts';
@@ -263,7 +264,7 @@ export async function copyTalk(s: Services, project: number, d: TalkDetail): Pro
 export async function readAgain(s: Services, me: Me, p: { id: number; official_id: number | null; official_page: number | null }): Promise<void> {
   if (!p.official_id || !p.official_page || !await isTheirs(s, me.user_id, p.official_id)) throw new Refused('This is not one of your mods on the Mod DB.', 403);
   const { official_id: id, official_page: page } = p, ids = await s.db.tx(async (t) => {
-    await t.one('select 1 from projects where project_id = $1 for update', [p.id]); if (await t.one("select 1 from imports where project_id = $1 and kind = 'comments' and state = 'waiting' and created_at > now() - interval '10 minutes'", [p.id])) return [];
+    await stillMay(t, me, p.id, ['owner']); if (await t.one("select 1 from imports where project_id = $1 and kind = 'comments' and state = 'waiting' and created_at > now() - interval '10 minutes'", [p.id])) return [];
     await t.one("delete from imports where project_id = $1 and kind = 'comments'", [p.id]);
     return (await t.all(ROWS, [p.id, me.user_id, JSON.stringify([{ kind: 'comments', position: 0, url: `${s.config.official}/show/mod/${page}`, file: TALK, detail: { id, page } satisfies TalkDetail }])])).map((x) => Number(x.import_id));
   });

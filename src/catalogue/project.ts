@@ -11,13 +11,15 @@ export interface Project {
   licence_spdx: string | null; source_access: string | null; source_url: string | null; issues_url: string | null; wiki_url: string | null; website_url: string | null; donate_url: string | null; video_url: string | null;
   comments_open: boolean; official_id: number | null; official_page: number | null; downloads: number; moddb_downloads: number; moddb_read_at: Date | null; follows: number; comments: number; labels: bigint; category_id: string; current_release: number | null; updated_at: Date; published_at: Date | null; created_at: Date;
   owner_id: number; handle: string; author: string; avatar: string; image: string | null; lines: string[]; ids: string[]; lock_reason: string | null; source_correction: string | null; role: 'owner' | 'maintainer' | 'contributor' | null;
+  /** Besides the owner. */ team: { handle: string; author: string; avatar: string; role: 'maintainer' | 'contributor' }[];
 }
 
 /** A project that this reader may see. Drafts and private ones exist only for their team. */
 export async function findProject(db: Db, slug: string, me: Me | null): Promise<Project | { moved: string } | null> {
   const p = await db.one(`select p.*, p.project_id as id, p.slug::text as slug, p.kind::text as kind, p.status::text as status, p.side::text as side, p.source_access::text as source_access, p.comment_count as comments, p.game_lines as lines,
       u.handle::text as handle, u.display_name as author, u.avatar, (select object_key from project_images i where i.project_id = p.project_id and i.role = 'card') as image, array(select coalesce(m.spelled, m.identifier) from mod_ids m where m.project_id = p.project_id order by 1) as ids,
-      case when p.owner_id = $2 then 'owner' else (select m.role::text from project_members m where m.project_id = p.project_id and m.user_id = $2 and m.accepted_at is not null) end as role
+      case when p.owner_id = $2 then 'owner' else (select m.role::text from project_members m where m.project_id = p.project_id and m.user_id = $2 and m.accepted_at is not null) end as role,
+      coalesce((select jsonb_agg(jsonb_build_object('handle', t.handle::text, 'author', t.display_name, 'avatar', t.avatar, 'role', m.role::text) order by m.role, m.accepted_at, m.user_id) from project_members m join users t using (user_id) where m.project_id = p.project_id and m.accepted_at is not null and t.deleted_at is null), '[]') as team
     from projects p join users u on u.user_id = p.owner_id where p.slug = $1`, [slug, me?.user_id ?? 0]);
   if (!p) { const old = await db.one('select p.slug::text from project_slugs s join projects p using (project_id) where s.slug = $1', [slug]); return old ? { moved: old.slug } : null; }
   if (['draft', 'private', 'locked'].includes(p.status) && !p.role && me?.role !== 'moderator' && me?.role !== 'admin') return null;

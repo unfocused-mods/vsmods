@@ -40,7 +40,7 @@ ${ask.length > 0 && section('Your mods', html`<div class="ticks" role="radiogrou
 ${passes.length > 0 && section('Passed on', mods(passes, (m) => html`To ${link(userUrl(m.heir_handle!), m.heir_name)}`), 'Mods with another maintainer.')}
 ${held.length > 0 && section('Stay up without your name', mods(held), 'Locked mods, and mods with a blocked version.')}
 ${removed.length > 0 && section('Removed', mods(removed), 'Private mods.')}
-${section('Deleted', html`<p>Email address, username, name, avatar, About, website, passkeys, authenticator app, sessions, preferences, followed mods, saved searches, unpublished files and comments.</p>`, 'At once.')}
+${section('Deleted', html`<p>Email address, username, name, avatar, About, website, passkeys, authenticator app, sessions, preferences, followed mods, saved searches, places on teams, unpublished files and comments.</p>`, 'At once.')}
 ${section('Kept', table(['Data', 'Reason', 'How long'], KEPT.filter(([who]) => !who || (who === 'mods' ? all.length : of(who).length)).map(([, ...r]) => r)))}
 ${section('Confirm', html`<label class="tick"><input type="checkbox" name="sure" value="1" required><span>Delete ${me.handle}. This cannot be undone.</span></label>`)}
 <p class="act publish"><button class="btn go">Delete account</button><a href="${HERE}">Cancel</a></p></form>` });

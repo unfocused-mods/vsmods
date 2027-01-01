@@ -4,7 +4,8 @@ import type { Me } from './auth/session.ts';
 import { recount } from './catalogue/project.ts';
 import { ERASED } from './housekeeping.ts';
 import { Refused } from './http.ts';
-import { plainLine, settle } from './publish/publish.ts';
+import { tell, type Told } from './lib/tell.ts';
+import { settle } from './publish/publish.ts';
 import type { Db, Services } from './services.ts';
 
 /** What somebody can report something for, and what it can be said about. */
@@ -12,6 +13,8 @@ export const REASONS = { malicious: 'Malware', ai_disclosure_wrong: 'Wrong AI us
 export type Reason = keyof typeof REASONS;
 export type Kind = 'project' | 'comment' | 'user';
 export const REASONS_FOR: Record<Kind, Reason[]> = { project: Object.keys(REASONS) as Reason[], comment: ['harassment', 'sexual', 'spam', 'copyright', 'other'], user: ['impersonation', 'harassment', 'sexual', 'spam', 'other'] };
+
+export type { Told };
 
 /** The rules that a decision can rest on, and where each is written. */
 export const RULES = [
@@ -36,23 +39,21 @@ const log = (t: Db, me: Me, action: string, subject: string, id: number, detail:
 /** A moderator does not decide about their own things, and only an admin about another moderator. */
 function fair(me: Me, whose: { user_id: number | null; role?: string | null; member?: boolean }): void {
   if (me.role === 'admin') return;
-  if (whose.member || Number(whose.user_id) === Number(me.user_id)) throw new Refused('This is yours. Another moderator has to decide.', 403);
+  if (whose.member || Number(whose.user_id) === Number(me.user_id)) throw new Refused('This is or was yours. Another moderator has to decide.', 403);
   if (whose.role && whose.role !== 'user') throw new Refused('Only an admin can do this to a moderator.', 403);
 }
+/** Whether $2 is on the team of the mod, or was on it or had it within the year that the log goes back. Otherwise leaving it, or handing it to a friend, would be enough to decide about it. */
+const TOOK_PART = `(exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = $2 and m.accepted_at is not null) or exists (select 1 from audit_log a where a.subject = 'project' and a.subject_id = p.project_id
+  and ((a.action in ('team.join', 'team.leave') and a.actor_id = $2) or (a.action = 'team.remove' and a.detail ->> 'invitation' = 'false' and a.detail ->> 'user' = $2::bigint::text) or (a.action = 'project.transfer' and $2::bigint::text in (a.detail ->> 'from', a.detail ->> 'to')))))`;
 
-// ---- telling people. What was decided stands when an email cannot be sent, and the page says that it was not.
-export type Told = 'sent' | 'failed' | 'none';
-async function tell(s: Services, to: string | null, subject: string, lines: (string | false | null | undefined)[]): Promise<Told> {
-  if (!to) return 'none';
-  try { await s.mail.send(to, plainLine(subject), lines.filter((x) => typeof x === 'string').join('\n')); return 'sent'; } catch (e) { console.error('mail', e); return 'failed'; }
-}
+// ---- telling people
 const contact = (s: Services) => s.config.operator.contact ?? 'the contact address (not set)';
 const because = (s: Services, g: Ground) => ['', `Rule: ${ruleName(g.rule)}. ${s.config.origin}${RULES.find(([k]) => k === g.rule)![2]}`, `Reason: ${g.why}`];
 const objection = (s: Services) => ['', `To object, write to ${contact(s)} within 6 months. A person decides.`];
 
 interface Mod { project_id: number; name: string; slug: string; status: string; user_id: number; role: string; email: string | null; member: boolean }
 /** Nobody else changes it until this is decided, and whoever decides may do so. */
-const modOf = async (t: Db, me: Me, id: number): Promise<Mod> => { const p = await t.one<Mod>('select p.project_id, p.name, p.slug::text, p.status::text, u.user_id, u.role::text, u.email::text, exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = $2) as member from projects p join users u on u.user_id = p.owner_id where p.project_id = $1 for update of p', [id, me.user_id]); if (!p) throw new Refused('Mod not found.', 404); fair(me, p); return p; };
+const modOf = async (t: Db, me: Me, id: number): Promise<Mod> => { await t.one('select 1 from projects where project_id = $1 for update', [id]); const p = await t.one<Mod>(`select p.project_id, p.name, p.slug::text, p.status::text, u.user_id, u.role::text, u.email::text, ${TOOK_PART} as member from projects p join users u on u.user_id = p.owner_id where p.project_id = $1`, [id, me.user_id]); if (!p) throw new Refused('Mod not found.', 404); fair(me, p); return p; };
 const at = (s: Services, p: Mod) => `${s.config.origin}/mods/${p.slug}`;
 
 // ---- mods
@@ -147,6 +148,8 @@ export async function closeAccount(s: Services, me: Me, id: number, g: Ground, a
     for (const table of ['sessions', 'passkey_challenges']) await t.one(`delete from ${table} where user_id = $1`, [id]);
     if (u.email) await t.one('delete from email_links where email = $1', [u.email]);
     await t.one('select 1 from projects where owner_id = $1 order by project_id for update', [id]);
+    for (const table of ['project_members', 'project_transfers']) await t.one(`delete from ${table} where ${table === 'project_members' ? 'accepted_at is null and' : ''} (user_id = $1 or project_id in (select project_id from projects where owner_id = $1))`, [id]);  // what they asked others, and were asked
+    await t.one('update project_members set asked_role = null where asked_role is not null and (user_id = $1 or project_id in (select project_id from projects where owner_id = $1))', [id]);
     await t.one("delete from imports where user_id = $1 and state = 'waiting'", [id]);  // or a mod that is still being copied is published afterwards
     if (also.mods) await t.one("update projects set locked_from = status, status = 'locked', lock_reason = $2 where owner_id = $1 and status not in ('locked', 'draft')", [id, g.why]);
     if (also.comments) {
@@ -179,7 +182,7 @@ export async function setRole(s: Services, me: Me, id: number, role: string): Pr
 
 // ---- reports
 /** Who a report is about. Nobody, when it is deleted. */
-const OWNER: Record<Kind, string> = { project: 'select owner_id as user_id, exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = $2) as member from projects p where project_id = $1', comment: 'select user_id, $2::bigint is null as member from comments where comment_id = $1', user: 'select user_id, $2::bigint is null as member from users where user_id = $1' };
+const OWNER: Record<Kind, string> = { project: `select owner_id as user_id, ${TOOK_PART} as member from projects p where project_id = $1`, comment: 'select user_id, $2::bigint is null as member from comments where comment_id = $1', user: 'select user_id, $2::bigint is null as member from users where user_id = $1' };
 /** Whether this moderator may read and answer reports about it. They name who sent them. */
 export async function mayJudge(db: Db, me: Me, kind: Kind, id: number): Promise<boolean> {
   const x = await db.one(`select x.user_id, x.member, u.role::text from (${OWNER[kind]}) x left join users u on u.user_id = x.user_id`, [id, me.user_id]); if (!x) return true;

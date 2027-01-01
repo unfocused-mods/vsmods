@@ -6,6 +6,7 @@ import { smaller } from './publish/publish.ts';
 import { KEEP } from './policy.ts';
 import type { Services } from './services.ts';
 import { syncOfficial } from './sync.ts';
+import { forgetAsked } from './team.ts';
 
 /** In place of the text of a comment that is gone but has replies. Never shown. */
 export const ERASED = '[deleted]';
@@ -32,6 +33,7 @@ async function forget({ db }: Services): Promise<void> {
   await db.one(`delete from imports where ${old('created_at', KEEP.importList)}`);
   await db.one(`delete from comments c where ${gone} and not exists (select 1 from comments k where k.parent_id = c.comment_id)`);
   await db.one(`update comments set body_md = $1, about = '', moddb_user = null, moddb_name = null where ${gone} and body_md <> $1`, [ERASED]);
+  await forgetAsked(db);
   await db.one(`delete from audit_log where ${old('created_at', KEEP.log)}`);
   await db.one(`delete from reports where state <> 'open' and ${old('coalesce(resolved_at, created_at)', KEEP.closedReport)}`);
   await db.one(`delete from notifications where ${old('created_at', KEEP.notification)}`);
