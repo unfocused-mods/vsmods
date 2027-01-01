@@ -1,5 +1,6 @@
 // The people of a mod: asking them, what they may do, and handing the mod to somebody else. The owner decides, and nobody joins or takes over without saying yes.
 import { nowNamed } from './auth/names.ts';
+import { stillWorks, type Access } from './auth/access.ts';
 import type { Me } from './auth/session.ts';
 import { Refused } from './http.ts';
 import { tell, type Told } from './lib/tell.ts';
@@ -46,8 +47,8 @@ export async function holdMod(t: Db, people: number[], id: number): Promise<bool
   if (!await t.one('select 1 from projects where project_id = $1 for update', [id])) throw new Refused('Mod not found.', 404); return open.length === l.length;
 }
 /** For whatever changes a mod: whoever does may still do so. They were asked before the form was read or the file copied, and can have been removed since. `other` is somebody whom it is about. */
-export async function stillMay(t: Db, me: { user_id: number }, id: number, roles: readonly string[] = ['owner', 'maintainer'], other?: number): Promise<void> {
-  if (!await holdMod(t, other === undefined ? [me.user_id] : [me.user_id, other], id)) throw new Refused('This account is closed.', 403);
+export async function stillMay(t: Db, me: { user_id: number; access?: Access }, id: number, roles: readonly string[] = ['owner', 'maintainer'], other?: number): Promise<void> {
+  if (!await holdMod(t, other === undefined ? [me.user_id] : [me.user_id, other], id)) throw new Refused('This account is closed.', 403); await stillWorks(t, me);
   // Asked on its own: a statement that waited for the lock would still see the team from before.
   const role = (await t.one("select case when p.owner_id = $2 then 'owner' else (select m.role::text from project_members m where m.project_id = p.project_id and m.user_id = $2 and m.accepted_at is not null) end as role from projects p where project_id = $1", [id, me.user_id]))?.role as string | null;
   if (!role) throw new Refused('This is not your mod.', 403); if (!roles.includes(role)) throw new Refused(roles.length === 1 ? 'Only the owner can do this.' : 'This is not your mod.', 403);
@@ -148,7 +149,7 @@ export async function passTo(t: Db, id: number, to: number, stays: Role | null):
   await t.one('delete from project_members where project_id = $1 and (user_id in ($2, $3) or (accepted_at is null and declined_at is null))', [id, to, from]); await t.one('update project_members set asked_role = null where project_id = $1 and asked_role is not null', [id]);
   await t.one('delete from project_transfers where project_id = $1 and (user_id = $2 or declined_at is null)', [id, to]);
   await t.one("delete from imports where project_id = $1 and state <> 'done'", [id]);  // or what is still being copied is published in the old owner's name
-  for (const table of ['trusted_publishers', 'webhooks', 'api_tokens']) await t.one(`delete from ${table} where project_id = $1`, [id]);
+  for (const table of ['trusted_publishers', 'webhooks', 'oauth_grants', 'api_tokens']) await t.one(`delete from ${table} where project_id = $1`, [id]);
   if (stays) await t.one('insert into project_members (project_id, user_id, role, accepted_at) values ($1, $2, $3::text::member_role, now())', [id, from, stays]);
 }
 const afterwards = (who: string, stays: Role | null): string => `${who} ${stays ? `is on the team as ${roleName(stays).toLowerCase()} afterwards.` : 'is not on the team afterwards.'}`;

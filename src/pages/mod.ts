@@ -5,8 +5,10 @@ import { CODE, contentOf, PROGRAMS, licenceName, METHODS, PROVIDERS, QUESTIONS, 
 import { beside } from '../catalogue/list.ts';
 import { disclosureOf, findProject, pickRelease, releasesOf, type Disclosure, type Project, type Release } from '../catalogue/project.ts';
 import { SIDES, title } from '../catalogue/query.ts';
+import { follow, ring } from '../talk.ts';
 import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { hex, toBase64url } from '../lib/bytes.ts';
+import type { Built } from '../auth/access.ts';
 import { descriptionHtml, safeMarkdown } from '../lib/markdown.ts';
 import { isFinished, parseVersion } from '../lib/version.ts';
 import { commentsPart, newsOf, talkOf } from './comments.ts';
@@ -25,22 +27,8 @@ export async function projectAt(c: Ctx): Promise<Project> {
 export class Moved extends Error { readonly to: string; constructor(to: string) { super(to); this.to = to; } }
 
 mod.post('/follow', async (c) => {
-  const me = signedIn(c), { db } = c.get('s'), f = await c.req.formData(), id = Number(f.get('project') ?? f.get('ring'));
-  await limit(c, 'follow', 200, 3600);
-  if (f.has('ring')) {  // told of its new versions, or not
-    const r = Number.isSafeInteger(id) && await db.one('update follows set notify = not notify where user_id = $1 and project_id = $2 returning notify as on', [me.user_id, id]); if (!r) throw new Refused('You do not follow this mod.', 404);
-    return c.req.header('accept')?.includes('json') ? c.json(r) : c.redirect(safeBack(c), 303);
-  }
-  const on = await db.tx(async (t) => {
-    const p = Number.isSafeInteger(id) && await t.one("select project_id from projects where project_id = $1 and status in ('published', 'unlisted', 'archived') for update", [id]);
-    if (!p) throw new Refused('Mod not found.', 404);
-    const gone = await t.one('delete from follows where user_id = $1 and project_id = $2 returning 1', [me.user_id, id]);
-    if (!gone) await t.one('insert into follows (user_id, project_id) values ($1, $2)', [me.user_id, id]);
-    await t.one('update projects set follows = (select count(*) from follows f where f.project_id = $1) where project_id = $1', [id]);
-    return !gone;
-  });
-  if (c.req.header('accept')?.includes('json')) return c.json({ on });
-  return c.redirect(safeBack(c), 303);
+  const me = signedIn(c), s = c.get('s'), f = await c.req.formData(), id = Number(f.get('project') ?? f.get('ring')), bell = f.has('ring'), on = bell ? await ring(s, me, id) : await follow(s, me, id); if (on === undefined) throw new Refused('You do not follow this mod.', 404);
+  return c.req.header('accept')?.includes('json') ? c.json({ on }) : c.redirect(safeBack(c), 303);
 });
 const safeBack = (c: Ctx): string => { const r = c.req.header('referer'), o = c.get('s').config.origin; return r?.startsWith(`${o}/`) ? r.slice(o.length) : '/'; };
 
@@ -132,11 +120,12 @@ function changelog(up: Release[]): Part {
   const l = up.filter((r) => r.changelog_md.trim()); if (!l.length) return html`<p class="quiet">No changelog.</p>`;
   return l.map((r) => html`<section class="log"><p><b>${r.version}</b>${ago(r.public_at)}<br>For ${madeFor(r)}</p>${written(r.changelog_md)}</section>`);
 }
+const fromGitHub = (b: Built): Html => { const at = `https://github.com/${b.repository}`; return html`Published from GitHub: <a href="${at}" rel="noopener nofollow">${b.repository}</a>, <a href="${at}/commit/${b.commit}" rel="noopener nofollow">commit ${b.commit.slice(0, 7)}</a>${b.run && html`, <a href="${b.run}" rel="noopener nofollow">log</a>`}`; };
 function versionList(all: Release[], now: Release | undefined): Part {
   if (!all.length) return html`<p class="quiet">No releases.</p>`;
   const state = (r: Release) => (r.state === 'public' || r.state === 'held' ? '' : html`<br><span class="hl">${r.state[0]!.toUpperCase() + r.state.slice(1)}${r.retraction && `: ${r.retraction}`}</span>`);
   return html`<table class="fold"><thead><tr><th>Version</th><th>Game version</th><th class="r">Size</th><th class="r">Downloads</th><th>Published</th><th></th></tr></thead><tbody>${all.map((r) => html`<tr><td><b class="${r === now ? 'hl' : ''}">${r.version}</b>${state(r)}${r.programs.length > 0 && html`<br><small>${PROGRAMS.title}</small>`}</td><td>${madeFor(r)}</td><td class="r">${r.size_bytes ? bytes(r.size_bytes) : ''}</td><td class="r"><span data-n="${r.downloads === 1 ? 'download' : 'downloads'}">${num(r.downloads)}</span>${r.moddb_downloads > 0 && html`<small class="of">${num(r.moddb_downloads)} from the Mod DB</small>`}</td><td>${ago(r.public_at)}</td><td class="acts">${r.file_id && ['public', 'retracted', 'held'].includes(r.state) && html`<a class="btn" href="/download/${r.file_id}/${r.file_name}" rel="nofollow">Download</a>`}</td></tr>
-<tr class="proof"><td colspan="6">${r.sha256 && html`<details><summary>Checksum and signature</summary><dl><dt>SHA-256</dt><dd><code>${hex(r.sha256)}</code></dd>${r.signature && html`<dt>Ed25519</dt><dd><code>${toBase64url(r.signature)}</code></dd>`}</dl></details>`}</td></tr>`)}</tbody></table>`;
+<tr class="proof"><td colspan="6">${r.built?.public && html`<p>${fromGitHub(r.built)}</p>`}${r.sha256 && html`<details><summary>Checksum and signature</summary><dl><dt>SHA-256</dt><dd><code>${hex(r.sha256)}</code></dd>${r.signature && html`<dt>Ed25519</dt><dd><code>${toBase64url(r.signature)}</code></dd>`}</dl></details>`}</td></tr>`)}</tbody></table>`;
 }
 function aiTable(d: Disclosure | null, r: Release | undefined, p: Project, sample: boolean): Html {
   if (!d || !r) return html`<p class="quiet">${p.status === 'draft' ? 'Missing.' : 'No releases.'}</p>`;

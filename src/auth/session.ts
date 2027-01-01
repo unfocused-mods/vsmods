@@ -1,6 +1,7 @@
 import { newSecret, sha256 } from '../lib/bytes.ts';
 import { unreadCount } from '../notify.ts';
 import { KEEP } from '../policy.ts';
+import type { Access, Built } from './access.ts';
 import { prefsFrom, type Prefs } from '../prefs.ts';
 import type { Services } from '../services.ts';
 
@@ -8,7 +9,12 @@ export interface Me {
   user_id: number; handle: string; display_name: string; avatar: string; role: 'user' | 'moderator' | 'admin';
   email: string | null; session_id: number; strong_until: Date | null;
   /** Notifications and invitations. */ unread: number;
+  /** How they are here, for the log. Missing: in a browser. */ via?: string;
+  /** With a token: what it may do. */ access?: Access; built?: Built;
 }
+
+/** For the log: in a browser, or with which token. */
+export const via = (me: { via?: string }): string => me.via ?? 'session';
 
 export interface Reader { me: Me; prefs: Prefs; following: Set<number>; /** Followed without being told of new versions. */ muted: Set<number> }
 /** Who this is, what they want to see and which mods they follow: every page needs all of it, so it is one question. */

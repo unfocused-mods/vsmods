@@ -51,7 +51,8 @@ identity.post(NAME, async (c) => {
     // Who has no other name is shown by this one.
     await t.one('update users set handle = $2::text, display_name = case when lower(display_name) = lower($3::text) then $2::text else display_name end, renamed_at = case when $4 then renamed_at else now() end where user_id = $1', [me.user_id, name, u.handle, same]);
     if (await isTaken(t, name, me.user_id)) throw new Refused('That username is taken.', 409);  // given up by somebody since this was looked up
-    if (proof) await link(s, t, me.user_id, proof); await log(t, me, 'user.rename', { from: u.handle, to: name }); return true;
+    if (proof && !await t.one("select 1 from user_identities where user_id = $1 and provider = 'moddb'", [me.user_id])) await link(s, t, me.user_id, proof);  // one that is linked already stays: its mods and comments are here
+    await log(t, me, 'user.rename', { from: u.handle, to: name }); return true;
   }).catch((e: unknown) => { if ((e as { code?: string })?.code === '23505') return 'taken'; throw e; });
   if (done === 'taken') return again('That username is taken.'); if (done === 'lately') return namePage(c, me);
   if (!same) await tell(s, me.email, 'Your vsmods username was changed', [`The username ${me.handle} is now ${name}: ${s.config.origin}${userUrl(name)}`, notYou(s)]);

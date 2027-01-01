@@ -1,31 +1,21 @@
 // Comments on a mod: one level of replies, and bug reports among them. Those from the official Mod DB say so.
-import { holdMod, stillMay } from '../team.ts';
 import { Hono } from 'hono';
-import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
-import { recount, type Project } from '../catalogue/project.ts';
+import { editComment, LONGEST, readTalk, removeComment, writeComment, type Said, type Talk } from '../talk.ts';
+import { signedIn, type App, type Ctx } from '../http.ts';
+import { type Project } from '../catalogue/project.ts';
 import { safeMarkdown } from '../lib/markdown.ts';
-import { shownHere, tellComment } from '../notify.ts';
+import { shownHere } from '../notify.ts';
 import { projectAt } from './mod.ts';
 import { commentUrl, officialUrl } from '../publish/publish.ts';
 import { ago, day, face, html, many, modUrl, num, option, outLink, raw, tick, userUrl, type Html, type View } from './parts.ts';
 
-const KINDS = ['comment', 'bug'], PAGE = 30, LONGEST = 10_000;
+const PAGE = 30;
 export const comments = new Hono<App>();
 
-interface Said { id: number; parent: number | null; kind: string; about: string; body: string; at: Date; edited: Date | null; hidden: boolean; user: number | null; handle: string | null; name: string; avatar: string; staff: boolean; original: number | null; account: string | null }
 /** One page of them. Asked for by the mod's address, so that it can be asked together with the mod. */
-export interface Talk { said: Said[]; total: number; bugs: number; show: string; oldest: boolean; n: number; one: number }
-
-export async function talkOf(c: Ctx, slug: string): Promise<Talk> {
-  const q = c.req.query(), show = q.show === 'bug' ? 'bug' : '', oldest = q.sort === 'old', n = Math.min(Math.max(Math.trunc(Number(q.n)) || PAGE, PAGE), 600), one = /^\d{1,15}$/.test(q.at ?? '') ? Number(q.at) : 0, hidden = c.get('prefs').commenters;
-  const rows = await c.get('s').db.all<Said & { total: number; bugs: number }>(`with it as (select project_id from projects where slug = $1), roots as (
-      select comment_id, count(*) over()::int as total from comments c where project_id = (select project_id from it) and parent_id is null and ($2 = '' or kind = $2) and ($3::bigint = 0 or comment_id = (select coalesce(parent_id, comment_id) from comments where comment_id = $3::bigint))
-        and not coalesce(user_id = any ($4::bigint[]), false) and (hidden_at is null or exists (select 1 from comments k where k.parent_id = c.comment_id and k.hidden_at is null)) order by created_at ${oldest ? '' : 'desc'}, comment_id ${oldest ? '' : 'desc'} limit $5)
-    select c.comment_id as id, c.parent_id as parent, c.kind, c.about, c.body_md as body, c.created_at as at, c.edited_at as edited, c.hidden_at is not null as hidden, c.user_id as "user", u.handle::text, coalesce(u.display_name, c.moddb_name, '') as name, coalesce(u.avatar, '') as avatar, c.moddb_id as original, c.moddb_user as account,
-      exists (select 1 from project_members m where m.project_id = c.project_id and m.user_id = c.user_id and m.accepted_at is not null) as staff, (select max(total) from roots) as total, (select count(*)::int from comments b where b.project_id = c.project_id and b.kind = 'bug' and b.hidden_at is null) as bugs
-    from comments c left join users u using (user_id) where (c.comment_id in (select comment_id from roots) or c.parent_id in (select comment_id from roots)) and not coalesce(c.user_id = any ($4::bigint[]), false) order by c.created_at, c.comment_id`, [slug, show, one, hidden, n]);
-  return { said: rows, total: rows[0]?.total ?? 0, bugs: rows[0]?.bugs ?? 0, show, oldest, n, one };
-}
+export const talkOf = (c: Ctx, slug: string): Promise<Talk> => {
+  const q = c.req.query(); return readTalk(c.get('s').db, slug, { show: q.show === 'bug' ? 'bug' : '', oldest: q.sort === 'old', n: Math.min(Math.max(Math.trunc(Number(q.n)) || PAGE, PAGE), 600), one: /^\d{1,15}$/.test(q.at ?? '') ? Number(q.at) : 0, hidden: c.get('prefs').commenters });
+};
 
 /** Comments this reader has not seen, and new versions they were told of. The script says when they were on the screen. */
 export interface News { rows: { id: number; until: number }[]; fresh: Set<number> }
@@ -55,36 +45,9 @@ ${o.kinds && html`${tick('kind', 'bug', 'Bug report', false)}<div class="bug" hi
 /** The script puts the changed list into the page; without one, the page is loaded again. */
 const done = (c: Ctx, p: Project, id?: number): Response => (c.req.header('accept')?.includes('json') ? c.json({ id: id ?? null }) : c.redirect(`${modUrl(p, 'comments')}#${id ? `c${id}` : 'comments'}`, 303));
 
-const text = (f: FormData, k: string, max: number) => String(f.get(k) ?? '').replace(/\r\n?/g, '\n').trim().slice(0, max);
 comments.post('/mods/:slug/comments', async (c) => {
-  const me = signedIn(c), p = await projectAt(c), { db } = c.get('s'), f = await c.req.formData(), body = text(f, 'body', LONGEST), kind = text(f, 'kind', 10) || 'comment', parent = Number(f.get('parent')) || null;
-  if (!p.comments_open) throw new Refused('Comments are closed.', 403);
-  if (!body) throw new Refused('The comment is empty.');
-  if (!KINDS.includes(kind)) throw new Refused('Unknown type of comment.');
-  await limit(c, 'comment', 20, 600);
-  const about = kind === 'bug' ? [text(f, 'mod_version', 40) && `Mod ${text(f, 'mod_version', 40)}`, text(f, 'game_version', 20) && `Game ${text(f, 'game_version', 20)}`].filter(Boolean).join(', ') : '';
-  const id = await db.tx(async (t) => {
-    if (!await holdMod(t, [me.user_id], p.id)) throw new Refused('This account is closed.', 403);
-    if (parent && !await t.one('select 1 from comments where comment_id = $1 and project_id = $2 and parent_id is null and hidden_at is null', [parent, p.id])) throw new Refused('That comment is gone.', 404);
-    const r = await t.one('insert into comments (project_id, parent_id, user_id, kind, about, body_md) values ($1, $2, $3, $4, $5, $6) returning comment_id', [p.id, parent, me.user_id, parent ? 'comment' : kind, parent ? '' : about, body]);
-    await recount(t, p.id); return r!.comment_id;
-  });
-  await tellComment(db, id).catch((e: unknown) => console.error('tell', e));
-  return done(c, p, id);
+  const me = signedIn(c), p = await projectAt(c), f = await c.req.formData(), t = (k: string) => String(f.get(k) ?? '');
+  return done(c, p, await writeComment(c.get('s'), me, p, { body: t('body'), kind: t('kind').trim() || 'comment', parent: Number(f.get('parent')) || null, mod: t('mod_version'), game: t('game_version') }));
 });
-comments.post('/mods/:slug/comments/:id/edit', async (c) => {
-  const me = signedIn(c), p = await projectAt(c), body = text(await c.req.formData(), 'body', 65_000), id = Number(c.req.param('id'));
-  if (!body) throw new Refused('The comment is empty.');
-  if (!await c.get('s').db.one('update comments set body_md = $3, edited_at = now() where comment_id = $1 and user_id = $2 and project_id = $4 and hidden_at is null and length($3) <= greatest($5::int, length(body_md)) returning 1', [id, me.user_id, body, p.id, LONGEST])) throw new Refused(body.length > LONGEST ? `A comment has ${num(LONGEST)} characters at most.` : 'That is not your comment.', 403);
-  return done(c, p, id);
-});
-comments.post('/mods/:slug/comments/:id/remove', async (c) => {
-  const me = signedIn(c), p = await projectAt(c), { db } = c.get('s'), id = Number(c.req.param('id')), team = p.role === 'owner' || p.role === 'maintainer';
-  await db.tx(async (t) => {
-    if (team && !await t.one('select 1 from comments where comment_id = $1 and user_id = $2', [id, me.user_id])) await stillMay(t, me, p.id); else await holdMod(t, [me.user_id], p.id);
-    const r = await t.one('update comments c set hidden_at = now() where comment_id = $1 and project_id = $2 and ($3 or c.user_id = $4) and hidden_at is null returning c.user_id', [id, p.id, team, me.user_id]); if (!r) throw new Refused('That is not your comment.', 403);
-    if (Number(r.user_id) !== Number(me.user_id)) await t.one("insert into audit_log (actor_id, via, action, subject, subject_id) values ($1, 'session', 'comment.remove', 'comment', $2)", [me.user_id, id]);
-    await recount(t, p.id);
-  });
-  return done(c, p);
-});
+comments.post('/mods/:slug/comments/:id/edit', async (c) => { const me = signedIn(c), p = await projectAt(c), id = Number(c.req.param('id')); await editComment(c.get('s'), me, p, id, String((await c.req.formData()).get('body') ?? '')); return done(c, p, id); });
+comments.post('/mods/:slug/comments/:id/remove', async (c) => { const me = signedIn(c), p = await projectAt(c); await removeComment(c.get('s'), me, p, Number(c.req.param('id'))); return done(c, p); });

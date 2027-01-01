@@ -7,7 +7,7 @@ A mod database for Vintage Story: [vsmods.download](https://vsmods.download). No
 - Two-factor authentication is required to publish. Every file is opened and checked: that it is a sound zip, its `modinfo.json`, and which compiled code and executable files it holds. The code is not analysed, and there is no virus scan. Each file is signed.
 - A mod with executable files is labelled. Its author has to say why it needs them before it can be published.
 - Imports mods from the official Mod DB, for whoever proves that they own them there. Many can be imported at once. Each stays private until its author fills in its required fields. Usernames in use there are kept for the people who have them.
-- An open API and an MCP server, described at `/api`.
+- An API and an MCP server for everything from searching to publishing, described at `/api`. Scripts use a token, apps and assistants connect with OAuth, and a GitHub workflow publishes with no stored secret.
 
 TypeScript, Postgres and server-rendered HTML. No build step. It runs on Cloudflare Workers, or as a plain Node server.
 
@@ -32,8 +32,8 @@ It opens at <http://localhost:8787> with an empty database in `.data/`. Mail is 
 | Folder | |
 | --- | --- |
 | `db/` | Schema, as numbered migrations. Never edit one that has been released |
-| `src/api/` | The game's API, the public API and MCP |
-| `src/auth/` | Accounts, passkeys, authenticator apps |
+| `src/api/` | The game's API, the REST API and MCP |
+| `src/auth/` | Accounts, passkeys, authenticator apps, tokens, OAuth, GitHub |
 | `src/publish/` | Reading, scanning and publishing a mod |
 | `src/pages/` | The pages |
 | `src/run/` | What differs between Node and Cloudflare |
@@ -109,6 +109,15 @@ Readers report mods, comments and users (`src/pages/reporting.ts`). Moderators a
 - Nobody is on a team, or becomes an owner, without accepting. Queries that ask who is on a team have to look at `accepted_at`.
 - Invitations and offers end after 30 days. Somebody who declined cannot be asked again for the same time.
 - A new owner starts without the old owner's API tokens for the mod, trusted publishers, webhooks and open invitations.
+
+## API and MCP
+
+`src/api/operations.ts` has each operation once: its address, its fields, the permissions it needs, and what it does. The REST API, the MCP tools, the page `/api` and the OpenAPI document are made from that list. What changes a mod goes through `src/publish/actions.ts`, and comments and follows through `src/talk.ts`, the same as the forms on the site.
+
+- A token never has the powers of a moderator, and never counts as a confirmation with a passkey. Deleting a mod, its team and its ownership, and everything under Security exist only on the site.
+- Tokens are stored as hashes. Those of an app last an hour and are renewed with a second one that works once. If that is used again later, the app is disconnected.
+- An app is known by the address of its description, or by an ID from `/oauth/register`. That ID is the description itself, signed with a key made from `SEAL_KEY`, so nothing is stored for apps that nobody connects.
+- AI usage and sexual content are required there too. Nothing fills them in.
 
 ## Drawings
 

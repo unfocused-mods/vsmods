@@ -1,10 +1,11 @@
+import type { Built } from '../auth/access.ts';
 import type { Me } from '../auth/session.ts';
 import { compareVersions, isFinished, type VersionKey } from '../lib/version.ts';
 import type { Db } from '../services.ts';
 
 export interface Release {
   release_id: number; version: string; version_key: VersionKey; identifier: string | null; changelog_md: string; state: string; retraction: string | null; downloads: number; moddb_downloads: number; public_at: Date | null; created_at: Date;
-  file_id: number | null; file_name: string | null; size_bytes: number | null; sha256: Uint8Array | null; signature: Uint8Array | null; games: string[]; lines: string[]; source_ref: string | null; sexual_content: string[] | null; published_by: number | null; programs: string[]; program_reason: string; compiled_code: boolean | null;
+  file_id: number | null; file_name: string | null; size_bytes: number | null; sha256: Uint8Array | null; signature: Uint8Array | null; games: string[]; lines: string[]; source_ref: string | null; sexual_content: string[] | null; published_by: number | null; programs: string[]; program_reason: string; compiled_code: boolean | null; built: Built | null;
 }
 export interface Project {
   id: number; slug: string; name: string; summary: string; body: string; body_format: string; body_text: string; tags: string[]; kind: string; status: string; side: string | null; obsolete: boolean; obsolete_note: string;
@@ -28,7 +29,7 @@ export async function findProject(db: Db, slug: string, me: Me | null): Promise<
 
 /** By its number, or by its address when nothing else is known of it yet. */
 export async function releasesOf(db: Db, project: number | string, all = false): Promise<Release[]> {
-  return db.all<Release>(`select r.release_id, r.version, r.version_key, (select coalesce(m.spelled, m.identifier) from mod_ids m where m.identifier = r.identifier) as identifier, r.changelog_md, r.state::text, r.retraction, r.downloads, r.moddb_downloads, r.public_at, r.created_at, r.source_ref, r.sexual_content, r.published_by, r.programs, r.program_reason, r.compiled_code, f.file_id, f.file_name, f.size_bytes, f.sha256, f.signature,
+  return db.all<Release>(`select r.release_id, r.version, r.version_key, (select coalesce(m.spelled, m.identifier) from mod_ids m where m.identifier = r.identifier) as identifier, r.changelog_md, r.state::text, r.retraction, r.downloads, r.moddb_downloads, r.public_at, r.created_at, r.source_ref, r.sexual_content, r.published_by, r.programs, r.program_reason, r.compiled_code, r.built, f.file_id, f.file_name, f.size_bytes, f.sha256, f.signature,
       coalesce(g.games, '{}') as games, coalesce(g.lines, '{}') as lines
     from releases r left join release_files f on f.release_id = r.release_id and f.platform = 'any'
       left join lateral (select array_agg(v.version order by v.version_key) as games, array_agg(distinct v.line) as lines from release_game_versions x join game_versions v on v.version = x.game_version where x.release_id = r.release_id) g on true

@@ -149,7 +149,7 @@ export async function closeAccount(s: Services, me: Me, id: number, g: Ground, a
     if (Number(id) === Number(me.user_id)) throw new Refused('This is your own account.', 409);
     if (u.role !== 'user') await t.one("update users set role = 'user' where user_id = $1", [id]);
     await t.one('update users set deleted_at = now(), closure = $2 where user_id = $1', [id, g.why]);
-    for (const table of ['sessions', 'passkey_challenges']) await t.one(`delete from ${table} where user_id = $1`, [id]);
+    for (const table of ['sessions', 'passkey_challenges', 'api_tokens', 'oauth_grants', 'trusted_publishers']) await t.one(`delete from ${table} where user_id = $1`, [id]);
     if (u.email) await t.one('delete from email_links where email = $1', [u.email]);
     await t.one('select 1 from projects where owner_id = $1 order by project_id for update', [id]);
     for (const table of ['project_members', 'project_transfers']) await t.one(`delete from ${table} where ${table === 'project_members' ? 'accepted_at is null and' : ''} (user_id = $1 or project_id in (select project_id from projects where owner_id = $1))`, [id]);  // what they asked others, and were asked

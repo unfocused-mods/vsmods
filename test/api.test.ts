@@ -5,11 +5,11 @@ import { ENDPOINTS } from '../src/api/reference.ts';
 import { fromBase64url } from '../src/lib/bytes.ts';
 import { addMod, makeSite, ORIGIN, type Site } from './site.ts';
 
-let site: Site;
+let site: Site, owner = '';
 before(async () => {
   site = await makeSite(); const { db } = site;
   await addMod(site, 'lanterns', { name: 'Bright Lanterns', body: '<p>Hello</p>', versions: [{ v: '1.0.0', games: ['1.21.6'] }, { v: '1.1.0', games: ['1.22.8'] }] }); await addMod(site, 'stew', { name: 'Stew', versions: [{ v: '1.0.0', games: ['1.22.8'] }] }); await addMod(site, 'spicy', { name: 'Spicy', versions: [{ v: '1.0.0', games: ['1.22.8'] }] }); await addMod(site, 'secret', { name: 'Secret', versions: [{ v: '1.0.0', games: ['1.22.8'] }] });
-  await db.one("update projects set downloads = 50, tags = '{Food}' where slug = 'stew'"); await db.one("update projects set downloads = 90, body_text = 'Hello' where slug = 'lanterns'"); await db.one("update projects set status = 'private' where slug = 'secret'"); await db.one("update projects set labels = labels | (1::bigint << 44) where slug = 'spicy'");
+  await db.one("update projects set downloads = 50, tags = '{Food}' where slug = 'stew'"); await db.one("update projects set downloads = 90, body_text = 'Hello' where slug = 'lanterns'"); await db.one("update projects set status = 'private' where slug = 'secret'"); await db.one("update projects set labels = labels | (1::bigint << 44) where slug = 'spicy'"); owner = (await db.one("select u.handle::text from users u join projects p on p.owner_id = u.user_id where p.slug = 'stew'"))!.handle;
 });
 after(() => site.close());
 const get = async (path: string, init = {}) => { const r = await site.browser().go(path, init), t = await r.text(); let j: any = null; try { j = JSON.parse(t); } catch {} return { r, j, status: r.status }; };
@@ -23,11 +23,12 @@ test('searching: what is found, and what is left out unless asked for', async ()
 test('one mod and its versions, by id or by slug', async () => {
   const { j } = await get('/api/v1/mods/lanterns'); assert.equal(j.description, '<p>Hello</p>'); assert.equal(j.latest.version, '1.1.0'); assert.equal('text' in j, false); assert.equal((await get('/api/v1/mods/lanterns?v=1.21')).j.latest.version, '1.0.0');
   const v = (await get('/api/v1/mods/lanterns/versions')).j; assert.deepEqual(v.versions.map((x: any) => x.version), ['1.1.0', '1.0.0']); assert.match(v.versions[0].file.url, new RegExp(`^${ORIGIN}/download/\\d+/`));
-  for (const p of ['/api/v1/mods/nothere', '/api/v1/mods/secret', '/api/v1/mods/secret/versions', '/api/v1/nope']) { const x = await get(p); assert.equal(x.status, 404, p); assert.ok(x.j.error); } assert.equal((await get('/api/v1/mods', { method: 'POST', body: '{}' })).status, 405);
+  for (const p of ['/api/v1/mods/nothere', '/api/v1/mods/secret', '/api/v1/mods/secret/versions', '/api/v1/nope']) { const x = await get(p); assert.equal(x.status, 404, p); assert.ok(x.j.error); } assert.equal((await get('/api/v1/mods', { method: 'DELETE' })).status, 405); assert.equal((await get('/api/v1/mods', { method: 'POST', body: '{}' })).status, 401);
 });
 test('every endpoint in the reference is there, and the reference is a page', async () => {
-  for (const e of ENDPOINTS) { const x = await get(e.example.replace('{mod}', 'stew')); assert.equal(x.status, 200, e.path); }
-  const doc = (await get('/api/v1/openapi.json')).j; assert.deepEqual(Object.keys(doc.paths), ENDPOINTS.map((e) => e.path));
+  for (const e of ENDPOINTS.filter((e) => e.example)) { const x = await get(e.example!.replace('{mod}', 'stew').replace('{version}', '1.0.0').replace('{user}', owner)); assert.equal(x.status, 200, e.path); }
+  const doc = (await get('/api/v1/openapi.json')).j; assert.deepEqual(Object.keys(doc.paths), [...new Set(ENDPOINTS.map((e) => e.path))]);
+  for (const e of ENDPOINTS) assert.ok(doc.paths[e.path][e.method.toLowerCase()].responses, `${e.method} ${e.path}`);
   for (const p of ENDPOINTS[0]!.params) { const value = Array.isArray(p.type) ? p.type : [{ number: '5', date: '2026-01-01', 1: '1', text: p.name === 'v' ? '1.22' : p.name === 'cat' ? 'food' : 'x' }[p.type as string]!]; for (const v of value) assert.equal((await get(`/api/v1/mods?${p.name}=${v}`)).status, 200, `${p.name}=${v}`); }
   const page = await (await site.browser().go('/api')).text(); for (const e of ENDPOINTS) assert.ok(page.includes(e.path)); for (const t of TOOLS) assert.ok(page.includes(t.name)); assert.doesNotMatch(page, /undefined|\[object/);
 });
@@ -43,7 +44,7 @@ const now = (method: string, params: any = {}, headers: Record<string, string> =
 test('MCP: clients that open with a handshake', async () => {
   for (const v of ['2025-11-25', '2025-06-18', '2025-03-26']) { const { j } = await old('initialize', { protocolVersion: v, capabilities: {}, clientInfo: { name: 't', version: '1' } }); assert.equal(j.result.protocolVersion, v); assert.ok(j.result.serverInfo.name && j.result.capabilities.tools); }
   assert.equal((await old('initialize', { protocolVersion: '2024-11-05' })).j.result.protocolVersion, '2025-11-25'); const n = await post({ jsonrpc: '2.0', method: 'notifications/initialized' }); assert.equal(n.status, 202); assert.deepEqual((await old('ping')).j.result, {});
-  const tools = (await old('tools/list')).j.result.tools; assert.equal(tools.length, TOOLS.length); for (const t of tools) { assert.match(t.name, /^[a-z_]+$/); assert.equal(t.inputSchema.type, 'object'); assert.equal(t.annotations.readOnlyHint, true); }
+  const tools = (await old('tools/list')).j.result.tools; assert.equal(tools.length, TOOLS.length); for (const t of tools) { assert.match(t.name, /^[a-z_]+$/); assert.equal(t.inputSchema.type, 'object'); assert.equal(t.annotations.readOnlyHint, /^(get|list|search)_/.test(t.name), t.name); assert.ok(t.securitySchemes.length); }
   const r = (await old('tools/call', { name: 'search_mods', arguments: { query: 'lantern' } })).j.result; assert.equal(r.structuredContent.mods[0].slug, 'lanterns'); assert.deepEqual(JSON.parse(r.content[0].text), r.structuredContent); assert.equal((await old('nope')).j.error.code, -32601); assert.equal((await old('tools/list', {}, '1999-01-01')).status, 400);
 });
 test('MCP: clients that say their version with every request', async () => {
@@ -59,6 +60,6 @@ test('MCP: every tool, and what they refuse', async () => {
   assert.doesNotMatch((await use('search_mods', {})).content[0].text, /spicy|secret/); assert.match((await use('search_mods', { code: ['none', 'majority_human'], no_ai_in: ['textures', 'music'], source: 'available' })).content[0].text, /stew/); assert.match(JSON.stringify(await use('search_mods', { no_ai_in: ['hats'] })), /no_ai_in takes textures/); assert.match((await use('search_mods', { sexual_content: 'sexual' })).content[0].text, /spicy/);
 });
 test('MCP: what is not a request', async () => {
-  for (const [body, status, code] of [['{', 400, -32700], ['[]', 400, -32600], ['null', 400, -32600], [{ id: 1, method: 'ping' }, 400, -32600], [{ jsonrpc: '2.0', id: null, method: 'ping' }, 400, -32600], ['x'.repeat(70_000), 413, -32600]] as const) { const r = await post(body); assert.equal(r.status, status); assert.equal(r.j.error.code, code); }
+  for (const [body, status, code] of [['{', 400, -32700], ['[]', 400, -32600], ['null', 400, -32600], [{ id: 1, method: 'ping' }, 400, -32600], [{ jsonrpc: '2.0', id: null, method: 'ping' }, 400, -32600], ['x'.repeat(700_000), 413, -32600]] as const) { const r = await post(body); assert.equal(r.status, status); assert.equal(r.j.error.code, code); }
   assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, { origin: 'https://evil.example' })).status, 403); assert.equal((await get('/mcp')).status, 405); assert.equal((await get('/mcp', { method: 'DELETE' })).status, 405);
 });

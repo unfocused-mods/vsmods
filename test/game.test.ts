@@ -1,7 +1,7 @@
 // What a stock 1.22 client and server ask for, and what they are told.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { addMod, makeSite, type Site } from './site.ts';
+import { addMod, makeSite, ORIGIN, type Site } from './site.ts';
 
 // The official site's own answers, recorded on 30 December 2026.
 const OFFICIAL: Record<string, unknown> = {
@@ -86,7 +86,7 @@ test('game versions as the game reads them', async () => {
 });
 test('the in-game search', async () => {
   const find = async (q: string) => (await (await site.app.request(`/api/mods?${q}`)).json() as any).mods as any[], [m] = await find('text=lanter&limit=100');
-  assert.deepEqual(m.modidstrs, ['lanterns']); assert.equal(m.type, 'mod'); assert.equal(typeof m.modid, 'number'); assert.equal(typeof m.author, 'string');
+  assert.deepEqual(m.modidstrs, ['lanterns']); assert.equal(m.type, 'mod'); assert.equal(m.modid, 1_000_000_000 + Number(mods.lanterns!.project), 'not to be taken for a number of the Mod DB'); assert.ok(m.modid < 2 ** 31); assert.equal(typeof m.author, 'string');
   assert.deepEqual((await find('text=')).map((x) => x.urlalias), ['lanterns'], 'unlisted, private and locked mods are not listed');
   const { gameversions } = await (await site.app.request('/api/gameversions')).json() as any, tag = (v: string) => gameversions.find((x: any) => x.name === v).tagid;
   assert.equal((await find(`gv[]=${tag('v1.21.6')}`)).length, 1); assert.equal((await find('gv[]=9999')).length, 0);
@@ -104,5 +104,10 @@ test('a download is counted once an hour for one address, and redirected', async
 test('one mod by id, and by redirect when it is not here', async () => {
   const { mod } = await (await site.app.request('/api/mod/lanterns')).json() as any;
   assert.deepEqual(mod.releases.map((r: any) => r.modversion), ['1.3.0-rc.1', '1.2.0', '1.1.0', '1.0.0']);
-  assert.equal((await site.app.request('/api/mod/betterruins')).headers.get('location'), 'https://mods.vintagestory.at/api/mod/betterruins');
+  // Every field that the Mod DB has, with full links.
+  for (const k of ['modid', 'assetid', 'name', 'text', 'author', 'urlalias', 'logofilename', 'logofile', 'logofiledb', 'homepageurl', 'sourcecodeurl', 'trailervideourl', 'issuetrackerurl', 'wikiurl', 'downloads', 'follows', 'trendingpoints', 'comments', 'side', 'type', 'created', 'lastreleased', 'lastmodified', 'tags', 'releases', 'screenshots']) assert.ok(k in mod, k);
+  const r = mod.releases[2]; for (const k of ['releaseid', 'mainfile', 'filename', 'fileid', 'downloads', 'tags', 'modidstr', 'modversion', 'created', 'changelog']) assert.ok(k in r, k); assert.equal(r.mainfile, `${ORIGIN}/download/${mods.lanterns!.files['1.1.0']}/lanterns_1.1.0.zip`);
+  assert.equal((await site.browser().go(`/download/${r.fileid}/x.zip`)).status, 302); assert.equal((await (await site.app.request(`/api/mod/${mod.modid}`)).json() as any).mod.urlalias, 'lanterns'); assert.equal((await site.app.request('/api/mod/1999999999')).status, 404);
+  await site.db.one('update projects set official_id = 77 where project_id = $1', [mods.lanterns!.project]); assert.equal((await (await site.app.request('/api/mod/77')).json() as any).mod.urlalias, 'lanterns', 'the number it has there');
+  for (const x of ['betterruins', '1', mods.lanterns!.project]) assert.equal((await site.app.request(`/api/mod/${x}`)).headers.get('location'), `https://mods.vintagestory.at/api/mod/${x}`);
 });

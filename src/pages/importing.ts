@@ -8,7 +8,7 @@ import { finishMod, officialUrl, readDeclaration, readDetails, readReason } from
 import { announceNow } from '../notify.ts';
 import { answersBefore, canRepeat, inOrder, keepMine, repeat, startSync, told, type Report } from '../resync.ts';
 import type { Db } from '../services.ts';
-import { saveDetails } from './editing.ts';
+import { saveDetails } from '../publish/actions.ts';
 import { categoryBox, declaration, finish, isConfirmed, mine, nameBox, needsKey, optionalBoxes, programsBox, sourceBox, visibilityBox, type Answers } from './forms.ts';
 import { accountNav, page, viewOf } from './layout.ts';
 import { ago, attr, day, html, many, modUrl, num, outLink as out, section, things, titled, type Html } from './parts.ts';

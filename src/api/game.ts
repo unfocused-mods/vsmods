@@ -3,6 +3,7 @@
 import { SEXUAL_MASK } from '../catalogue/ai.ts';
 import { Hono } from 'hono';
 import { type App, masked } from '../http.ts';
+import { descriptionHtml, safeMarkdown } from '../lib/markdown.ts';
 import { compareVersions, isFinished, parseVersion, type VersionKey } from '../lib/version.ts';
 import { MOD_ID } from '../publish/scan.ts';
 import type { Services } from '../services.ts';
@@ -94,11 +95,13 @@ game.get('/api/gameversions', async (c) => {
 });
 
 const SORTS: Record<string, string> = { downloads: 'p.downloads', follows: 'p.follows', comments: 'p.comment_count', trendingpoints: 'p.trend', created: 'p.published_at', lastreleased: 'p.updated_at', 'asset.created': 'p.published_at' };
-const MOD = `p.project_id as modid, p.project_id as assetid, p.downloads, p.follows, round(p.trend)::int as trendingpoints, p.comment_count as comments, p.name, p.summary,
+// The Mod DB has numbers for mods, files and releases too. Ours begin at a thousand million, which still fits what the game reads, so that neither is ever taken for the other.
+const FIRST = 1_000_000_000, TIME = "at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS')";
+const MOD = `${FIRST} + p.project_id as modid, ${FIRST} + p.project_id as assetid, p.downloads, p.follows, round(p.trend)::int as trendingpoints, p.comment_count as comments, p.name, p.summary,
   array(select coalesce(m.spelled, m.identifier) from mod_ids m where m.project_id = p.project_id order by 1) as modidstrs, u.display_name as author, p.slug::text as urlalias,
   coalesce(p.side::text, 'both') as side, case when p.kind in ('mod', 'modpack') then 'mod' else p.kind::text end as type, p.tags,
-  (select '/images/' || i.object_key from project_images i where i.project_id = p.project_id and i.role = 'card') as logo,
-  to_char(p.updated_at at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS') as lastreleased`;
+  (select i.object_key from project_images i where i.project_id = p.project_id and i.role = 'card') as logo, to_char(p.updated_at ${TIME} as lastreleased`;
+const picture = (s: Services, key: string): string => (/^https:/.test(key) ? key : `${s.config.origin}/images/${key}`);
 
 game.get('/api/mods', async (c) => {
   const s = c.get('s'), text = (c.req.query('text') ?? '').trim().slice(0, 100), limit = Math.min(Math.max(Number(c.req.query('limit')) || 100, 1), 500);
@@ -111,24 +114,31 @@ game.get('/api/mods', async (c) => {
       and ($3::text is null or p.game_lines @> array[$3::text])
     order by ${by} desc nulls last, p.project_id limit $4`, [text, tags, line, limit]);
   c.header('cache-control', 'public, max-age=60');
-  return c.json({ statuscode: 200, mods });
+  return c.json({ statuscode: 200, mods: mods.map((m) => ({ ...m, logo: m.logo && picture(s, m.logo) })) });
 });
 
-// By mod id or by number. A mod that is not here is the official site's to answer.
+// By mod id, or by number: one of ours, or the one that a mod has on the Mod DB. A mod that is not here is the Mod DB's to answer.
 game.get('/api/mod/:id', async (c) => {
-  const s = c.get('s'), id = c.req.param('id');
-  const p = await s.db.one(`select ${MOD}, p.body as text from projects p join users u on u.user_id = p.owner_id
-    where p.status in ('published', 'unlisted', 'archived') and (p.slug = $1 or p.project_id::text = $1 or exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = lower($1))) order by p.project_id::text = $1 desc, exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = lower($1)) desc limit 1`, [id]);
+  const s = c.get('s'), id = c.req.param('id'), n = /^\d{1,10}$/.test(id) ? Number(id) : 0;
+  const p = await s.db.one(`select ${MOD}, p.project_id, p.body, p.body_format, coalesce(p.website_url, '') as homepageurl, coalesce(p.source_url, '') as sourcecodeurl, coalesce(p.video_url, '') as trailervideourl, coalesce(p.issues_url, '') as issuetrackerurl, coalesce(p.wiki_url, '') as wikiurl,
+      to_char(p.published_at ${TIME} as created, to_char(p.updated_at ${TIME} as lastmodified
+    from projects p join users u on u.user_id = p.owner_id where p.status in ('published', 'unlisted', 'archived') and (p.slug = $1 or p.project_id = $2::bigint - ${FIRST} or p.official_id = $2::bigint or exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = lower($1)))
+    order by exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = lower($1)) desc, p.slug = $1 desc limit 1`, [id, n]);
+  if (!p && n >= FIRST) return c.json({ statuscode: 404 }, 404);
   if (!p) return c.redirect(`${s.config.official}/api/mod/${encodeURIComponent(id)}`);
-  const releases = await s.db.all(`select r.release_id as releaseid, '/download/' || f.file_id || '/' || f.file_name as mainfile, f.file_name as filename, f.file_id as fileid, r.downloads, (select coalesce(m.spelled, m.identifier) from mod_ids m where m.identifier = r.identifier) as modidstr,
-      r.version as modversion, to_char(r.public_at at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS') as created, r.changelog_md as changelog, array(select g.game_version from release_game_versions g where g.release_id = r.release_id order by 1) as tags
-    from releases r join release_files f using (release_id) where r.project_id = $1 and r.state = 'public' order by r.version_key desc`, [p.modid]);
-  return c.json({ statuscode: 200, mod: { ...p, releases } });
+  const [releases, images] = await Promise.all([s.db.all(`select ${FIRST} + r.release_id as releaseid, f.file_id, f.file_name as filename, ${FIRST} + f.file_id as fileid, r.downloads, (select coalesce(m.spelled, m.identifier) from mod_ids m where m.identifier = r.identifier) as modidstr,
+      r.version as modversion, to_char(r.public_at ${TIME} as created, r.changelog_md, array(select g.game_version from release_game_versions g join game_versions v on v.version = g.game_version where g.release_id = r.release_id order by v.version_key) as tags
+    from releases r join release_files f using (release_id) where r.project_id = $1 and r.state = 'public' order by r.version_key desc`, [p.project_id]), s.db.all("select image_id, object_key, role, hidden from project_images where project_id = $1 and role <> 'icon' order by role = 'card' desc, position, image_id", [p.project_id])]);
+  const { project_id: _, body, body_format, logo, ...mod } = p, card = logo && picture(s, logo), at = (key: string) => key.split('/').at(-1)!;
+  return c.json({ statuscode: 200, mod: {
+    ...mod, text: descriptionHtml(body, body_format), logofilename: card, logofile: card, logofiledb: card, releases: releases.map(({ file_id, changelog_md, ...r }) => ({ ...r, mainfile: `${s.config.origin}/download/${file_id}/${encodeURIComponent(r.filename)}`, changelog: safeMarkdown(changelog_md) })),
+    screenshots: images.filter((i) => !i.hidden).map((i) => ({ fileid: FIRST + Number(i.image_id), mainfile: picture(s, i.object_key), filename: at(i.object_key), thumbnailfilename: picture(s, i.object_key), created: mod.created })),
+  } });
 });
 
 // Counts the download, then sends the reader to the file itself, whose address never changes and can be cached for ever.
 game.get('/download/:file/:name?', async (c) => {
-  const s = c.get('s'), id = Number(c.req.param('file'));
+  const s = c.get('s'), n = Number(c.req.param('file')), id = n > FIRST ? n - FIRST : n;
   const f = Number.isSafeInteger(id) ? await s.db.one(`select f.object_key, f.file_name, r.release_id, r.state::text, p.status::text, p.project_id from release_files f join releases r using (release_id) join projects p using (project_id) where f.file_id = $1`, [id]) : undefined;
   const team = f && (f.status === 'private' || f.status === 'draft') && c.get('me') && await s.db.one(`select 1 from projects p where p.project_id = $1 and (p.owner_id = $2 or exists (select 1 from project_members m where m.project_id = $1 and m.user_id = $2 and m.accepted_at is not null))`, [f.project_id, c.get('me')!.user_id]);
   if (!f || !(['public', 'retracted'].includes(f.state) || (f.state === 'held' && team)) || !(['published', 'unlisted', 'archived'].includes(f.status) || team)) return c.text('File not found.', 404);

@@ -1,5 +1,6 @@
-// What the public API and the MCP server hand out: one shape for both. No reader's preferences apply, only the two defaults: obsolete mods and
-// sexual content are left out unless they are asked for.
+// What the API and the MCP server hand out: one shape for both. No reader's preferences apply, only the two defaults: obsolete mods and
+// sexual content are left out unless they are asked for. Somebody's token shows them their own mods too, whatever their state.
+import { readerOf } from '../auth/access.ts';
 import { CODE_RULES, CODE, disclosedAs, PLACE_RULES, PROGRAMS, SEXUAL_RULES, SOURCES } from '../catalogue/ai.ts';
 import { categories, gameLines } from '../catalogue/categories.ts';
 import { list, type Card } from '../catalogue/list.ts';
@@ -9,6 +10,7 @@ import { Refused } from '../http.ts';
 import { hex, toBase64url } from '../lib/bytes.ts';
 import { DEFAULTS } from '../prefs.ts';
 import type { Services } from '../services.ts';
+import type { Asking } from './shape.ts';
 
 export const MAX_PAGE = 100;
 const KNOWN = new Set<string>(['limit', 'page', 'noai', ...MANY, ...ONE, ...TICK_KEYS].filter((k) => k !== 'all' && k !== 'hidden'));
@@ -29,14 +31,14 @@ export function whole(p: URLSearchParams, k: string, otherwise: number, max: num
   return Number(v);
 }
 
-const at = (d: Date | null) => (d ? new Date(d).toISOString() : null);
-const absolute = (s: Services, path: string) => (/^https:/.test(path) ? path : s.config.origin + path);
+export const at = (d: Date | null) => (d ? new Date(d).toISOString() : null);
+export const absolute = (s: Services, path: string) => (/^https:/.test(path) ? path : s.config.origin + path);
 const ai = (labels: bigint) => ({
   code: CODE[1 + CODE_RULES.findIndex((r) => labels & r.bit)]![0],
   generated: PLACE_RULES.filter((r) => r.method === 'generated' && labels & r.bit).map((r) => r.place),
   llm_tools: PLACE_RULES.filter((r) => r.method === 'llm_tools' && labels & r.bit).map((r) => r.place),
 });
-const summary = (s: Services, m: Card | Project) => ({
+export const summary = (s: Services, m: Card | Project) => ({
   slug: m.slug, name: m.name, summary: m.summary, url: `${s.config.origin}/mods/${m.slug}`, mod_ids: m.ids, author: { username: m.handle, name: m.author },
   category: m.category_id, kind: m.kind, side: m.side, tags: m.tags, game_versions: m.lines, downloads: m.downloads, followers: m.follows, comments: m.comments,
   published_at: at(m.published_at), updated_at: at(m.updated_at), obsolete: m.obsolete, thumbnail: m.image && absolute(s, /^https:/.test(m.image) ? m.image : `/images/${m.image}`),
@@ -49,14 +51,16 @@ export async function searchMods(s: Services, p: URLSearchParams) {
   return { total, page, limit, mods: cards.map((m) => summary(s, m)) };
 }
 
-async function find(s: Services, id: string): Promise<Project> {
-  let slug = id.toLowerCase();
-  for (let i = 0; i < 3; i++) {
-    const p = await findProject(s.db, slug, null);
+/** What the site calls "published" is Public on its pages. */
+export const visibilityOf = (status: string): string => (status === 'published' ? 'public' : status);
+/** By its mod ID, its address, or one it had before. The ID comes first: it belongs to one mod, and anybody can give theirs a name that looks like it. */
+export async function findMod({ s, me }: Asking, id: string): Promise<Project> {
+  const k = id.toLowerCase(), known = (await s.db.one('select p.slug::text as slug from mod_ids m join projects p using (project_id) where m.identifier = $1', [k]))?.slug as string | undefined;
+  for (let slug of new Set([known ?? k, k])) for (let i = 0; i < 3; i++) {
+    let p = await findProject(s.db, slug, readerOf(me));
+    if (p && !('moved' in p) && p.role && !readerOf(me, p.id)) p = await findProject(s.db, slug, null);  // a token for another of their mods
     if (p && !('moved' in p)) return p;
-    const next = p?.moved ?? (await s.db.one('select p.slug::text as slug from mod_ids m join projects p using (project_id) where m.identifier = lower($1)', [slug]))?.slug as string | undefined;
-    if (!next || next === slug) break;
-    slug = next;
+    if (!p?.moved || p.moved === slug) break; slug = p.moved;
   }
   throw new Refused('Mod not found', 404);
 }
@@ -66,21 +70,33 @@ async function needs(s: Services, ids: number[]): Promise<Needs> {
   for (const r of rows) out.set(Number(r.release_id), [...out.get(Number(r.release_id)) ?? [], { mod_id: r.identifier, min_version: r.min_version }]);
   return out;
 }
-const version = (s: Services, r: Release, n: Needs) => ({
-  version: r.version, mod_id: r.identifier, state: r.state, reason: r.retraction || null, game_versions: r.games, published_at: at(r.public_at), downloads: r.downloads, downloads_from_mod_db: r.moddb_downloads, changelog: r.changelog_md, dependencies: n.get(Number(r.release_id)) ?? [], executable_files: r.programs.length ? { files: r.programs, reason: r.program_reason } : null,
+export const versionOut = (s: Services, r: Release, n: Needs, team = false) => ({
+  version: r.version, mod_id: r.identifier, state: r.state, reason: r.retraction || null, game_versions: r.games, published_at: at(r.public_at), downloads: r.downloads, downloads_from_mod_db: r.moddb_downloads, changelog: r.changelog_md, dependencies: n.get(Number(r.release_id)) ?? [], sexual_content: r.sexual_content ?? [],
+  built_on_github: r.built && (r.built.public || team) ? { repository: r.built.repository, commit: r.built.commit, workflow: r.built.workflow, run: r.built.run || null } : null, executable_files: r.programs.length ? { files: r.programs, reason: r.program_reason } : null,
   file: r.file_id && r.state !== 'blocked' ? { name: r.file_name, size: r.size_bytes, url: `${s.config.origin}/download/${r.file_id}/${encodeURIComponent(r.file_name!)}`, sha256: r.sha256 && hex(r.sha256), signature: r.signature && toBase64url(r.signature) } : null,
 });
 
-export async function getMod(s: Services, id: string, game = '') {
-  const p = await find(s, id), { release } = pickRelease(await releasesOf(s.db, p.id), game), d = release && await disclosureOf(s.db, release.release_id);
+export async function getMod(a: Asking, id: string, game = '') {
+  const { s } = a, p = await findMod(a, id), { release } = pickRelease(await releasesOf(s.db, p.id, !!p.role), game), [d, images] = await Promise.all([release ? disclosureOf(s.db, release.release_id) : null, s.db.all("select image_id, object_key, role, hidden, width, height, caption from project_images where project_id = $1 and role <> 'icon' order by role = 'card' desc, position, image_id", [p.id])]);
   return {
-    ...summary(s, p), team: p.team.map((m) => ({ username: m.handle, name: m.author, role: m.role })), downloads_from_mod_db: p.moddb_downloads, description: p.body, description_format: p.body_format, licence: p.licence_spdx, source: { access: p.source_access as (typeof SOURCES)[number][0] | null, url: p.source_url },
-    links: { issues: p.issues_url, wiki: p.wiki_url, website: p.website_url, donate: p.donate_url, video: p.video_url }, latest: release ? version(s, release, await needs(s, [release.release_id])) : null, disclosure: d ? disclosedAs(d) : null, text: p.body_text,
+    ...summary(s, p), visibility: visibilityOf(p.status), your_role: p.role, comments_open: p.comments_open, obsolete_reason: p.obsolete_note || null, team: p.team.map((m) => ({ username: m.handle, name: m.author, role: m.role })), downloads_from_mod_db: p.moddb_downloads, description: p.body, description_format: p.body_format, licence: p.licence_spdx, source: { access: p.source_access as (typeof SOURCES)[number][0] | null, url: p.source_url },
+    links: { issues: p.issues_url, wiki: p.wiki_url, website: p.website_url, donate: p.donate_url, video: p.video_url }, images: images.map((i) => ({ id: Number(i.image_id), url: absolute(s, /^https:/.test(i.object_key) ? i.object_key : `/images/${i.object_key}`), width: i.width, height: i.height, caption: i.caption || null, thumbnail: i.role === 'card', in_slideshow: !i.hidden })),
+    latest: release ? versionOut(s, release, await needs(s, [release.release_id]), !!p.role) : null, disclosure: d ? disclosedAs(d) : null, text: p.body_text,
   };
 }
-export async function getVersions(s: Services, id: string) {
-  const p = await find(s, id), all = await releasesOf(s.db, p.id), n = await needs(s, all.map((r) => r.release_id));
-  return { slug: p.slug, versions: all.map((r) => version(s, r, n)) };
+export async function getVersions(a: Asking, id: string) {
+  const { s } = a, p = await findMod(a, id), all = await releasesOf(s.db, p.id, !!p.role), n = await needs(s, all.map((r) => r.release_id));
+  return { slug: p.slug, versions: all.map((r) => versionOut(s, r, n, !!p.role)) };
+}
+/** One version, as it is written in the list of them. */
+export async function findVersion(a: Asking, id: string, version: string, modId = ''): Promise<{ p: Project; r: Release }> {
+  const p = await findMod(a, id), l = (await releasesOf(a.s.db, p.id, !!p.role)).filter((r) => r.version === version && (!modId || r.identifier?.toLowerCase() === modId.toLowerCase())); if (!l.length) throw new Refused('Version not found', 404);
+  if (l.length > 1) throw new Refused(`Several files have the version ${version}. Say which with mod_id: ${l.map((r) => r.identifier).join(', ')}`, 409); return { p, r: l[0]! };
+}
+export async function getVersion(a: Asking, id: string, version: string, modId = '') { const { p, r } = await findVersion(a, id, version, modId); return versionNow(a, p, r.release_id); }
+/** As it is after a change. */
+export async function versionNow(a: Asking, p: Project, release: number) {
+  const r = (await releasesOf(a.s.db, p.id, true)).find((x) => Number(x.release_id) === Number(release))!, d = await disclosureOf(a.s.db, r.release_id); return { slug: p.slug, ...versionOut(a.s, r, await needs(a.s, [r.release_id]), !!p.role), disclosure: d ? disclosedAs(d) : null };
 }
 export async function vocabulary(s: Services) {
   const [cats, tags, lines, games] = await Promise.all([categories(s), s.db.all<{ name: string }>('select name from tags order by lower(name)'), gameLines(s), s.db.all<{ version: string; line: string }>('select version, line from game_versions order by version_key desc')]);
