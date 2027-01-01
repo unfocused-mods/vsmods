@@ -36,7 +36,7 @@ async function go(url, { push = false } = {}) {
   asking?.abort(); const mine = asking = new AbortController(), y = scrollY, sideY = $('side').scrollTop, id = document.activeElement?.id, tag = $('f-tag')?.value, open = [...document.querySelectorAll('#side details[id][open]')].map((x) => x.id);
   let text; try { const r = await fetch(url, { signal: mine.signal, headers: { accept: 'text/html' } }); if (!r.ok) throw new Error(); text = await r.text(); } catch (e) { if (e.name !== 'AbortError') location.href = url; return; }
   const next = new DOMParser().parseFromString(text, 'text/html'); if (mine.signal.aborted) return;
-  history[push ? 'pushState' : 'replaceState'](null, '', url); document.title = next.title;
+  history[push ? 'pushState' : 'replaceState'](null, '', url); before = location.pathname + location.search; document.title = next.title;
   for (const k of ['main', 'side']) $(k).replaceChildren(...next.getElementById(k).childNodes); $('main').className = next.getElementById('main').className;
   for (const f of ['set-line', 'set-view']) $(f).elements.next.value = location.pathname + location.search;
   for (const k of open) if ($(k)) $(k).open = true; syncTicks(); showPanel(panel); $('side').scrollTop = sideY; if (tag && $('f-tag')) { $('f-tag').value = tag; findTag(tag); } if (id && $(id) && document.activeElement !== $(id)) $(id).focus({ preventScroll: true });
@@ -128,7 +128,7 @@ document.addEventListener('change', (e) => {
   if (t.dataset.column) for (const x of columnOf(t)) x.checked = t.checked;
   if (t.dataset.any) for (const x of form.querySelectorAll(`[name="${t.dataset.any}"]:checked`)) x.checked = false;
   if (form?.querySelector('[data-ticks]')) syncTicks();
-  if (t.name === 'kind' && t.closest('.write')) t.closest('.write').querySelector('.bug').hidden = t.value !== 'bug';
+  if (t.name === 'kind' && t.closest('.write')) t.closest('.write').querySelector('.bug').hidden = !t.checked;
   if (t.dataset.all) for (const x of form.querySelectorAll(`.three input[value="${t.value}"]:not([data-all])`)) if (x.name.endsWith(`-${t.dataset.all}`)) x.checked = true;
   if (t.closest('.lim') && !t.checked) t.closest('.lim').remove();
   if (form?.dataset.autosave !== undefined || t.dataset?.autosave !== undefined) { const f = form ?? t; threes(f); autosave(f); }
@@ -147,7 +147,19 @@ document.addEventListener('keydown', (e) => {
 });
 // A picture that is gone becomes a drawing.
 document.addEventListener('error', (e) => { const t = e.target; if (t.localName !== 'img' || t.dataset.art === undefined) return; const d = t.dataset.art; delete t.dataset.art; if (d) { t.parentElement.classList.add('art'); t.src = `/art/${d}.png`; } else t.remove(); }, true);
-addEventListener('popstate', () => location.reload());
+// Going back to something that this page can show by itself (mod.js) needs nothing. Anything else is loaded again.
+let before = location.pathname + location.search;
+addEventListener('popstate', () => { const now = location.pathname + location.search; if (now === before && !$('tabs')) return; before = now; if (document.dispatchEvent(new CustomEvent('went-back', { cancelable: true }))) location.reload(); });
+
+// ---- a page is fetched when its link is pointed at or touched, so most of it is here when the link is pressed. http.ts says how long it may be used.
+const early = new Map(), NOT_EARLY = /^\/(account|sign-|confirm|download|files|images|api|art|s\/|fonts)|\/download$/; let soon;
+function fetchEarly(a) {
+  if (!a || a.origin !== location.origin || a.target || navigator.connection?.saveData || a.hash && a.pathname === location.pathname || NOT_EARLY.test(a.pathname) || a.pathname + a.search === location.pathname + location.search || ['tab', 'part', 'permalink'].some((x) => x in a.dataset) || /[?&]show=1/.test(a.search)) return;
+  const url = a.pathname + a.search; if (Date.now() - (early.get(url) ?? 0) < 8000) return; early.set(url, Date.now()); fetch(url, { headers: { 'x-early': '1', accept: 'text/html' } }).then((r) => r.arrayBuffer()).catch(() => {});
+}
+const linkAt = (e) => e.target.closest?.('a[href]');
+document.addEventListener('pointerover', (e) => { clearTimeout(soon); const a = e.pointerType === 'mouse' && linkAt(e); if (a) soon = setTimeout(fetchEarly, 65, a); });
+document.addEventListener('pointerdown', (e) => { if (e.button === 0) fetchEarly(linkAt(e)); }, { passive: true });
 wide.addEventListener('change', () => { body.classList.remove('drawer'); sideState(); fit(); });
 
 sideState(); syncTicks(); showPanel('browse');

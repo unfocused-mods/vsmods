@@ -22,14 +22,10 @@ export interface Prefs {
 export const DEFAULTS: Prefs = { hide: SEXUAL_MASK, warn: 0n, line: '', hideObsolete: true, view: 'list', layout: 'original', theme: 'system', tags: [], authors: [], commenters: [] };
 const ALL_BITS = (1n << 63n) - 1n;
 
-export async function readPrefs(s: Services, me: Me | null, cookie: string | undefined): Promise<Prefs> {
-  if (!me) return fromCookie(cookie);
-  const r = await s.db.one(`select p.*, coalesce((select array_agg(t.name) from user_blocks b join tags t on t.tag_id = b.ref_id where b.user_id = $1 and b.kind = 'tag'), '{}') as tags,
-      coalesce((select array_agg(ref_id) from user_blocks where user_id = $1 and kind = 'author'), '{}') as authors, coalesce((select array_agg(ref_id) from user_blocks where user_id = $1 and kind = 'commenter'), '{}') as commenters
-    from (select 1) x left join user_preferences p on p.user_id = $1`, [me.user_id]);
-  if (!r) return DEFAULTS;
-  const lists = { tags: r.tags, authors: r.authors.map(Number), commenters: r.commenters.map(Number) };
-  return r.user_id === null ? { ...DEFAULTS, ...lists } : { hide: BigInt(r.hide_mask), warn: BigInt(r.warn_mask), line: r.game_line, hideObsolete: r.hide_obsolete, view: r.list_view, layout: r.body_layout, theme: r.theme, ...lists };
+/** From a row of user_preferences, which has nothing in it for somebody who has chosen nothing, and the lists from user_blocks. */
+export function prefsFrom(r: Record<string, any>): Prefs {
+  const lists = { tags: r.tags as string[], authors: r.authors.map(Number), commenters: r.commenters.map(Number) };
+  return r.chosen ? { hide: BigInt(r.hide_mask), warn: BigInt(r.warn_mask), line: r.game_line, hideObsolete: r.hide_obsolete, view: r.list_view, layout: r.body_layout, theme: r.theme, ...lists } : { ...DEFAULTS, ...lists };
 }
 
 export async function savePrefs(s: Services, me: Me, p: Prefs): Promise<void> {
@@ -46,7 +42,7 @@ export async function savePrefs(s: Services, me: Me, p: Prefs): Promise<void> {
 
 export const toCookie = (p: Prefs): string => JSON.stringify({ h: String(p.hide), w: String(p.warn), l: p.line, o: p.hideObsolete ? 1 : 0, v: p.view, b: p.layout, d: p.theme, t: p.tags.slice(0, 40), a: p.authors.slice(0, 80), c: p.commenters.slice(0, 80) });
 
-function fromCookie(text: string | undefined): Prefs {
+export function prefsFromCookie(text: string | undefined): Prefs {
   if (!text) return DEFAULTS;
   try {
     const j = JSON.parse(text), mask = (v: unknown) => (typeof v === 'string' && /^\d{1,19}$/.test(v) ? BigInt(v) & ALL_BITS : 0n), ids = (v: unknown) => (Array.isArray(v) ? v.filter((x) => Number.isSafeInteger(x)).slice(0, 80) : []);

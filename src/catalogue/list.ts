@@ -1,20 +1,21 @@
 // Lists of mods. One place builds the conditions, so that a count, a page of results and a saved search always agree.
 import type { Prefs } from '../prefs.ts';
-import type { Db } from '../services.ts';
+import { kept } from '../lib/kept.ts';
+import type { Db, Services } from '../services.ts';
 import { ALL_RIGHTS, SEXUAL_MASK } from './ai.ts';
-import { every, linesOf, TICK_KEYS, TICKS, words, type Query } from './query.ts';
+import { emptyQuery, every, linesOf, TICK_KEYS, TICKS, words, type Query } from './query.ts';
 
 export interface Card {
   id: number; slug: string; name: string; summary: string; handle: string; author: string; avatar: string; owner_id: number; category_id: string; kind: string; tags: string[];
-  downloads: number; follows: number; comments: number; updated_at: Date; published_at: Date; side: string | null; lines: string[]; labels: bigint; obsolete: boolean; obsolete_note: string; image: string | null; ids: string[];
+  downloads: number; follows: number; comments: number; updated_at: Date; published_at: Date; side: string | null; lines: string[]; labels: bigint; obsolete: boolean; obsolete_note: string; image: string | null; /** A smaller copy of it, when there is one. */ small: string | null; ids: string[];
 }
 const COLUMNS = `p.project_id as id, p.slug::text, p.name, p.summary, u.handle::text, u.display_name as author, u.avatar, p.owner_id, p.category_id, p.kind::text, p.tags, p.downloads, p.follows, p.comment_count as comments,
-  p.updated_at, p.published_at, p.side::text, p.game_lines as lines, p.labels, p.obsolete, p.obsolete_note, (select i.object_key from project_images i where i.project_id = p.project_id and i.role = 'card') as image,
+  p.updated_at, p.published_at, p.side::text, p.game_lines as lines, p.labels, p.obsolete, p.obsolete_note, (select i.object_key from project_images i where i.project_id = p.project_id and i.role = 'card') as image, (select i.small from project_images i where i.project_id = p.project_id and i.role = 'card') as small,
   array(select m.identifier from mod_ids m where m.project_id = p.project_id order by 1) as ids`;
 const FROM = 'from projects p join users u on u.user_id = p.owner_id';
 const asCard = (r: any): Card => ({ ...r, labels: BigInt(r.labels) });
 
-const RATE = '(p.follows + 1.0) / (p.downloads + 400)';
+const RATE = '(p.follows + 1.0) / (p.downloads - p.moddb_downloads + 400)';  // followers did not come along from the Mod DB, so its downloads do not count against them
 const ORDER: Record<string, string> = {
   downloads: 'p.downloads desc', trending: 'p.trend desc, p.updated_at desc', followers: 'p.follows desc', rate: `${RATE} desc`, new: 'p.published_at desc', updated: 'p.updated_at desc', comments: 'p.comment_count desc', name: 'lower(p.name)',
 };
@@ -78,15 +79,25 @@ export function conditions(q: Query, prefs: Prefs): { where: Where; text: string
   return { where: w, text: t.plain.join(' ').slice(0, 120) };
 }
 
+/** The conditions with the words that are searched for. */
+export function whereOf(q: Query, prefs: Prefs): { where: Where; text: string; key: string } {
+  const { where, text } = conditions(q, prefs), key = squash(text), field = q.in; if (!text) return { where, text, key };
+  where.add(field === 'author' ? `(u.display_name ilike ${where.arg(like(text))} or u.handle::text ilike ${where.arg(like(text))})`
+    : field === 'name' ? `p.name_key like ${where.arg(like(key))}` : field === 'summary' ? `p.summary ilike ${where.arg(like(text))}`
+      : `(p.search @@ websearch_to_tsquery('english', ${where.arg(text)}) or p.search @@ websearch_to_tsquery('simple', ${where.arg(text)})${key ? ` or p.name_key like ${where.arg(like(key))}` : ''} or exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = ${where.arg(text.toLowerCase())}))`);
+  return { where, text, key };
+}
+
 export interface Listing { total: number; cards: Card[]; loose: boolean; where: Where }
 
-export async function list(db: Db, q: Query, prefs: Prefs, { limit = 60, offset = 0, sort = q.sort } = {}): Promise<Listing> {
-  const { where, text } = conditions(q, prefs), key = squash(text), field = q.in;
+export async function list(db: Db, q: Query, prefs: Prefs, { limit = 60, offset = 0, sort = q.sort, total: counted = true } = {}): Promise<Listing> {
+  const { where, text, key } = whereOf(q, prefs), field = q.in;
   // Postgres wants every argument it is given to be used, so those for the order are added after the conditions and not kept with them.
   const page = async (where: Where, order: string, more: unknown[] = []) => {
     const n = where.args.length, by = `${order.replace(/\?(\d)/g, (_, i: string) => `$${n + Number(i)}::text`)}, p.project_id desc`;
     // Which ones first, and only then what a card shows of them: pictures and ids of ten thousand mods are not needed to list sixty.
-    const rows = await db.all(`select ${COLUMNS}, h.total from (select p.project_id as hit, count(*) over() as total, row_number() over (order by ${by}) as place ${FROM} where ${where} order by place limit ${Number(limit)} offset ${Number(offset)}) h
+    // Counting them all takes longer than finding the first few, so that is left out where nobody is told the number.
+    const rows = await db.all(`select ${COLUMNS}, h.total from (${counted ? '' : `select hit, 0 as total, row_number() over () as place from (select p.project_id as hit ${FROM} where ${where} order by ${by} limit ${Number(limit)}) x`}${!counted ? '' : `select p.project_id as hit, count(*) over() as total, row_number() over (order by ${by}) as place ${FROM} where ${where} order by place limit ${Number(limit)} offset ${Number(offset)}`}) h
       join projects p on p.project_id = h.hit join users u on u.user_id = p.owner_id order by h.place`, [...where.args, ...more]);
     const total = rows.length ? Number(rows[0]!.total) : offset ? await countWhere(db, where) : 0;
     return { total, cards: rows.map(asCard), where };
@@ -94,9 +105,6 @@ export async function list(db: Db, q: Query, prefs: Prefs, { limit = 60, offset 
   if (!text) return { ...await page(where, ORDER[sort || 'downloads']!), loose: false };
 
   // Exact name, start of a name, inside a name, then the words anywhere. Popular ones first among equals.
-  where.add(field === 'author' ? `(u.display_name ilike ${where.arg(like(text))} or u.handle::text ilike ${where.arg(like(text))})`
-    : field === 'name' ? `p.name_key like ${where.arg(like(key))}` : field === 'summary' ? `p.summary ilike ${where.arg(like(text))}`
-      : `(p.search @@ websearch_to_tsquery('english', ${where.arg(text)}) or p.search @@ websearch_to_tsquery('simple', ${where.arg(text)})${key ? ` or p.name_key like ${where.arg(like(key))}` : ''} or exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = ${where.arg(text.toLowerCase())}))`);
   const exact = sort ? await page(where, ORDER[sort]!) : await page(where, `(case when p.name_key = ?1 then 90 when p.name_key like ?1 || '%' then 40 when p.name_key like '%' || ?1 || '%' then 25 else 0 end
     + ts_rank(p.search, websearch_to_tsquery('english', ?2)) * 20 + ln(p.downloads + 10)) desc`, [key, text]);
   if (exact.total || field || key.length < 3) return { ...exact, loose: false };
@@ -111,13 +119,26 @@ const countWhere = async (db: Db, where: Where): Promise<number> => Number((awai
 export const count = async (db: Db, q: Query, prefs: Prefs): Promise<number> => (await list(db, q, prefs, { limit: 1 })).total;
 
 /** How many of these have each tag, side and category. */
-export async function tallies(db: Db, where: Where): Promise<{ tags: [string, number][]; sides: Map<string, number>; categories: Map<string, number> }> {
+export const tallies = (s: Services, where: Where): Promise<Tallies> => kept(s, `tallies:${where}:${JSON.stringify(where.args)}`, 60, () => tally(s.db, where));
+export interface Tallies { tags: [string, number][]; sides: Map<string, number>; categories: Map<string, number> }
+async function tally(db: Db, where: Where): Promise<Tallies> {
   const rows = await db.all<{ kind: string; k: string; n: number }>(`with x as materialized (select p.tags, p.side, p.category_id ${FROM} where ${where})
     (select 'tag' as kind, t as k, count(*)::int as n from x, unnest(x.tags) t group by t order by n desc, t limit 200)
     union all select 'side', side::text, count(*)::int from x where side is not null group by side
     union all select 'cat', category_id, count(*)::int from x group by category_id`, where.args);
   const of = (kind: string) => rows.filter((r) => r.kind === kind).map((r): [string, number] => [r.k, Number(r.n)]);
   return { tags: of('tag'), sides: new Map(of('side')), categories: new Map(of('cat')) };
+}
+
+/** What is listed below a mod, by its address: what needs it, what else its author made, and what is like it. */
+export async function beside(db: Db, slug: string, prefs: Prefs): Promise<{ needed: Card[]; others: Card[]; similar: Card[] }> {
+  const { where } = conditions(emptyQuery(), prefs), it = where.arg(slug), hide = where.arg(String(prefs.hide));
+  const rows = await db.all(`with it as (select project_id, owner_id, category_id, tags from projects where slug = ${it}), chosen as (
+      (select 'needed' as why, p.project_id, p.downloads::float8 as score from projects p where p.status = 'published' and p.labels & ${hide}::bigint = 0 and p.current_release in (select d.release_id from it join mod_ids m on m.project_id = it.project_id join release_dependencies d on d.identifier = m.identifier) order by 3 desc limit 12)
+      union all (select 'others', p.project_id, p.downloads from it join projects p on p.owner_id = it.owner_id and p.project_id <> it.project_id where p.status = 'published' order by 3 desc limit 12)
+      union all (select 'similar', p.project_id, (select count(*) from unnest(p.tags) t where t = any (it.tags)) * 2 + log(p.downloads + 1) from it join projects p on p.category_id = it.category_id and p.owner_id <> it.owner_id join users u on u.user_id = p.owner_id where ${where} order by 3 desc limit 12))
+    select ${COLUMNS}, c.why ${FROM} join chosen c on c.project_id = p.project_id order by c.score desc`, where.args);
+  const of = (why: string) => rows.filter((r) => r.why === why).map(asCard); return { needed: of('needed'), others: of('others'), similar: of('similar') };
 }
 
 export async function cardsById(db: Db, ids: number[], order = 'p.updated_at desc'): Promise<Card[]> {

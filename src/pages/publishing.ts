@@ -26,7 +26,7 @@ publishing.get('/account/upload', async (c) => {
   const v = await viewOf(c), { db } = c.get('s');
   return page(c, { v, title: 'Upload mod', index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`${titled('Upload mod', html`<a class="btn" href="/account/import">Import from the Mod DB</a>`)}<form id="declare" method="post" data-kind="new">
 ${section('File', html`${fileBox}<div id="own" hidden></div>`, `${REQUIRED} ID, version, side and dependencies are read from modinfo.json.`)}
-<div id="rest">${programsBox()}${nameBox()}${await categoryBox(db)}${sourceBox()}${await gamesBox(db)}${declaration()}${visibilityBox()}
+<div id="rest">${programsBox()}${nameBox()}${categoryBox(v)}${sourceBox()}${await gamesBox(db)}${declaration()}${visibilityBox()}
 ${changelogBox()}${await optionalBoxes(db)}${finish('Publish')}</div></form>` });
 });
 publishing.post('/account/upload', async (c) => {
@@ -78,12 +78,13 @@ publishing.post('/account/mods/:slug/images/:id/card', async (c) => { const p = 
 publishing.post('/account/mods/:slug/images/:id/remove', async (c) => { const p = await mine(c); await c.get('s').db.tx(async (t) => { await t.one('delete from project_images where project_id = $1 and image_id = $2', [p.id, Number(c.req.param('id')) || 0]); await t.one("update project_images set role = 'card' where image_id = (select image_id from project_images where project_id = $1 order by position limit 1) and not exists (select 1 from project_images where project_id = $1 and role = 'card')", [p.id]); }); return c.redirect(`/account/mods/${p.slug}`, 303); });
 
 // ---- stored files. Their names are their checksums, so they never change and can be kept for ever.
-const keepForever = 'public, max-age=31536000, immutable';
+// Only for an hour near the readers, though: one that is removed has to be gone everywhere soon.
+const keepForever = { 'cache-control': 'public, max-age=31536000, immutable', 'cloudflare-cdn-cache-control': 'public, max-age=3600' };
 publishing.get('/images/:key{.+}', async (c) => {
   const key = c.req.param('key'), type = TYPES[key.split('.').pop() ?? ''], f = type && /^[a-z0-9/-]+\.[a-z]+$/.test(key) ? await c.get('s').files.open(`images/${key}`) : null; if (!f) return c.text('Image not found.', 404);
-  return new Response(f.body, { headers: { 'content-type': type!, 'content-length': String(f.size), 'cache-control': keepForever, 'content-security-policy': "default-src 'none'; sandbox" } });
+  return new Response(f.body, { headers: { 'content-type': type!, 'content-length': String(f.size), ...keepForever, 'content-security-policy': "default-src 'none'; sandbox" } });
 });
 publishing.get('/files/:sha/:name', async (c) => {
   const { sha, name } = c.req.param(), f = /^[\da-f]{64}$/.test(sha) && /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(name) ? await c.get('s').files.open(`files/${sha}/${name}`) : null; if (!f) return c.text('File not found.', 404);
-  return new Response(f.body, { headers: { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${name}"`, 'content-length': String(f.size), 'cache-control': keepForever, 'content-security-policy': "default-src 'none'; sandbox" } });
+  return new Response(f.body, { headers: { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${name}"`, 'content-length': String(f.size), ...keepForever, 'content-security-policy': "default-src 'none'; sandbox" } });
 });

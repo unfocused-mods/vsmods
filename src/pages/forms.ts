@@ -1,12 +1,11 @@
 // The parts of the forms for uploading, finishing and editing a mod. public/publish.js says what is still missing.
 import { CODE, LICENCES, METHODS, methodsFor, PROVIDERS, QUESTIONS, SEXUAL, SOURCES } from '../catalogue/ai.ts';
-import { categories } from '../catalogue/categories.ts';
 import type { Disclosure, Project } from '../catalogue/project.ts';
 import { isStrong } from '../auth/session.ts';
 import { PUBLISHING, Refused, type Ctx } from '../http.ts';
 import type { Db } from '../services.ts';
 import { projectAt } from './mod.ts';
-import { attr, chip, html, option, section, type Html, type Part } from './parts.ts';
+import { attr, chip, html, option, section, type Html, type Part, type View } from './parts.ts';
 
 export const REQUIRED = 'Required.';
 /** A mod that this person may change. */
@@ -35,8 +34,7 @@ export const programsBox = (files: string[] = [], reason = ''): Html => html`<di
 
 // ---- the mod
 export const nameBox = (p?: Partial<Project>): Html => section('Name and summary', html`<label class="line"><span>Name</span><input name="name" value="${p?.name ?? ''}" maxlength="80"></label><label class="line"><span>Summary</span><input name="summary" value="${p?.summary ?? ''}" maxlength="160"></label>`, REQUIRED);
-export async function categoryBox(db: Db, now = ''): Promise<Html> {
-  const cats = await categories(db);
+export function categoryBox({ cats }: View, now = ''): Html {
   return section('Category', html`<select name="category" aria-label="Category">${option('', 'Select', now)}${cats.sections.map(([t, l]) => html`<optgroup label="${t}">${l.filter((x) => x.id !== 'packs').map((x) => html`${option(x.id, x.title, now)}${cats.parts(x.id).map((s) => option(s.id, `\u2003${s.title}`, now))}`)}</optgroup>`)}</select>`, REQUIRED);
 }
 export const sourceBox = (p?: Partial<Project>): Html => html`${section('Source', html`<div class="chips" role="radiogroup" aria-label="Source">${SOURCES.map(([k, t]) => chip('source', k, t, p?.source_access === k, 'radio'))}</div><label class="line" id="repo" ${attr('hidden', p?.source_access !== 'public')}><span>Repository URL</span><input name="source_url" type="url" placeholder="https://" value="${p?.source_url ?? ''}" maxlength="500"></label>`, REQUIRED)}

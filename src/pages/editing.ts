@@ -3,12 +3,12 @@ import { Hono } from 'hono';
 import { removeMods } from '../auth/delete.ts';
 import { disclosureOf, releasesOf, type Project, type Release } from '../catalogue/project.ts';
 import { confirmed, limit, PUBLISHING, Refused, signedIn, type App, type Ctx } from '../http.ts';
-import { unfinishedOf } from '../moddb.ts';
+import { readAgain, unfinishedOf } from '../moddb.ts';
 import { columns, readDeclaration, readDetails, readReason, readVersions, redeclare, type Details } from '../publish/publish.ts';
 import type { Db } from '../services.ts';
 import { categoryBox, changelogBox, declaration, finish, gamesBox, isConfirmed, mine, nameBox, needsKey, optionalBoxes, programsBox, sourceBox, visibilityBox } from './forms.ts';
 import { accountNav, page, viewOf } from './layout.ts';
-import { attr, chip, day, html, imageUrl, many, section, things, titled, type Html } from './parts.ts';
+import { ago, attr, chip, day, html, imageUrl, many, section, things, titled, type Html } from './parts.ts';
 
 export const editing = new Hono<App>();
 const COMPILED = 'The download holds compiled code, so its source is Public or Closed.';
@@ -44,12 +44,13 @@ editing.get('/account/mods/:slug', async (c) => {
   return page(c, { v, title: `Edit ${p.name}`, index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`${titled(p.name, html`<a class="btn" href="/mods/${p.slug}">View</a><a class="btn go" href="${here}/release">New version</a>`)}${c.req.query('new') && html`<p class="intro"><span class="hl">Published.</span> Add images below.</p>`}
 ${left && html`<p class="intro"><span class="hl">${left.held ? `${many(left.held, 'imported version')} not finished.` : 'Versions are being copied.'}</span> <a href="${here}/${left.held ? 'finish' : 'import'}">${left.held ? 'Finish' : 'Details'}</a></p>`}
 ${section('Images', html`${pictures.length > 0 && html`<ul class="pictures">${pictures.map(picture)}</ul>`}<input type="file" id="image" accept="image/png,image/jpeg,image/webp,image/gif" multiple aria-label="Images" data-to="${here}/images"><div id="image-out" role="status"></div>`, 'PNG, JPEG, WebP or GIF, up to 5 MB. The first is the thumbnail.')}
-<form id="declare" method="post" action="${here}" data-kind="edit" ${attr('data-compiled', out.some((r) => r.state === 'public' && r.compiled_code !== false))}>${nameBox(p)}${await categoryBox(db, p.category_id)}${sourceBox(p)}
+<form id="declare" method="post" action="${here}" data-kind="edit" ${attr('data-compiled', out.some((r) => r.state === 'public' && r.compiled_code !== false))}>${nameBox(p)}${categoryBox(v, p.category_id)}${sourceBox(p)}
 ${now && html`${await answersOf(db, now)}${programsBox(now.programs, now.program_reason)}${out.length > 1 && section('Apply to', html`<div class="chips" role="radiogroup" aria-label="Apply to">${chip('apply', 'current', `Version ${now.version}`, true, 'radio')}${chip('apply', 'all', `All ${out.length} versions`, false, 'radio')}</div>`, `AI usage, sexual content and executable files. The mod has the labels of ${now.version}. Each version can be edited under Versions.`)}`}
 ${visibilityBox(p.status, true)}${await optionalBoxes(db, p)}
 ${section('Obsolete', html`<label class="tick"><input type="checkbox" name="obsolete" value="1" ${attr('checked', p.obsolete)}><span>Obsolete</span></label><label class="line"><span>Reason</span><input name="obsolete_note" maxlength="120" value="${p.obsolete_note}"></label>`)}
 ${section('Comments', html`<label class="tick"><input type="checkbox" name="comments_open" value="1" ${attr('checked', p.comments_open)}><span>Allow comments</span></label>`)}${finish('Save')}</form>
 ${section('Versions', html`${things(out.slice(0, 8).map(version))}${out.length > 8 && html`<details class="older"><summary>Older</summary>${things(out.slice(8).map(version))}</details>`}`, 'Changelog, game versions, AI usage and retraction.')}
+${p.role === 'owner' && p.official_page && section('Mod DB', html`<form method="post" action="${here}/moddb"><p>${p.moddb_read_at ? html`Comments and download counts imported ${ago(p.moddb_read_at).toLowerCase()}.` : 'Comments and download counts are not imported.'}</p><p><button class="btn">${p.moddb_read_at ? 'Import again' : 'Import'}</button></p></form>`, 'New comments are added. Comments removed there are removed here.')}
 ${p.role === 'owner' && section('Delete', html`<p><a class="btn" href="${here}/delete">Delete mod</a></p>`)}` });
 });
 editing.post('/account/mods/:slug', async (c) => {
@@ -64,6 +65,8 @@ editing.post('/account/mods/:slug', async (c) => {
   });
   return c.redirect(`/mods/${p.slug}`, 303);
 });
+
+editing.post('/account/mods/:slug/moddb', async (c) => { const me = signedIn(c), p = await mine(c, ['owner']); await limit(c, 'moddb', 60, 600); await readAgain(c.get('s'), me, p); return c.redirect(`/account/mods/${p.slug}/import?open=1`, 303); });
 
 // ---- one version
 async function versionAt(c: Ctx, p: Project): Promise<Release> {

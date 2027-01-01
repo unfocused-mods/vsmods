@@ -5,3 +5,6 @@ node_modules/
 .dev.vars
 # Drawings made from the game's models. Not ours to publish: tools/README.md
 public/art/
+# tools/shelf.ts
+public/s/
+public/shelf.json

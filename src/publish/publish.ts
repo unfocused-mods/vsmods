@@ -100,6 +100,8 @@ export async function readVersions(db: Db, f: FormData): Promise<string[]> {
 /** A mod on the official site: its number, and the number of its page. */
 export interface Official { id: number; page: number }
 export const officialUrl = (s: Services, page: number): string => `${s.config.official}/show/mod/${page}`;
+/** One comment there. */
+export const commentUrl = (s: Services, page: number, comment: number): string => `${officialUrl(s, page)}#cmt-${comment}`;
 export const columns = (d: Details) => [d.name, d.summary, d.body, d.format, plainText(descriptionHtml(d.body, d.format)).slice(0, 200_000), d.tags];
 /** A draft. Its first release puts it on the site. */
 export async function newProject(t: Db, me: Me, d: Details, side: string | null, slug: string, official: Official | null): Promise<number> {
@@ -108,6 +110,12 @@ export async function newProject(t: Db, me: Me, d: Details, side: string | null,
 }
 
 const IMAGES = 30;
+/** Lists show a smaller copy. Where it cannot be made, they show the picture itself, and it is tried again a week later. */
+export async function smaller(s: Services, image: number): Promise<void> {
+  if (!s.shrink) return; const p = await s.db.one('update project_images set small_tried_at = now() where image_id = $1 returning object_key', [image]), f = p && await s.files.open(`images/${p.object_key}`).catch(() => null); if (!f) return;
+  const made = await s.shrink(f.body); if (!made || made.length >= f.size) return;
+  const key = `small/${String(p.object_key).split('.')[0]}.webp`; await s.files.put(`images/${key}`, made, s.config.maxImage); await s.db.one('update project_images set small = $2 where image_id = $1', [image, key]);
+}
 export async function addPicture(s: Services, project: number, body: ReadableStream<Uint8Array>, size?: number, position?: number): Promise<string> {
   const n = await s.db.one('select count(*)::int as n from project_images where project_id = $1', [project]); if (n!.n >= IMAGES) throw new Refused(`${IMAGES} images at most.`);
   const part = `uploads/${crypto.randomUUID()}`; let got: { size: number; sha256: Uint8Array };
@@ -115,10 +123,11 @@ export async function addPicture(s: Services, project: number, body: ReadableStr
   try {
     const k = readPicture(await s.files.read(part, 0, Math.min(got.size, 256 * 1024))); if (!k) throw new Refused('That is not a PNG, JPEG, WebP or GIF of a usable size.');
     const key = `${hex(got.sha256)}.${k.type}`; await s.files.copy(part, `images/${key}`);
-    await s.db.tx(async (t) => {
+    const id = await s.db.tx(async (t) => {
       await t.one('select 1 from projects where project_id = $1 for update', [project]);  // so that two sent at once do not both become the thumbnail
-      await t.one("insert into project_images (project_id, object_key, role, position, width, height) select $1, $2, case when exists (select 1 from project_images where project_id = $1 and role = 'card') then 'gallery' else 'card' end, coalesce($5::int, max(position) + 1, 1), $3, $4 from project_images where project_id = $1", [project, key, k.width, k.height, position ?? null]);
+      return (await t.one("insert into project_images (project_id, object_key, role, position, width, height) select $1, $2, case when exists (select 1 from project_images where project_id = $1 and role = 'card') then 'gallery' else 'card' end, coalesce($5::int, max(position) + 1, 1), $3, $4 from project_images where project_id = $1 returning image_id", [project, key, k.width, k.height, position ?? null]))!.image_id as number;
     });
+    if (k.width > 640) await smaller(s, id).catch((e: unknown) => console.error('image', e));  // the hour's work tries again
     return key;
   } finally { await s.files.remove(part); }
 }

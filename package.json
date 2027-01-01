@@ -19,8 +19,8 @@
     "setup": "node tools/setup.ts",
     "sync": "node tools/sync-official.ts",
     "bundle": "wrangler deploy --dry-run --outdir .data/worker",
-    "deploy:test": "wrangler deploy --env test",
-    "deploy": "wrangler deploy --env=\"\"",
+    "deploy:test": "node tools/shelf.ts && wrangler deploy --env test",
+    "deploy": "node tools/shelf.ts && wrangler deploy --env=\"\"",
     "sample": "node tools/sample.ts"
   },
   "dependencies": {

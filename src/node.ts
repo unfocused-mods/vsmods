@@ -36,7 +36,7 @@ async function openDatabase(): Promise<{ db: Db; close(): Promise<void> }> {
 const { db, close } = await openDatabase(), counter = new Counter(db), art = path.join(PUBLIC, 'art');
 let copying = Promise.resolve();
 const s: Services = {
-  config: await readConfig(env), db, files: diskFiles(path.join(DATA, 'files')), cache: memoryCache(), fetch,
+  config: await readConfig(env), db, files: diskFiles(path.join(DATA, 'files')), cache: memoryCache(), near: memoryCache(300), shelf: '', fetch,
   mail: env.MAIL_KEY && env.MAIL_FROM ? resend(env.MAIL_KEY, env.MAIL_FROM) : { async send(to, subject, text) {
     if (env.DEV !== '1') throw new Error('MAIL_KEY and MAIL_FROM are not set. See README.md.');
     mkdirSync(path.join(DATA, 'mail'), { recursive: true }); writeFileSync(path.join(DATA, 'mail', `${Date.now()}.txt`), `To: ${to}\nSubject: ${subject}\n\n${text}\n`);

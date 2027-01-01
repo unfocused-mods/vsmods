@@ -1,4 +1,5 @@
-import type { Db } from '../services.ts';
+import { kept } from '../lib/kept.ts';
+import type { Services } from '../services.ts';
 
 export interface Category { id: string; parent: string | null; section: string; title: string; art: string }
 export class Categories {
@@ -16,13 +17,6 @@ export class Categories {
     return out;
   }
 }
-// They change only with a migration, so they are read once.
-const read = new WeakMap<Db, Promise<Categories>>();
-export function categories(db: Db): Promise<Categories> {
-  let p = read.get(db);
-  if (!p) read.set(db, p = db.all<Category>('select category_id as id, parent_id as parent, section, title, art from categories order by position').then((r) => new Categories(r)));
-  return p;
-}
-export async function gameLines(db: Db): Promise<string[]> {
-  return (await db.all<{ line: string }>("select line from game_versions group by line, version_key[1:2] having version_key[1:2] >= '{1,18}' order by version_key[1:2] desc")).map((r) => r.line);
-}
+// Both change a few times a year.
+export const categories = (s: Services): Promise<Categories> => kept(s, 'categories', 300, async () => new Categories(await s.db.all<Category>('select category_id as id, parent_id as parent, section, title, art from categories order by position')));
+export const gameLines = (s: Services): Promise<string[]> => kept(s, 'lines', 300, async () => (await s.db.all<{ line: string }>("select line from game_versions group by line, version_key[1:2] having version_key[1:2] >= '{1,18}' order by version_key[1:2] desc")).map((r) => r.line));

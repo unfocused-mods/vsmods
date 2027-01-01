@@ -1,5 +1,6 @@
 import { categories, gameLines } from '../catalogue/categories.ts';
-import type { Ctx } from '../http.ts';
+import { forEverybody, type Ctx } from '../http.ts';
+import { kept } from '../lib/kept.ts';
 import { GEAR, PERSON_ICON, TEST_WORD, UPLOAD, WORD } from './logo.ts';
 import { attr, face, html, num, option, raw, type Html, type Part, type View } from './parts.ts';
 
@@ -7,9 +8,9 @@ export const PLACES = [['/', 'Home'], ['/popular', 'Most downloaded'], ['/trendi
 export const ACCOUNT = [['/account', 'Profile'], ['/account/following', 'Following'], ['/account/searches', 'Saved searches'], ['/account/mods', 'My mods'], ['/account/import', 'Import'], ['/account/preferences', 'Preferences'], ['/account/security', 'Security'], ['/account/data', 'Your data']] as const;
 
 export async function viewOf(c: Ctx): Promise<View> {
-  const s = c.get('s'), me = c.get('me');
-  const [lines, follows] = await Promise.all([gameLines(s.db), me ? s.db.all('select project_id from follows where user_id = $1', [me.user_id]) : []]);
-  return { prefs: c.get('prefs'), lines, art: s.art, following: new Set(follows.map((r) => Number(r.project_id))), signedIn: !!me };
+  const s = c.get('s'), prefs = c.get('prefs'), by = [prefs.line, String(prefs.hide), prefs.hideObsolete];
+  const [lines, cats, counts] = await Promise.all([gameLines(s), categories(s), kept(s, `counts:${by}`, 60, async () => new Map((await s.db.all(`select category_id as k, count(*)::int as n from projects p where status = 'published' and ($1 = '' or game_lines @> array[$1::text]) and labels & $2::bigint = 0 and not ($3 and obsolete) group by 1`, by)).map((r) => [r.k as string, r.n as number])))]);
+  return { prefs, lines, cats, counts: cats.sum(counts), art: s.art, following: c.get('following'), signedIn: !!c.get('me') };
 }
 
 const REPOSITORY = 'https://github.com/unfocused-mods/vsmods';
@@ -21,13 +22,13 @@ const foot = (signedIn: boolean): Html => html`<nav aria-label="Footer">${([
   ['Policies', [['/policies/privacy', 'Privacy'], ['/policies/terms', 'Terms of use'], ['/policies/content', 'Content rules'], ['/policies/copyright', 'Copyright'], ['/policies/cookies', 'Cookies'], ['/policies/ai', 'AI usage'], ['/policies#contact', 'Contact']]],
 ] as [string, [string, string][]][]).map(([t, l]) => html`<div><h2>${t}</h2><ul>${l.map(([u, x]) => html`<li><a href="${u}">${x}</a></li>`)}</ul></div>`)}</nav>`;
 
-export interface Page { title?: string; cls?: string; main: Part; side?: Part; scripts?: string[]; q?: string; status?: 200 | 400 | 401 | 403 | 404 | 409 | 413 | 429 | 500; v?: View; index?: boolean }
+export interface Page { title?: string; cls?: string; main: Part; side?: Part; scripts?: string[]; /** Scripts that those import, so that they are not found out one after another. */ needs?: string[]; q?: string; status?: 200 | 400 | 401 | 403 | 404 | 409 | 413 | 429 | 500; v?: View; index?: boolean }
 
 export async function page(c: Ctx, p: Page): Promise<Response> {
-  const s = c.get('s'), v = p.v ?? await viewOf(c), me = c.get('me'), path = new URL(c.req.url).pathname, here = path + new URL(c.req.url).search, side = p.side ?? await browse(c, v, path);
+  const s = c.get('s'), v = p.v ?? await viewOf(c), me = c.get('me'), path = new URL(c.req.url).pathname, here = path + new URL(c.req.url).search, side = p.side ?? browse(v, path), at = (f: string) => s.shelf + f;
   const body = await html`<!DOCTYPE html>
 <html lang="en-GB" ${v.prefs.theme !== 'system' && html`data-theme="${v.prefs.theme}"`}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="${v.prefs.theme === 'system' ? 'light dark' : v.prefs.theme}">${p.index === false && raw('<meta name="robots" content="noindex">')}
-<title>${p.title ? `${p.title} – vsmods` : 'vsmods'}</title><link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"><link rel="apple-touch-icon" href="/icon.png"><link rel="stylesheet" href="/site.css"><script src="/site.js" type="module"></script>${(p.scripts ?? []).map((x) => html`<script src="${x}" type="module"></script>`)}</head><body class="shut">
+<title>${p.title ? `${p.title} – vsmods` : 'vsmods'}</title><link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"><link rel="apple-touch-icon" href="/icon.png">${['archivo', 'title'].map((x) => html`<link rel="preload" href="/fonts/${x}.woff2" as="font" type="font/woff2" crossorigin>`)}<link rel="stylesheet" href="${at('/site.css')}"><script src="${at('/site.js')}" type="module"></script>${(p.scripts ?? []).map((x) => html`<script src="${at(x)}" type="module"></script>`)}${(p.needs ?? []).map((x) => html`<link rel="modulepreload" href="${at(x)}">`)}</head><body class="shut">
 <header class="top"><a id="skip" href="#main">Skip to content</a><button id="menu" type="button" title="Menu" aria-label="Menu" aria-controls="side" aria-expanded="false">${raw(GEAR)}</button><a class="mark${s.config.test && ' test'}" href="/" aria-label="${s.config.test ? 'vsmods test' : 'vsmods'}">${raw(s.config.test ? TEST_WORD : WORD)}</a>
 <form role="search" id="find" action="/mods"><input id="q" name="q" type="search" autocomplete="off" placeholder="Search mods" aria-label="Search mods" value="${p.q ?? ''}"><label><span>Version</span><select name="line" form="set-line" aria-label="Game version" data-send>${option('', 'Any', v.prefs.line)}${v.lines.map((l) => option(l, l, v.prefs.line))}</select></label><a href="/search">Advanced</a></form>
 <a class="btn tool" href="/account/upload" title="Upload mod" aria-label="Upload mod">${raw(UPLOAD)}</a>${me ? html`<details id="who"><summary aria-label="Account: ${me.display_name}">${face(v, me.display_name, me.avatar)}<span>${me.display_name}</span></summary><div class="menu">${ACCOUNT.map(([u, t], i) => html`${i === 5 && raw('<hr>')}<a href="${u}">${t}</a>`)}<hr><form method="post" action="/sign-out"><button>Sign out</button></form></div></details>` : html`<a class="btn tool" title="Sign in" aria-label="Sign in" href="/sign-in?next=${encodeURIComponent(path === '/' || path.startsWith('/sign-in') ? '/' : here)}">${raw(PERSON_ICON)}</a>`}</header>
@@ -35,16 +36,15 @@ export async function page(c: Ctx, p: Page): Promise<Response> {
 <footer>${foot(!!me)}<p>vsmods is not affiliated with Anego Studios.${s.config.sample && html` Sample catalogue, for local use only. AI usage, source, licence and account pictures are made up. Mods, images and text: official Mod DB.`}</p></footer></div></div>
 <div id="shade"></div><div class="bar" id="bar" hidden></div><div id="toast" role="status" hidden></div>
 <form id="follow" method="post" action="/follow" hidden></form><form id="set-line" method="post" action="/preferences/set" hidden><input type="hidden" name="next" value="${here}"></form><form id="set-view" method="post" action="/preferences/set" hidden><input type="hidden" name="next" value="${here}"></form></body></html>`;
-  c.header('cache-control', 'private, no-cache');
+  forEverybody(c, (p.status ?? 200) === 200);
   return c.html(body, p.status ?? 200);
 }
 
 /** The column at the left: ways to browse. */
-export async function browse(c: Ctx, v: View, path: string): Promise<Html> {
-  const db = c.get('s').db, cats = await categories(db), prefs = v.prefs, open = path.startsWith('/categories/') ? cats.get(path.slice(12)) : undefined, top = open?.parent ?? open?.id;
-  const counts = cats.sum(new Map((await db.all(`select category_id as k, count(*)::int as n from projects p where status = 'published' and ($1 = '' or game_lines @> array[$1::text]) and labels & $2::bigint = 0 and not ($3 and obsolete) group by 1`, [prefs.line, String(prefs.hide), prefs.hideObsolete])).map((r) => [r.k as string, r.n as number])));
+export function browse({ cats, counts, following }: View, path: string): Html {
+  const open = path.startsWith('/categories/') ? cats.get(path.slice(12)) : undefined, top = open?.parent ?? open?.id;
   const item = (id: string, t: string, cls = '') => html`<a href="/categories/${id}" class="${cls}" ${attr('aria-current="page"', id === open?.id)}><span>${t}</span><small>${num(counts.get(id) ?? 0)}</small></a>`;
-  return html`<nav class="nav" aria-label="Browse"><div>${PLACES.map(([u, t]) => html`<a href="${u}" ${attr('aria-current="page"', u === path)}><span>${t}</span>${u === '/account/following' && v.following.size ? html`<small>${v.following.size}</small>` : ''}</a>`)}</div>
+  return html`<nav class="nav" aria-label="Browse"><div>${PLACES.map(([u, t]) => html`<a href="${u}" ${attr('aria-current="page"', u === path)}><span>${t}</span>${u === '/account/following' && following.size ? html`<small>${following.size}</small>` : ''}</a>`)}</div>
 ${cats.sections.map(([t, l]) => html`<h4>${t}</h4><div>${l.filter((x) => x.id !== 'packs').map((x) => html`${item(x.id, x.title)}${x.id === top && cats.parts(x.id).map((p) => item(p.id, p.title, 'sub'))}`)}</div>`)}</nav>`;
 }
 export const accountNav = (c: Ctx, v: View): Html => {
