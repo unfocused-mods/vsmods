@@ -4,7 +4,9 @@ import { kept } from '../lib/kept.ts';
 import { BELL, GEAR, PERSON_ICON, TEST_WORD, UPLOAD, WORD } from './logo.ts';
 import { attr, face, html, num, option, raw, type Html, type Part, type View } from './parts.ts';
 
-export const PLACES = [['/', 'Home'], ['/popular', 'Most downloaded'], ['/trending', 'Trending'], ['/new', 'New'], ['/updated', 'Recently updated'], ['/categories/packs', 'Modpacks'], ['/account/following', 'Following']] as const;
+/** The lists of all mods, by the order they are in. */
+export const LISTED = [['/mods', 'All mods'], ['/mods?sort=trending', 'Trending'], ['/mods?sort=new', 'New'], ['/mods?sort=updated', 'Recently updated'], ['/categories/packs', 'Modpacks']] as const;
+export const PLACES = [['/', 'Home'], ...LISTED, ['/account/following', 'Following']] as const;
 export const ACCOUNT = [['/account', 'Profile'], ['/account/notifications', 'Notifications'], ['/account/following', 'Following'], ['/account/searches', 'Saved searches'], ['/account/mods', 'My mods'], ['/account/import', 'Import'], ['/account/preferences', 'Preferences'], ['/account/security', 'Security'], ['/account/data', 'Your data']] as const;
 
 export async function viewOf(c: Ctx): Promise<View> {
@@ -16,7 +18,7 @@ export async function viewOf(c: Ctx): Promise<View> {
 const REPOSITORY = 'https://github.com/unfocused-mods/vsmods';
 /** The foot of every page. Whatever is listed here has to exist. */
 const foot = (signedIn: boolean): Html => html`<nav aria-label="Footer">${([
-  ['Browse', [['/popular', 'Most downloaded'], ['/new', 'New'], ['/updated', 'Recently updated'], ['/categories/packs', 'Modpacks'], ['/search', 'Advanced search']]],
+  ['Browse', [...LISTED.map(([u, t]) => [u, t]), ['/search', 'Advanced search']]],
   ['Account', [...(signedIn ? [] : [['/sign-in', 'Sign in']]), ['/account/upload', 'Upload mod'], ['/account/mods', 'My mods'], ['/account/preferences', 'Preferences'], ...(signedIn ? [['/account/security', 'Security'], ['/account/data', 'Your data']] : [])]],
   ['Developers', [['/api', 'API'], ['/api#mcp', 'MCP server'], [REPOSITORY, 'Source code'], [`${REPOSITORY}/issues`, 'Issues'], [`${REPOSITORY}/security/policy`, 'Report a vulnerability']]],
   ['Policies', [['/policies/privacy', 'Privacy'], ['/policies/terms', 'Terms of use'], ['/policies/content', 'Content rules'], ['/policies/copyright', 'Copyright'], ['/policies/cookies', 'Cookies'], ['/policies/ai', 'AI usage'], ['/policies#contact', 'Contact']]],
@@ -49,5 +51,5 @@ ${cats.sections.map(([t, l]) => html`<h4>${t}</h4><div>${l.filter((x) => x.id !=
 }
 export const accountNav = (c: Ctx, v: View): Html => {
   const me = c.get('me')!, path = new URL(c.req.url).pathname;
-  return html`<nav class="nav" aria-label="Account"><p class="who">${face(v, me.display_name, me.avatar)}<b>${me.display_name}</b></p><div>${ACCOUNT.map(([u, t]) => html`<a href="${u}" ${attr('aria-current="page"', u === path || (u === '/account/mods' && /^\/account\/(upload|mods)/.test(path)) || ((u === '/account/data' || u === '/account/import') && path.startsWith(u)))}><span>${t}</span></a>`)}${me.role !== 'user' && html`<a href="/moderation"><span>Moderation</span></a>`}</div><h4>Browse</h4><div><a href="/"><span>Home</span></a><a href="/popular"><span>Most downloaded</span></a><a href="/search"><span>Advanced search</span></a></div></nav>`;
+  return html`<nav class="nav" aria-label="Account"><p class="who">${face(v, me.display_name, me.avatar)}<b>${me.display_name}</b></p><div>${ACCOUNT.map(([u, t]) => html`<a href="${u}" ${attr('aria-current="page"', u === path || (u === '/account/mods' && /^\/account\/(upload|mods)/.test(path)) || ((u === '/account/data' || u === '/account/import') && path.startsWith(u)))}><span>${t}</span></a>`)}${me.role !== 'user' && html`<a href="/moderation"><span>Moderation</span></a>`}</div><h4>Browse</h4><div><a href="/"><span>Home</span></a><a href="/mods"><span>All mods</span></a><a href="/search"><span>Advanced search</span></a></div></nav>`;
 };

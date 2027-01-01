@@ -106,8 +106,8 @@ async function compare(s: Services, job: number, project: number, user: number, 
     const first = page.images[0], more = imagesOf(page).filter((x) => !known.has(x.url)), card = mine.find((x) => x.role === 'card'), theirsIsCard = follows(card, seen), logo = theirsIsCard ? more.find((x) => x.url === first) : undefined, there = mine.find((x) => x.url && x.url === first);
     // The old thumbnail stays until the new one is here, and one that the author chose stays for good.
     const hold = !!logo || (theirsIsCard && waiting.some((x) => x.url === first)), gone = page.images.length ? mine.filter((x) => x.url && !page.images.includes(x.url) && (x !== card || theirsIsCard)) : [], drop = gone.filter((x) => !(hold && x === card)).map((x) => x.image_id);
-    const images = more.map((x) => ({ ...x, detail: x === logo ? { card: true, ...(card && gone.includes(card) ? { drop: Number(card.image_id) } : {}) } : {} }));
-    if (theirsIsCard && there && there !== card) { await t.one("update project_images set role = 'gallery' where project_id = $1 and role = 'card'", [project]); await t.one("update project_images set role = 'card' where image_id = $1", [there.image_id]); }
+    const images = more.map((x) => ({ ...x, detail: x === logo ? { ...x.detail, card: true, ...(card && gone.includes(card) ? { drop: Number(card.image_id) } : {}) } : {} }));
+    if (theirsIsCard && there && there !== card) { await t.one("update project_images set role = 'gallery', hidden = false where project_id = $1 and role = 'card'", [project]); await t.one("update project_images set role = 'card', hidden = $2 where image_id = $1", [there.image_id, page.apart]); }
     if (drop.length) {
       await t.one('delete from project_images where project_id = $1 and image_id = any ($2::bigint[])', [project, drop]);
       await t.one("update project_images set role = 'card' where image_id = (select image_id from project_images where project_id = $1 order by position, image_id limit 1) and not exists (select 1 from project_images where project_id = $1 and role = 'card')", [project]);
