@@ -23,7 +23,7 @@
   "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
 
   // The test site: "wrangler deploy --env test". The same code with a database, files, queue and keys of its own, on the same plan and the same
-  // Postgres server. It asks for a password (secret TEST_PASSWORD) and will not start without one.
+  // Postgres server. Anybody can open it, and search engines are told to leave it out.
   "env": {
     "test": {
       "name": "vsmods-test",

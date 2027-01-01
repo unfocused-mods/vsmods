@@ -1,5 +1,5 @@
 // Prepares one of the two sites on Cloudflare and GitHub:   npm run setup -- test   (or: live)
-// Asks for a Cloudflare token, a password for the test site and a database, then does the rest alone. None of them is shown or stored on this computer.
+// Asks for a Cloudflare token and a database, then does the rest alone. None of them is shown or stored on this computer.
 // Safe to run again. Cloudflare is only ever reached with that token, so a login of wrangler's is neither needed nor used.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -58,17 +58,13 @@ async function isToken(a: string): Promise<string | undefined> {
 }
 
 step('Questions');
-let has = '', password = '';
+let has = '';
 if (!databaseOnly) {
   for (let why: string | undefined = 'x'; why;) {
     token = (await ask(`Cloudflare API token for deployment, made here:\nhttps://dash.cloudflare.com/${account}/api-tokens\nPermissions, all "Edit": Workers Scripts, Workers R2 Storage, Queues, Hyperdrive, and Workers Routes for the zone vsmods.download.`)).replace(/[^\x21-\x7e]/g, '');
     why = token ? await isToken(token) : 'Nothing was pasted.'; console.log(why ? `${why}\n` : 'Cloudflare accepts it.\n');
   }
   has = await wrangler(['secret', 'list', env], '', /not found|does not exist|10007/i);
-  while (site === 'test' && !has.includes('TEST_PASSWORD') && !password) {
-    const a = await askFor('Choose the password that visitors of the test site have to enter.', (p) => p.length < 8 ? 'At least 8 characters.' : undefined);
-    if (await ask('The same password again.') === a) password = a; else console.log('Those two differ.\n');
-  }
 }
 const admin = process.env.ADMIN_DATABASE_URL ?? await askFor('Connection string of the Postgres server, with a role that may create roles and databases.\nUse the direct port (5432), not a pooler.', isServer);
 
@@ -89,7 +85,7 @@ await wrangler(['r2', 'bucket', 'create', `${name}-files`, ...(site === 'live' ?
 console.log('File storage: ready.');
 for (const q of ['downloads', 'imports']) await wrangler(['queues', 'create', `${name}-${q}`], '', /already (exists|taken)|11009/i);
 console.log('Queue: ready.');
-const secrets: Record<string, string> = password ? { TEST_PASSWORD: password } : {}, file = `.data/keys-${site}.json`;
+const secrets: Record<string, string> = {}, file = `.data/keys-${site}.json`;
 if (!has.includes('SEAL_KEY')) {
   // Keys that were made but never reached the site, because an earlier run stopped, are used now.
   if (!existsSync(file)) { mkdirSync('.data', { recursive: true }); writeFileSync(file, JSON.stringify(await newKeys(), null, 2), { mode: 0o600 }); }

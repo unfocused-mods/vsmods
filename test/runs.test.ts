@@ -29,12 +29,11 @@ test('on Cloudflare, plain http is sent to https before anything else', async ()
   assert.equal(r.status, 308); assert.equal(r.headers.get('location'), 'https://test.example/mods?q=a%20b');
 });
 
-test('a test site asks for its password, and stays out of search engines', async () => {
+test('anybody can open a test site, and it stays out of search engines', async () => {
   const { createApp } = await import('../src/app.ts'), { readConfig, newKeys } = await import('../src/config.ts'), env = { ORIGIN: 'https://test.example', TEST_SITE: '1', ...await newKeys() };
-  await assert.rejects(readConfig(env), /TEST_PASSWORD is not set/);
-  const app = createApp({ ...site.s, config: await readConfig({ ...env, TEST_PASSWORD: 'open sesame' }) }), go = (path: string, password?: string) => app.request(path, { headers: password === undefined ? {} : { authorization: `Basic ${btoa(`x:${password}`)}` } }, { ip: '203.0.113.9' });
-  for (const p of ['/', '/mods', '/api', '/sign-in', '/account/upload', '/nothing']) { const r = await go(p); assert.equal(r.status, 401, p); assert.match(r.headers.get('www-authenticate')!, /^Basic/); } assert.equal((await go('/', 'wrong')).status, 401); assert.equal((await go('/', '')).status, 401);
-  const r = await go('/', 'open sesame'); assert.equal(r.status, 200); assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow'); assert.match(await r.text(), /<a class="mark test" href="\/" aria-label="vsmods test"><svg [^>]*><path [^>]*\/><path fill="var\(--y\)"/);
+  const app = createApp({ ...site.s, config: await readConfig(env) }), go = (path: string, headers: Record<string, string> = {}) => app.request(path, { headers }, { ip: '203.0.113.9' });
+  for (const p of ['/mods', '/api', '/sign-in']) assert.equal((await go(p)).status, 200, p); assert.equal((await go('/api/v1/mods', { authorization: `Basic ${btoa('x:y')}` })).status, 200);  // a browser may still send the password there once was
+  const r = await go('/'); assert.equal(r.status, 200); assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow'); assert.match(await r.text(), /<a class="mark test" href="\/" aria-label="vsmods test"><svg [^>]*><path [^>]*\/><path fill="var\(--y\)"/);
   assert.equal((await go('/api/v1/mods')).status, 200); assert.equal((await go('/api/gameversions')).status, 200); assert.match(await (await go('/robots.txt')).text(), /Disallow: \/\n/); const live = await site.browser().go('/'); assert.equal(live.status, 200); assert.equal(live.headers.get('x-robots-tag'), null);
 });
 test('the official list adds game versions and reserves ids, and never takes one from a mod here', async () => {

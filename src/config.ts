@@ -8,8 +8,7 @@ export async function readConfig(env: Env): Promise<Config> {
   const need = (k: string) => { const v = env[k]; if (!v) throw new Error(`${k} is not set. See README.md.`); return v; };
   const origin = need('ORIGIN').replace(/\/$/, '');
   if (!/^https:\/\//.test(origin) && env.DEV !== '1') throw new Error('ORIGIN has to be https unless DEV=1.');
-  // A test site that anybody could walk into is a mistake waiting to happen, so it does not start without a password.
-  const test = env.TEST_SITE === '1' ? { password: await sha256(need('TEST_PASSWORD')) } : null;
+  const test = env.TEST_SITE === '1';
   // The policies name whoever runs the site, so a live site does not start without them. A test site, and one on somebody's own machine, say "Not set".
   const stated = (k: string) => (env.DEV === '1' || test ? env[k]?.trim() || null : need(k).trim()), contact = stated('CONTACT_EMAIL');
   if (contact && !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(contact)) throw new Error('CONTACT_EMAIL is not an email address.');

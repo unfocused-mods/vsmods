@@ -33,7 +33,7 @@ test('a live site names who runs it, or does not start', async () => {
   for (const k of Object.keys(all)) for (const none of ['', undefined]) await assert.rejects(readConfig({ ...live, ...all, [k]: none }), new RegExp(`${k} is not set`));
   await assert.rejects(readConfig({ ...live, ...all, CONTACT_EMAIL: 'nobody' }), /not an email address/);
   assert.deepEqual((await readConfig({ ...live, ...all })).operator, { name: 'A. Person', country: 'New Zealand', contact: 'post@example.org' });
-  assert.deepEqual((await readConfig({ ...live, TEST_SITE: '1', TEST_PASSWORD: 'x' })).operator, { name: null, country: null, contact: null });
+  assert.deepEqual((await readConfig({ ...live, TEST_SITE: '1' })).operator, { name: null, country: null, contact: null });
   const { createApp } = await import('../src/app.ts'), named = createApp({ ...site.s, config: { ...site.s.config, operator: { name: 'A. Person', country: 'New Zealand', contact: 'post@example.org' } } });
   const plain = await text(site.browser().go('/policies/privacy')); assert.match(plain, /Not set/); assert.match(plain, /Draft for the test site/); assert.doesNotMatch(plain, /Privacy Act 2020|2026/);
   const told = await text(await named.request('/policies/privacy', {}, { ip: '203.0.113.7' })); assert.doesNotMatch(told, /Not set|Draft/); assert.match(told, /A\. Person/); assert.match(told, /mailto:post@example\.org/); assert.match(told, /Privacy Act 2020/);

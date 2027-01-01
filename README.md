@@ -47,7 +47,7 @@ It opens at <http://localhost:8787> with an empty database in `.data/`. Mail is 
 | `OPERATOR`, `OPERATOR_COUNTRY`, `CONTACT_EMAIL` | Who is responsible for the site by law, and where to write. The policies show them. A live site does not start without all three; a test site, or one with `DEV=1`, shows "Not set" |
 | `MAIL_FROM` | The sender's address |
 | `MAIL_KEY` | A [Resend](https://resend.com) key. Not needed on Cloudflare, which sends mail itself |
-| `TEST_SITE`, `TEST_PASSWORD` | `TEST_SITE=1` asks every visitor for the password and keeps search engines out |
+| `TEST_SITE` | `1` says "test" beside the name and keeps search engines out |
 | `MAX_FILE_MB` | Largest mod. 100 unless set |
 | `OFFICIAL` | The official Mod DB's address |
 | `DEV` | `1` allows plain http and does not send mail |
@@ -71,7 +71,7 @@ Setting one up, once for each site:
 
 1. In Cloudflare: turn on R2 and the Workers Paid plan, open the Workers & Pages page once (it gives the account the `workers.dev` name that queues and schedules need), and create one Postgres server for both sites (Hyperdrive, "Create database", or any other provider).
 2. `npx wrangler login`, then `npx wrangler email sending enable vsmods.download`.
-3. `npm run setup -- test`, or `live`. It asks for a Cloudflare API token, the test site's password and the Postgres server, then makes the database, Hyperdrive, file storage, queue and keys, and stores the GitHub secrets.
+3. `npm run setup -- test`, or `live`. It asks for a Cloudflare API token and the Postgres server, then makes the database, Hyperdrive, file storage, queue and keys, and stores the GitHub secrets.
 4. Commit the change it makes to `wrangler.jsonc`.
 5. For the live site: `npx wrangler secret put OPERATOR --env=""`, the full name of the person or company that runs it. It is a secret only to keep it out of the repository; the policies show it.
 

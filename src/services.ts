@@ -33,7 +33,7 @@ export interface Config {
   origin: string;                 // https://vsmods.download
   official: string;               // the official Mod DB, asked for mods that are not here
   dev: boolean;                   // shows sent mail in the browser
-  test: { password: Uint8Array } | null;  // a test site: asks for this password (its SHA-256), and tells search engines to stay away
+  test: boolean;  // a test site: says so, and tells search engines to stay away
   /** Who is responsible for the site by law, as its policies state it. Null only on a test site or somebody's own machine. */
   operator: { name: string | null; country: string | null; contact: string | null };
   sample: boolean;                // the catalogue is sample data, and every page says so
