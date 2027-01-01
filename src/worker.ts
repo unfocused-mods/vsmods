@@ -18,7 +18,7 @@ interface Download { release: number; source: DownloadSource }
 interface Copy { import: number }
 interface Settings {
   HYPERDRIVE: { connectionString: string }; FILES: Bucket; DOWNLOADS: { send(m: Download): Promise<void> }; IMPORTS: { sendBatch(l: { body: Copy }[]): Promise<void> }; ASSETS: { fetch(url: string): Promise<Response> }; IMAGES?: Images;
-  ORIGIN: string; SEAL_KEY: string; SIGNING_KEY: string; OPERATOR?: string; OPERATOR_COUNTRY?: string; CONTACT_EMAIL?: string; OFFICIAL?: string; DEV?: string; TEST_SITE?: string; TEST_PASSWORD?: string; MAX_FILE_MB?: string; EMAIL?: Sender; MAIL_KEY?: string; MAIL_FROM?: string;
+  ORIGIN: string; SEAL_KEY: string; SIGNING_KEY: string; OPERATOR?: string; OPERATOR_COUNTRY?: string; CONTACT_EMAIL?: string; OFFICIAL?: string; DEV?: string; TEST_SITE?: string; MAX_FILE_MB?: string; EMAIL?: Sender; MAIL_KEY?: string; MAIL_FROM?: string;
 }
 
 // Kept for as long as this copy of the Worker lives.
@@ -48,7 +48,7 @@ async function services(env: Settings, ctx: Context): Promise<{ s: Services; clo
 
 export default {
   async fetch(req: Request, env: Settings, ctx: Context): Promise<Response> {
-    // Before anything is asked or answered: a browser sends the test site's password along with whatever it asks for.
+    // Before anything is answered: what a browser sends over plain http can be read on the way.
     if (req.url.startsWith('http:') && env.ORIGIN.startsWith('https:')) return Response.redirect(`https:${req.url.slice(5)}`, 308);
     const { s, close } = await services(env, ctx);
     try { return await app.fetch(req, { s, ip: req.headers.get('cf-connecting-ip') ?? '' }, ctx as never); } finally { ctx.waitUntil(close()); }
