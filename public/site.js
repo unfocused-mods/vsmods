@@ -2,7 +2,11 @@
 const $ = (id) => document.getElementById(id), body = document.body, wide = matchMedia('(min-width:1100px)');
 let toastOff, typing, waiting, asking, panel = 'browse', picked = new Map();
 
-export function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toastOff); toastOff = setTimeout(() => { t.hidden = true; }, 4200); }
+/** `label` is a button in it, which does `run`. */
+export function toast(text, label, run) {
+  const t = $('toast'); t.textContent = text; if (label) t.append(Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: label, onclick: () => { t.hidden = true; run(); } }));
+  t.hidden = false; clearTimeout(toastOff); toastOff = setTimeout(() => { t.hidden = true; }, label ? 10000 : 4200);
+}
 /** The number at the bell in the header. */
 export function ring(n) { const b = $('unread'); if (!b) return; b.textContent = n > 99 ? '99+' : n; b.hidden = !n; b.parentElement.setAttribute('aria-label', n ? `Notifications: ${n} unread` : 'Notifications'); }
 const rings = (b, on) => { b.setAttribute('aria-pressed', on); b.title = `Notifications: ${on ? 'on' : 'off'}`; };

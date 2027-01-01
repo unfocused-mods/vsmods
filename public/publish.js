@@ -8,13 +8,23 @@ function put(url, file, onProgress) {
   return new Promise((ok, no) => { const x = new XMLHttpRequest(); x.open('PUT', url); x.setRequestHeader('accept', 'application/json'); x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total); x.onload = () => (x.status < 300 ? ok(JSON.parse(x.responseText)) : no(new Error(x.responseText.slice(0, 400) || 'The upload failed.'))); x.onerror = () => no(new Error('No connection.')); x.send(file); });
 }
 
+/** Keeps what has not been saved while the page is loaded again. */
+let hold = () => {};
+
 if (form) {
   const all = (n) => [...form.querySelectorAll(`[name="${CSS.escape(n)}"]`)], values = (n) => all(n).filter((x) => (x.type === 'checkbox' || x.type === 'radio' ? x.checked : x.value.trim())).map((x) => x.value), one = (n) => values(n)[0] ?? '', has = (n) => all(n).length > 0;
   const rows = [...form.querySelectorAll('[data-row]')], isNew = form.dataset.kind === 'new', buttons = [...form.querySelectorAll('[data-publish]')], link = (t) => /^https:\/\/[^\s/]+\.[^\s]+/.test(t.trim()); let owned = false, uploaded = null;
   const noSource = (compiled) => { const x = form.querySelector('[name=source][value=in_package]'); if (!x) return; x.disabled = compiled; if (compiled) x.checked = false; x.closest('label').title = compiled ? 'Not available: the file holds compiled code.' : ''; };
   if ('compiled' in form.dataset) noSource(true);
 
+  // ---- what has changed since the page was opened, compared with what the site sent: a browser can fill a form in again before this runs
+  const dock = $('dock'), plain = (l) => l.filter(([n, v]) => n !== 'was' && typeof v === 'string').map(([n, v]) => JSON.stringify([n, v.replaceAll('\r\n', '\n').trim()])).sort().join(), sent = (x) => (x.localName === 'select' ? ([...x.options].find((o) => o.defaultSelected) ?? x.options[0])?.value ?? '' : x.defaultValue);
+  const opened = dock && plain([...form.elements].filter((x) => x.name && !x.disabled && x.localName !== 'button' && (!['checkbox', 'radio'].includes(x.type) || x.defaultChecked)).map((x) => [x.name, ['checkbox', 'radio'].includes(x.type) ? x.value : sent(x)])), was = form.elements.was?.value, tags = [...form.querySelectorAll('.picked > *')];
+  let dirty = false, leaving = false; const warn = (e) => { if (!leaving) e.preventDefault(); };
+  if (dock) { $('toast').before(dock); new ResizeObserver(() => document.documentElement.style.setProperty('--dock', `${dock.offsetHeight}px`)).observe(dock); }  // outside the column, which would hold it
+
   // ---- what is missing
+  let said;
   const jump = (at) => { at.closest('details')?.setAttribute('open', ''); at.closest('.sect, tr').scrollIntoView({ block: 'center' }); at.focus({ preventScroll: true }); };
   const check = () => {
     const l = [], need = (ok, name, t) => { if (!ok) l.push([t, typeof name === 'string' ? form.querySelector(`[name="${name}"]`) : name]); }, ai = !['', 'none'].includes(one('code')) || rows.some((r) => [...r.querySelectorAll('input:checked')].some((x) => x.value !== 'none'));
@@ -29,8 +39,10 @@ if (form) {
       if (ai) { need(one('provider'), 'provider', 'AI providers'); if (values('provider').includes('other')) need(one('provider_other'), 'provider_other', 'Other provider'); } need(one('sexual'), 'sexual', 'Sexual content');
     }
     l.sort(([, x], [, y]) => (x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));  // as they stand on the page
-    for (const b of buttons) b.disabled = l.length > 0;
-    $('missing').replaceChildren(...(l.length ? ['Missing: ', ...l.slice(0, 3).flatMap(([t, at], i) => [i ? ', ' : '', el('button', { type: 'button', className: 'link', textContent: t, onclick: () => jump(at) })]), l.length > 3 ? ` and ${l.length - 3} more` : ''] : []));
+    if (dock) { dirty = plain([...new FormData(form)]) !== opened; dock.hidden = !dirty; (dirty ? addEventListener : removeEventListener)('beforeunload', warn); }
+    for (const b of buttons) b.disabled = l.length > 0 || (!!dock && !dirty);
+    const now = l.map(([t]) => t).join(); if (now === said) return; said = now;  // drawn again under a pointer that is down, a button loses its click
+    $('missing').replaceChildren(...(l.length ? ['Missing: ', ...l.slice(0, 3).flatMap(([t, at], i) => [i ? ', ' : '', el('button', { type: 'button', className: 'link', textContent: t, onclick: () => jump(at) })]), l.length > 3 ? ` and ${l.length - 3} more` : ''] : dock ? ['Unsaved changes'] : []));
   };
 
   // ---- the file
@@ -74,21 +86,26 @@ if (form) {
   });
 
   // ---- what was filled in is kept while the form is sent. If the site asks for a passkey first, or refuses an answer, it comes back.
-  const KEPT = 'form', path = location.pathname;
-  const putBack = () => {
-    const k = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null'); if (k?.path !== path || Date.now() - k.at > 7200e3) return; const given = Map.groupBy(k.fields, ([n]) => n), of = (n) => (given.get(n) ?? []).map(([, v]) => v);
-    if (k.uploaded) showFile(k.uploaded);
+  const KEPT = 'form', path = location.pathname, texts = () => [...new FormData(form)].filter(([, v]) => typeof v === 'string'), keep = (more) => sessionStorage.setItem(KEPT, JSON.stringify({ path, at: Date.now(), uploaded, fields: texts(), ...more }));
+  const fill = (fields) => {
+    const given = Map.groupBy(fields, ([n]) => n), of = (n) => (given.get(n) ?? []).map(([, v]) => v);
     for (const x of [...form.elements]) { if (!x.name || x.type === 'file' || x.name === 'upload' || x.localName === 'button') continue; const v = of(x.name); if (x.type === 'checkbox' || x.type === 'radio') { x.checked = !x.disabled && v.includes(x.value); if (!x.checked && x.closest('.lim')) x.closest('.lim').remove(); } else x.value = v[0] ?? ''; }
     for (const t of of('tag')) if (!values('tag').includes(t)) form.querySelector('.picked').append(el('label', { className: 'lim' }, el('input', { type: 'checkbox', name: 'tag', value: t, checked: true, hidden: true }), t, el('span', { textContent: '×', ariaHidden: 'true' })));
   };
-  form.addEventListener('submit', () => { sessionStorage.setItem(KEPT, JSON.stringify({ path, at: Date.now(), uploaded, fields: [...new FormData(form)].filter(([, v]) => typeof v === 'string') })); setTimeout(() => { for (const b of buttons) b.disabled = true; $('missing').textContent = 'Saving…'; }); });
-  if (new URLSearchParams(location.search).has('again')) { try { putBack(); } catch { /* storage is off, or full */ } history.replaceState(null, '', path); }
-  addEventListener('pageshow', check); check();
+  const putBack = (again) => { const k = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null'); if (k?.path !== path || Date.now() - k.at > 7200e3 || !(again || k.back)) return; if (k.back) sessionStorage.removeItem(KEPT); if (k.uploaded) showFile(k.uploaded); fill(k.fields); };
+  form.addEventListener('submit', () => { leaving = true; keep(); setTimeout(() => { for (const b of buttons) b.disabled = true; $('missing').textContent = 'Saving…'; said = undefined; }); });
+  const again = new URLSearchParams(location.search).has('again'); try { putBack(again); } catch { /* storage is off, or full */ } if (again) history.replaceState(null, '', path);
+  addEventListener('pageshow', () => { leaving = false; check(); }); check();
+
+  // ---- changes that are not saved: thrown away, or kept while an image is added, moved or removed
+  dock?.querySelector('[data-discard]').addEventListener('click', () => { const old = texts(); form.querySelector('.picked')?.replaceChildren(...tags); form.reset(); if (was !== undefined) form.elements.was.value = was; check(); toast('Changes discarded.', 'Undo', () => { fill(old); check(); }); });
+  hold = () => { if (dirty) try { keep({ back: true }); leaving = true; } catch { /* then the browser asks first */ } };
+  document.addEventListener('submit', (e) => { if (e.target.closest('.pictures')) hold(); });
 }
 
 const image = document.getElementById('image');
 image?.addEventListener('change', async () => {
   const out = document.getElementById('image-out'), l = [...image.files]; let sent = 0; image.disabled = true;
   for (const [i, f] of l.entries()) { try { await put(image.dataset.to, f, (p) => { out.textContent = `${i + 1} of ${l.length}: ${Math.round(p * 100)}%`; }); sent++; } catch (x) { toast(`${f.name}: ${x.message}`); } }
-  image.disabled = false; image.value = ''; out.textContent = ''; if (sent) location.replace(location.pathname);
+  image.disabled = false; image.value = ''; out.textContent = ''; if (sent) { hold(); location.replace(location.pathname); }
 });

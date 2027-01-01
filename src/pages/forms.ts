@@ -58,6 +58,8 @@ export const changelogBox = (now = ''): Html => section('Changelog', html`<texta
 
 /** The button at the end. It works once nothing is missing. */
 export const finish = (label: string, more: Part = ''): Html => html`<p class="act publish"><button class="btn go" data-publish disabled>${label}</button>${more}<span id="missing" role="status"></span></p>`;
+/** The same for a form that opens with its answers in it. Out of sight until one has changed: publish.js then docks it at the bottom of the window. */
+export const changes = (): Html => html`<div class="dock" id="dock" role="region" aria-label="Unsaved changes" hidden><button class="btn go" form="declare" data-publish disabled>Save</button><button type="button" class="btn" data-discard>Discard</button><span id="missing" role="status"></span></div>`;
 /** Where the files of a mod from the Mod DB are. */
 export const FILES = [['here', 'Copy to vsmods'], ['there', 'Leave on the Mod DB']] as const, FILES_NOTE = 'Files left on the Mod DB: downloads here are passed on to it. A version that is removed there cannot be downloaded here.';
 export const filesPick = (there: boolean): Html => html`<select name="files">${FILES.map(([k, t]) => html`<option value="${k}" ${attr('selected', there === (k === 'there'))}>${t}</option>`)}</select>`;
