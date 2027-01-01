@@ -10,6 +10,7 @@ import { kept } from '../lib/kept.ts';
 import { whereIs } from '../moddb.ts';
 import { browse, LISTED, page, viewOf } from './layout.ts';
 import { ago, aiSummary, art, attr, byline, chip, day, downloads, face, heading, html, imageUrl, link, many, modUrl, num, option, outLink, rows, thumb, tick, tiles, uploaded, viewSwitch, userUrl, works, type Html, type Part, type View } from './parts.ts';
+import { pollBanner } from './polls.ts';
 import { setupBanner } from './setup.ts';
 
 const PAGE = 60;
@@ -28,7 +29,8 @@ lists.get('/', async (c) => {
     kept(s, `week:${prefs.line}:${prefs.hide}`, 60, async () => (await db.one<{ whole: number; born: number; changed: number }>(`select count(*) filter (where $1 = '' or game_lines @> array[$1::text])::int as whole, count(*) filter (where ok and published_at > now() - interval '7 days')::int as born, count(*) filter (where ok and updated_at > now() - interval '7 days')::int as changed
       from (select *, ($1 = '' or game_lines @> array[$1::text]) and labels & $2::bigint = 0 as ok from projects where status = 'published') p`, [prefs.line, String(prefs.hide)]))!)]);
   const rise = take(up.cards, 8), added = take(fresh.cards, 4), updated = take(changed.cards, 4), top = take(most.cards, 40), rate = take(liked.cards, 4);
-  return page(c, { v, about: { text: 'Mods for Vintage Story.', path: '/', image: ICON }, main: html`<h1 class="said">vsmods</h1>${setupBanner(c)}<nav class="places" aria-label="Mods">${[...LISTED, ['#categories', 'Categories']].map(([u, t]) => html`<a class="btn" href="${u}">${t}</a>`)}</nav>${listed('Trending', '/mods?sort=trending')}${rise.length > 0 ? tiles(v, rise, 2) : html`<p class="quiet">No mods.</p>`}
+  const guide = setupBanner(c), ask = pollBanner(c);
+  return page(c, { v, about: { text: 'Mods for Vintage Story.', path: '/', image: ICON }, main: html`<h1 class="said">vsmods</h1>${(ask || guide) && html`<div class="notices">${guide}${ask}</div>`}<nav class="places" aria-label="Mods">${[...LISTED, ['#categories', 'Categories']].map(([u, t]) => html`<a class="btn" href="${u}">${t}</a>`)}</nav>${listed('Trending', '/mods?sort=trending')}${rise.length > 0 ? tiles(v, rise, 2) : html`<p class="quiet">No mods.</p>`}
 ${added.length > 0 && html`${listed('New', '/mods?sort=new', `${num(sum.born)} this week`)}${tiles(v, added, 1, (m) => ago(m.published_at))}`}
 ${updated.length > 0 && html`${listed('Recently updated', '/mods?sort=updated', `${num(sum.changed)} this week`)}${tiles(v, updated, 1, (m) => ago(m.updated_at))}`}
 ${top.length > 0 && html`${listed('Most downloaded', '/mods')}<ol class="rank" data-rows="4" data-least="6">${top.map((m, i) => html`<li><a href="${modUrl(m)}"><i>${i + 1}</i>${thumb(v, m)}<span><b>${m.name}</b><small>${downloads(m.downloads)}</small></span></a></li>`)}</ol>`}
