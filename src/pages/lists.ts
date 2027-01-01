@@ -8,7 +8,7 @@ import { Refused, type App, type Ctx } from '../http.ts';
 import { kept } from '../lib/kept.ts';
 import { whereIs } from '../moddb.ts';
 import { browse, page, viewOf } from './layout.ts';
-import { ago, aiSummary, art, attr, byline, chip, day, downloads, face, heading, html, link, many, modUrl, num, option, outLink, rows, thumb, tick, tiles, userUrl, warned, works, type Html, type Part, type View } from './parts.ts';
+import { ago, aiSummary, art, attr, byline, chip, day, downloads, face, heading, html, link, many, modUrl, num, option, outLink, rows, thumb, tick, tiles, userUrl, works, type Html, type Part, type View } from './parts.ts';
 
 const PAGE = 60;
 const LISTS: Record<string, [string, string]> = { '/mods': ['All mods', 'downloads'], '/popular': ['Most downloaded', 'downloads'], '/trending': ['Trending', 'trending'], '/new': ['New', 'new'], '/updated': ['Recently updated', 'updated'], '/follow-rate': ['Highest follow rate', 'rate'] };
@@ -22,9 +22,8 @@ lists.get('/', async (c) => {
     list(db, { ...any, min: '400', max: '12000', updated: '200' }, prefs, { sort: 'rate', limit: 40, total: false }),
     kept(s, `week:${prefs.line}:${prefs.hide}`, 60, async () => (await db.one<{ whole: number; born: number; changed: number }>(`select count(*) filter (where $1 = '' or game_lines @> array[$1::text])::int as whole, count(*) filter (where ok and published_at > now() - interval '7 days')::int as born, count(*) filter (where ok and updated_at > now() - interval '7 days')::int as changed
       from (select *, ($1 = '' or game_lines @> array[$1::text]) and labels & $2::bigint = 0 as ok from projects where status = 'published') p`, [prefs.line, String(prefs.hide)]))!)]);
-  const lead = up.cards.find((m) => m.image) ?? up.cards[0]; if (lead) used.add(lead.id);
-  const rise = take(up.cards, 32), added = take(fresh.cards, 20), updated = take(changed.cards, 20), top = take(most.cards, 40), rate = take(liked.cards, 20);
-  return page(c, { v, main: html`<h1 class="said">vsmods</h1>${heading('Trending', link('/trending', 'View all'))}${lead ? html`<div class="lead"><a class="big" href="${modUrl(lead)}">${thumb(v, lead, 'large')}<span class="txt"><b>${lead.name}</b><span>${lead.summary}</span>${warned(v, lead.labels)}<span class="foot">${face(v, lead.author, lead.avatar, 'mini')}<span>${lead.author}</span>${downloads(lead.downloads)}</span></span></a>${tiles(v, rise, 2)}</div>` : html`<p class="quiet">No mods.</p>`}
+  const rise = take(up.cards, 8), added = take(fresh.cards, 4), updated = take(changed.cards, 4), top = take(most.cards, 40), rate = take(liked.cards, 4);
+  return page(c, { v, main: html`<h1 class="said">vsmods</h1>${heading('Trending', link('/trending', 'View all'))}${rise.length > 0 ? tiles(v, rise, 2) : html`<p class="quiet">No mods.</p>`}
 ${added.length > 0 && html`${heading('New', link('/new', 'View all'), `${num(sum.born)} this week`)}${tiles(v, added, 1, (m) => ago(m.published_at))}`}
 ${updated.length > 0 && html`${heading('Recently updated', link('/updated', 'View all'), `${num(sum.changed)} this week`)}${tiles(v, updated, 1, (m) => ago(m.updated_at))}`}
 ${top.length > 0 && html`${heading('Most downloaded', link('/popular', 'View all'))}<ol class="rank" data-rows="4" data-least="6">${top.map((m, i) => html`<li><a href="${modUrl(m)}"><i>${i + 1}</i>${thumb(v, m)}<span><b>${m.name}</b><small>${downloads(m.downloads)}</small></span></a></li>`)}</ol>`}
