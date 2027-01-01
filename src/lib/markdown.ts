@@ -29,7 +29,9 @@ type Node = string | { tag: string; href: string; kids: Node[] };
 const VOID = new Set(['br', 'hr', 'img', 'input', 'col', 'wbr', 'source', 'embed']), DEEPEST = 60;
 function tree(html: string): Node[] {
   const top: Node[] = [], open: { tag: string; kids: Node[] }[] = [{ tag: '', kids: top }];
-  for (const [all, end, name, more] of html.replace(/<(script|style|template)\b[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi, '').matchAll(/<(\/?)([a-z][a-z\d]*)((?:"[^"]*"|'[^']*'|[^'"<>])*)>|[^<]+|</gi)) {
+  // One pass: taking scripts out first could leave pieces that make a new one.
+  for (const [all, hidden, end, name, more] of html.matchAll(/(<(?:script\b[\s\S]*?(?:<\/script\s*>|$)|style\b[\s\S]*?(?:<\/style\s*>|$)|template\b[\s\S]*?(?:<\/template\s*>|$)|!--[\s\S]*?(?:-->|$)))|<(\/?)([a-z][a-z\d]*)((?:"[^"]*"|'[^']*'|[^'"<>])*)>|[^<]+|</gi)) {
+    if (hidden) continue;
     const into = open.at(-1)!.kids, tag = name?.toLowerCase();
     if (!tag) into.push(entities(all));
     else if (end) { const at = open.findLastIndex((x) => x.tag === tag); if (at > 0) open.length = at; }

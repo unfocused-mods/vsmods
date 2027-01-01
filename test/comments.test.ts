@@ -48,6 +48,8 @@ test('HTML from elsewhere becomes Markdown that reads the same', () => {
     ['<a href="javascript:alert(1)">here</a>', 'here'], ['<img src="https://example.org/p.png">', '[Image](<https://example.org/p.png>)'], ['2 * 3 * 4 and a_b_c and [x](y) &lt;script&gt;', '2 \\* 3 \\* 4 and a\\_b\\_c and \\[x\\](y) \\<script\\>'],
     ['<p>&nbsp;</p>', ''], ['<script>bad()</script><style>p{}</style>fine<!-- no -->', 'fine'], ['- not a list', '\\- not a list'], ['1. not a list', '1\\. not a list'], ['# no heading', '\\# no heading']] as const) assert.equal(toMarkdown(html), md, html);
   assert.equal(safeMarkdown(toMarkdown('a_b &lt;script&gt;alert(1)&lt;/script&gt; *x*')).trim(), '<p>a_b &lt;script&gt;alert(1)&lt;/script&gt; *x*</p>');
+  for (const html of ['<scr<script>x</script>ipt>alert(1)</script>', '<!-<!-- x -->- <script>alert(1)</script>', '<<script>y</script>script>alert(1)', '<script>alert(1)', '<!-- <script>alert(1)</script>']) assert.doesNotMatch(safeMarkdown(toMarkdown(html)), /<script|<!--/i, html);
+  for (const html of ['<script>', '<!--', '<template>', '<style '].map((x) => x.repeat(8000))) { const t = Date.now(); toMarkdown(html); assert.ok(Date.now() - t < 500, `${html.slice(0, 10)} takes too long`); }
   assert.ok(toMarkdown('<b>'.repeat(50_000)).length < 10, 'deep nesting does not run out of room'); assert.equal(toMarkdown('<div>'.repeat(5000) + 'x'), 'x');
 });
 test('who wrote a comment is read from the page, and cannot be faked in a comment', () => {
