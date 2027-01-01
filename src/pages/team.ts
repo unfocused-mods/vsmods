@@ -41,7 +41,7 @@ async function asOwner(c: Ctx): Promise<{ p: Project; me: ReturnType<typeof conf
 }
 /** Each of these sends an email to somebody who did not ask for one. */
 const limits = (c: Ctx, p: Project, user: number) => async (): Promise<void> => {
-  await limit(c, 'ask', 60, 86400); await limit(c, 'ask-again', 3, 7 * 86400, `${p.id}:${user}`); await limit(c, 'ask-one', 10, 86400, `${c.get('me')!.user_id}:${user}`); await limit(c, 'asked', 40, 86400, user);
+  await limit(c, 'ask', 60, 86400); await limit(c, 'ask-again', 6, 7 * 86400, `${p.id}:${user}`); await limit(c, 'ask-one', 10, 86400, `${c.get('me')!.user_id}:${user}`); await limit(c, 'asked', 40, 86400, user);
 };
 team.post('/account/mods/:slug/team/invite', async (c) => { const { p, me, f, back } = await asOwner(c), s = c.get('s'), role = readRole(f.get('role')), u = await personNamed(s.db, String(f.get('username') ?? '')); return back(await invite(s, me, p.id, u, role, limits(c, p, u.user_id)) === 'sent' ? 'invited' : 'failed'); });
 team.post('/account/mods/:slug/team/role', async (c) => { const { p, me, f, user, back } = await asOwner(c), role = readRole(f.get('role')), sent = await setMember(c.get('s'), me, p.id, user, role, limits(c, p, user)); return back(role === 'contributor' ? '' : sent === 'sent' ? 'invited' : 'failed'); });

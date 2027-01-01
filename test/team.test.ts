@@ -75,8 +75,8 @@ test('who says no is left alone', async () => {
   const a = await join('owner3'), m = await join('busy3'), { project } = await addMod(site, 'asking', { owner: a.user }), at = '/account/mods/asking/team', ask = () => a.b.go(`${at}/invite`, { form: { username: 'busy3', role: 'contributor' } }), offer = () => a.b.go('/account/mods/asking/transfer', { form: { username: 'busy3', stays: 'maintainer' } });
   assert.equal((await ask()).status, 303); assert.match(mailTo(m.email).text, /\/mods\/asking/); await reply(m.b, project, 'team', 'no'); const n = mails(m.email); assert.match(await text(a.b.go(at)), /Declined/); assert.equal((await ask()).status, 409); assert.equal((await a.b.go(`${at}/remove`, { form: { user: String(m.user) } })).status, 404, 'nor forgotten sooner'); assert.equal(mails(m.email), n); assert.doesNotMatch(await text(m.b.go('/account/mods')), /Invitations/);
   await site.db.one("update project_members set declined_at = now() - interval '31 days', asked_at = now() - interval '32 days' where project_id = $1", [project]); assert.equal((await ask()).status, 303);
-  // taken back and sent again, and again: three in a week
-  await a.b.go(`${at}/remove`, { form: { user: String(m.user) } }); assert.equal((await ask()).status, 303); await a.b.go(`${at}/remove`, { form: { user: String(m.user) } }); assert.equal(mailTo(m.email).subject, 'Invitation to the team of asking', 'nothing is said about that'); assert.equal((await ask()).status, 429);
+  // taken back and sent again, and again: six in a week
+  const back = () => a.b.go(`${at}/remove`, { form: { user: String(m.user) } }); await back(); assert.equal(mailTo(m.email).subject, 'Invitation to the team of asking', 'nothing is said about that'); for (let n = 3; n <= 6; n++) { assert.equal((await ask()).status, 303); await back(); } assert.equal((await ask()).status, 429);
   site.s.cache = memoryCache(); assert.equal((await offer()).status, 303); await reply(m.b, project, 'owner', 'no'); assert.match(mailTo(a.email).subject, /declined/); assert.equal((await offer()).status, 409); assert.equal(await ownerOf(project), a.user);
   await site.db.one('delete from project_transfers where project_id = $1', [project]); site.s.cache = memoryCache(); await m.b.go('/preferences/set', { form: { author: String(a.user) } }); for (const go of [ask, offer]) assert.equal((await go()).status, 403, 'who hides the author is not asked');
   // without an answer it ends
@@ -132,7 +132,9 @@ test('nobody gets a mod that they did not agree to: not a contributor, and not o
   const a = await join('owner8'), v = await join('victim8'), { project } = await addMod(site, 'badmod', { owner: a.user }), at = '/account/mods/badmod/team'; await put(project, v.user, 'contributor'); await a.b.go(`${at}/role`, { form: { user: String(v.user), role: 'maintainer' } }); await lock(project);
   assert.equal((await reply(v.b, project, 'team', 'yes')).status, 409); await site.db.one('update project_members set asked_role = null'); assert.equal((await a.b.go(`${at}/role`, { form: { user: String(v.user), role: 'maintainer' } })).status, 409, 'nor asked while it is locked');
   await site.db.one("update project_members set role = 'maintainer' where project_id = $1", [project]); const n = mails(v.email); await a.b.go('/account/data/delete', { form: { sure: '1', mods: 'keep' } });
-  assert.equal(await ownerOf(project), a.user); assert.equal((await rows(project))[0]!.role, 'contributor', 'nobody is left who could take that back'); assert.equal(mails(v.email), n);
+  assert.equal(await ownerOf(project), a.user); assert.equal(mails(v.email), n);
+  // Once it is unlocked, the maintainer gets it, as they agreed to.
+  const mod = await join('mod8'); await site.db.one("update users set role = 'moderator' where user_id = $1", [mod.user]); assert.equal((await mod.b.go(`/moderation/project/${project}/unlock`, { form: {} })).status, 303); assert.equal(await ownerOf(project), v.user); assert.match(mailTo(v.email).subject, /^You are the owner of badmod$/); assert.deepEqual(await rows(project), []);
 });
 
 test('an account that is deleted leaves no invitation behind, and a mod that it passes on is in the log', async () => {
@@ -154,6 +156,8 @@ test('somebody who is removed while their request runs changes nothing', async (
   }
   const now = (await site.db.one('select p.name, r.state::text, r.changelog_md from projects p join releases r using (project_id) where project_id = $1', [project]))!; assert.notEqual(now.name, 'Edited'); assert.deepEqual([now.state, now.changelog_md], ['public', '']);
   // and a mod that changed hands is not deleted by who had it
+  // nor is a comment removed by who is no longer on the team
+  const c = (await site.db.one("insert into comments (project_id, user_id, body_md) values ($1, $2, 'Hello') returning comment_id", [project, a.user]))!.comment_id; await put(project, m.user, 'maintainer'); const undo = meanwhile(/comments/, out), gone = await m.b.go(`/mods/racing/comments/${c}/remove`, { form: {} }); undo(); assert.equal(gone.status, 403); assert.equal((await site.db.one('select hidden_at from comments where comment_id = $1', [c]))!.hidden_at, null);
   await strong(a.user); const back = meanwhile(/editing/, () => site.db.one('update projects set owner_id = $2 where project_id = $1', [project, m.user])), got = await a.b.go('/account/mods/racing/delete', { form: {} }); back(); assert.equal(got.status, 403); assert.equal(await ownerOf(project), m.user);
 });
 
@@ -161,6 +165,8 @@ test('a moderator who was on a mod does not decide about it after leaving or giv
   const a = await join('owner12'), m = await join('mod12'), { project } = await addMod(site, 'mine12', { owner: a.user }), { project: own } = await addMod(site, 'own12', { owner: m.user }); await a.b.go('/account/mods/mine12/team/invite', { form: { username: 'mod12', role: 'maintainer' } }); await reply(m.b, project, 'team', 'yes'); await site.db.one("update users set role = 'moderator' where user_id = $1", [m.user]); await lock(project);
   assert.equal((await m.b.go(`/moderation/project/${project}/unlock`, { form: {} })).status, 403); await m.b.go('/account/mods/mine12/team/leave', { form: {} }); assert.equal((await m.b.go(`/moderation/project/${project}/unlock`, { form: {} })).status, 403, 'left, and still');
   await site.db.one("insert into reports (reporter_id, subject, subject_id, category, body) values ($1, 'project', $2, 'malicious', 'It sends passwords away.')", [a.user, own]); await m.b.go('/account/mods/own12/transfer', { form: { username: 'owner12', stays: 'none' } }); await reply(a.b, own, 'owner', 'yes'); assert.equal(await ownerOf(own), a.user);
+  const { project: third } = await addMod(site, 'third12', { owner: m.user }); await site.db.one("insert into reports (reporter_id, subject, subject_id, category, body) values ($1, 'project', $2, 'malicious', 'It sends passwords away.')", [a.user, third]); await m.b.go('/account/mods/third12/delete', { form: {} }); assert.equal((await site.db.all('select 1 from projects where project_id = $1', [third])).length, 0);
+  const after = await text(m.b.go(`/moderation/project/${third}`)); assert.match(after, /Another moderator has to decide/); assert.doesNotMatch(after, /sends passwords away/);
   const seen = await text(m.b.go(`/moderation/project/${own}`)); assert.match(seen, /Another moderator has to decide/); assert.doesNotMatch(seen, /sends passwords away/);
 });
 
@@ -182,10 +188,29 @@ test('no is no: after three, and after the mod has changed hands', async () => {
   const a = await join('pushy15'), other = await join('second15'), m = await join('calm15'), mods: number[] = []; for (const n of [1, 2, 3, 4]) mods.push((await addMod(site, `spam15-${n}`, { owner: a.user })).project);
   const ask = (b: Browser, n: number) => b.go(`/account/mods/spam15-${n}/team/invite`, { form: { username: 'calm15', role: 'contributor' } });
   for (const n of [1, 2, 3]) { assert.equal((await ask(a.b, n)).status, 303); await reply(m.b, mods[n - 1]!, 'team', 'no'); } assert.equal((await ask(a.b, 4)).status, 403);
+  // a contributor who did not want to be a maintainer is not asked again by way of leaving
+  await site.db.one('update project_members set declined_at = null, accepted_at = now() where project_id = $1', [mods[2]]); await site.db.one('delete from project_members where project_id = $1', [mods[1]]); const at3 = '/account/mods/spam15-3/team'; assert.equal((await a.b.go(`${at3}/role`, { form: { user: String(m.user), role: 'maintainer' } })).status, 303); await reply(m.b, mods[2]!, 'team', 'no'); assert.equal((await rows(mods[2]!))[0]!.on, true, 'and stays a contributor');
+  await a.b.go(`${at3}/remove`, { form: { user: String(m.user) } }); assert.equal((await a.b.go(`${at3}/invite`, { form: { username: 'calm15', role: 'maintainer' } })).status, 409); assert.equal((await m.b.go(at3)).status, 403);
   await a.b.go('/account/mods/spam15-1/transfer', { form: { username: 'second15', stays: 'none' } }); await reply(other.b, mods[0]!, 'owner', 'yes'); await strong(other.user); assert.equal((await ask(other.b, 1)).status, 409);
 });
 
 test('a member whose account is closed is still listed, and can be removed', async () => {
   const a = await join('owner16'), m = await join('closed16'), { project } = await addMod(site, 'listed16', { owner: a.user }), at = '/account/mods/listed16/team'; await put(project, m.user, 'maintainer'); await site.db.one("update users set deleted_at = now(), closure = 'Spam.' where user_id = $1", [m.user]);
   assert.match(await text(a.b.go(at)), /Account closed/); assert.doesNotMatch(await text(site.browser().go('/mods/listed16')), /closed16/); await a.b.go(`${at}/remove`, { form: { user: String(m.user) } }); assert.deepEqual(await rows(project), []);
+});
+
+// On PGlite these run one after another. On a real Postgres, which the checks of a pull request use as well, they meet.
+test('two things at once do not stop each other', async () => {
+  const fine = async (...l: (() => Promise<Response>)[]) => { const got = await Promise.all(l.map((f) => f())); for (const r of got) assert.ok(r.status < 500, `${r.status}: ${(await r.text()).slice(0, 200)}`); };
+  const mod = await join('mod17'); await site.db.one("update users set role = 'moderator' where user_id = $1", [mod.user]); const why = { rule: 'spam', why: 'Nothing but advertising.', mods: '1' };
+  for (let n = 0; n < 4; n++) {
+    site.s.cache = memoryCache(); const a = await join(`both17a${n}`), b = await join(`both17b${n}`), x = await join(`both17c${n}`), { project } = await addMod(site, `both17-${n}`, { owner: a.user }), at = `/account/mods/both17-${n}`, left = { sure: '1', mods: 'keep' };
+    await put(project, x.user, 'maintainer'); await a.b.go(`${at}/transfer`, { form: { username: `both17b${n}`, stays: 'contributor' } });
+    const say = (w: Browser) => w.go(`/mods/both17-${n}/comments`, { form: { body: 'Hello' } }); await fine(() => say(a.b), () => say(b.b), () => say(x.b), () => say(mod.b));
+    const yes = () => b.b.go('/account/invitations', { form: { mod: String(project), as: 'owner', stays: 'contributor', answer: 'yes' } }), invite = () => a.b.go(`${at}/team/invite`, { form: { username: `both17b${n}`, role: 'contributor' } });
+    if (n === 0) await fine(yes, () => a.b.go('/account/data/delete', { form: left })); if (n === 1) await fine(() => x.b.go('/account/data/delete', { form: left }), () => a.b.go('/account/data/delete', { form: left }));
+    if (n === 2) await fine(invite, () => b.b.go('/account/data/delete', { form: left })); if (n === 3) await fine(yes, () => mod.b.go(`/moderation/user/${a.user}/close`, { form: why }), () => mod.b.go(`/moderation/user/${b.user}/close`, { form: why }));
+    const who = await site.db.one("select p.status::text, u.deleted_at is not null and u.closure is not null as closed, u.deleted_at is null as open, exists (select 1 from project_members m join users v using (user_id) where m.project_id = p.project_id and m.role = 'maintainer' and v.deleted_at is null) as heir from projects p join users u on u.user_id = p.owner_id where project_id = $1", [project]);
+    assert.ok(who!.open || (who!.closed ? who!.status === 'locked' : !who!.heir), `a mod nobody answers for: ${n} ${JSON.stringify(who)}`);
+  }
 });

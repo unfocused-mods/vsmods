@@ -1,4 +1,5 @@
 // Comments on a mod: one level of replies, and bug reports among them. Those from the official Mod DB say so.
+import { holdMod, stillMay } from '../team.ts';
 import { Hono } from 'hono';
 import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { recount, type Project } from '../catalogue/project.ts';
@@ -58,6 +59,7 @@ comments.post('/mods/:slug/comments', async (c) => {
   await limit(c, 'comment', 20, 600);
   const about = kind === 'bug' ? [text(f, 'mod_version', 40) && `Mod ${text(f, 'mod_version', 40)}`, text(f, 'game_version', 20) && `Game ${text(f, 'game_version', 20)}`].filter(Boolean).join(', ') : '';
   const id = await db.tx(async (t) => {
+    if (!await holdMod(t, [me.user_id], p.id)) throw new Refused('This account is closed.', 403);
     if (parent && !await t.one('select 1 from comments where comment_id = $1 and project_id = $2 and parent_id is null and hidden_at is null', [parent, p.id])) throw new Refused('That comment is gone.', 404);
     const r = await t.one('insert into comments (project_id, parent_id, user_id, kind, about, body_md) values ($1, $2, $3, $4, $5, $6) returning comment_id', [p.id, parent, me.user_id, parent ? 'comment' : kind, parent ? '' : about, body]);
     await recount(t, p.id); return r!.comment_id;
@@ -73,6 +75,7 @@ comments.post('/mods/:slug/comments/:id/edit', async (c) => {
 comments.post('/mods/:slug/comments/:id/remove', async (c) => {
   const me = signedIn(c), p = await projectAt(c), { db } = c.get('s'), id = Number(c.req.param('id')), team = p.role === 'owner' || p.role === 'maintainer';
   await db.tx(async (t) => {
+    if (team && !await t.one('select 1 from comments where comment_id = $1 and user_id = $2', [id, me.user_id])) await stillMay(t, me, p.id); else await holdMod(t, [me.user_id], p.id);
     const r = await t.one('update comments c set hidden_at = now() where comment_id = $1 and project_id = $2 and ($3 or c.user_id = $4) and hidden_at is null returning c.user_id', [id, p.id, team, me.user_id]); if (!r) throw new Refused('That is not your comment.', 403);
     if (Number(r.user_id) !== Number(me.user_id)) await t.one("insert into audit_log (actor_id, via, action, subject, subject_id) values ($1, 'session', 'comment.remove', 'comment', $2)", [me.user_id, id]);
     await recount(t, p.id);

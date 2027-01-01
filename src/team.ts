@@ -35,24 +35,26 @@ export const askedOf = (db: Db, user: number): Promise<Asked[]> => db.all<Asked>
     join projects p using (project_id) join users u on u.user_id = p.owner_id order by x.asked_at desc`, [user]);
 
 // ---- one change at a time
-/** For whatever changes a mod, at the start of its transaction: nobody else changes it until this is done, and whoever does may still do so.
- *  They were asked before the form was read or the file copied, and can have been removed since. */
-export async function stillMay(t: Db, me: { user_id: number }, id: number, roles: readonly string[] = ['owner', 'maintainer']): Promise<void> {
-  // The person first, then the mod: an account is deleted and closed in this order too.
-  if (!await t.one('select 1 from users where user_id = $1 and deleted_at is null for key share', [me.user_id])) throw new Refused('This account is closed.', 403);
-  if (!await t.one('select 1 from projects where project_id = $1 for update', [id])) throw new Refused('Mod not found.', 404);
+/** At the start of a transaction: first these people, in one order, and then the mod. An account is deleted and closed in this order too, so nothing waits for each other.
+ *  Nobody else changes the mod until this is done. False when one of the accounts is closed. */
+export async function holdMod(t: Db, people: number[], id: number): Promise<boolean> {
+  const l = [...new Set(people.map(Number))], open = await t.all('select user_id from users where user_id = any ($1::bigint[]) and deleted_at is null order by user_id for key share', [l]);
+  if (!await t.one('select 1 from projects where project_id = $1 for update', [id])) throw new Refused('Mod not found.', 404); return open.length === l.length;
+}
+/** For whatever changes a mod: whoever does may still do so. They were asked before the form was read or the file copied, and can have been removed since. `other` is somebody whom it is about. */
+export async function stillMay(t: Db, me: { user_id: number }, id: number, roles: readonly string[] = ['owner', 'maintainer'], other?: number): Promise<void> {
+  if (!await holdMod(t, other === undefined ? [me.user_id] : [me.user_id, other], id)) throw new Refused('This account is closed.', 403);
   // Asked on its own: a statement that waited for the lock would still see the team from before.
   const role = (await t.one("select case when p.owner_id = $2 then 'owner' else (select m.role::text from project_members m where m.project_id = p.project_id and m.user_id = $2 and m.accepted_at is not null) end as role from projects p where project_id = $1", [id, me.user_id]))?.role as string | null;
   if (!role) throw new Refused('This is not your mod.', 403); if (!roles.includes(role)) throw new Refused(roles.length === 1 ? 'Only the owner can do this.' : 'This is not your mod.', 403);
 }
 interface Held { name: string; slug: string; status: string; owner_id: number; owner: string; owner_handle: string; owner_email: string | null }
 const modNow = async (t: Db, id: number): Promise<Held> => (await t.one<Held>('select p.name, p.slug::text, p.status::text, p.owner_id, u.display_name as owner, u.handle::text as owner_handle, u.email::text as owner_email from projects p join users u on u.user_id = p.owner_id where p.project_id = $1', [id]))!;
-async function own(t: Db, me: Me, id: number): Promise<Held> { await stillMay(t, me, id, ['owner']); return modNow(t, id); }
-/** For an answer: whoever gives it is not on the mod yet. Both people first, in one order, and then the mod. */
+async function own(t: Db, me: Me, id: number, other?: number): Promise<Held> { await stillMay(t, me, id, ['owner'], other); return modNow(t, id); }
+/** For an answer: whoever gives it is not on the mod yet. */
 async function asked(t: Db, me: Me, id: number): Promise<Held> {
-  const was = (await t.one('select owner_id from projects where project_id = $1', [id]))?.owner_id, l = await t.all('select user_id from users where user_id = any ($1::bigint[]) and deleted_at is null order by user_id for key share', [[me.user_id, was ?? 0]]);
-  await t.one('select 1 from projects where project_id = $1 for update', [id]); const p = await modNow(t, id);
-  if (!p || p.owner_id !== was || l.length < (was === me.user_id ? 1 : 2)) throw new Refused('This invitation has ended.', 404); return p;
+  const was = (await t.one('select owner_id from projects where project_id = $1', [id]))?.owner_id, all = await holdMod(t, [me.user_id, was ?? 0], id), p = await modNow(t, id);
+  if (!all || p.owner_id !== was) throw new Refused('This invitation has ended.', 404); return p;
 }
 /** Nobody is asked to join or to take over what nobody can open. */
 function settled(p: Held): void { if (p.status === 'draft') throw new Refused(`Finish ${p.name} first.`, 409); if (p.status === 'locked') throw new Refused('Locked by a moderator.', 409); }
@@ -81,7 +83,7 @@ const answer = (s: Services): string[] => ['', `Accept or decline: ${s.config.or
 const roleText = (role: Role): string => `Role: ${roleName(role)}. ${ROLES.find(([k]) => k === role)![2]}`;
 export async function invite(s: Services, me: Me, id: number, u: Person, role: Role, limits: () => Promise<void>): Promise<Told> {
   const p = await ask(s, async (t) => {
-    const p = await own(t, me, id); settled(p); await forgetAsked(t, id);
+    const p = await own(t, me, id, u.user_id); settled(p); await forgetAsked(t, id);
     const had = await t.one('select accepted_at, declined_at from project_members where project_id = $1 and user_id = $2', [id, u.user_id]);
     if (had) throw new Refused(had.accepted_at ? `${u.name} is on the team already.` : had.declined_at ? `${u.name} declined, and can be invited again on ${againOn(had.declined_at)}.` : `${u.name} is invited already.`, 409);
     await willing(t, p, u); if ((await t.one('select count(*)::int as n from project_members where project_id = $1 and (accepted_at is not null or declined_at is null)', [id]))!.n >= MOST) throw new Refused(`A team has up to ${MOST} people.`, 409); return p;
@@ -116,15 +118,20 @@ export async function setMember(s: Services, me: Me, id: number, user: number, r
 /** Out of the team, or an invitation taken back. The mod is not offered to them any more either. */
 export async function removeMember(s: Services, me: Me, id: number, user: number): Promise<Told> {
   const [p, was, email] = await s.db.tx(async (t) => {
-    const p = await own(t, me, id), m = await t.one('delete from project_members where project_id = $1 and user_id = $2 and (accepted_at is not null or declined_at is null) returning accepted_at, role::text', [id, user]); if (!m) throw new Refused('Not on the team.', 404);
+    const p = await own(t, me, id), m = await takeOff(t, id, user); if (!m) throw new Refused('Not on the team.', 404);
     await notOffered(t, id, user); await log(t, me, 'team.remove', id, { user, role: m.role, invitation: !m.accepted_at }); return [p, m, (await t.one('select email::text from users where user_id = $1 and deleted_at is null', [user]))?.email as string | null] as const;
   });
   return was.accepted_at ? tell(s, email, `You are no longer on the team of ${p.name}`, [`${p.owner} (${p.owner_handle}) removed you from the team of ${p.name}${where(s, p)}`]) : 'none';
 }
+/** Who declined to be a maintainer has still declined afterwards, and is not asked again any sooner. */
+async function takeOff(t: Db, id: number, user: number): Promise<{ role: string; accepted_at: Date | null } | undefined> {
+  const m = await t.one<{ role: string; accepted_at: Date | null; declined_at: Date | null }>('select role::text, accepted_at, declined_at from project_members where project_id = $1 and user_id = $2 and (accepted_at is not null or declined_at is null)', [id, user]); if (!m) return undefined;
+  await t.one(m.declined_at ? 'update project_members set accepted_at = null, asked_role = null where project_id = $1 and user_id = $2' : 'delete from project_members where project_id = $1 and user_id = $2', [id, user]); return m;
+}
 const notOffered = (t: Db, id: number, user: number) => t.one('delete from project_transfers where project_id = $1 and user_id = $2 and declined_at is null', [id, user]);
 export async function leave(s: Services, me: Me, id: number): Promise<void> {
   await s.db.tx(async (t) => {
-    await stillMay(t, me, id, ROLES.map(([k]) => k)); const m = await t.one('delete from project_members where project_id = $1 and user_id = $2 returning role::text', [id, me.user_id]);
+    await stillMay(t, me, id, ROLES.map(([k]) => k)); const m = await takeOff(t, id, me.user_id);
     await notOffered(t, id, me.user_id); await log(t, me, 'team.leave', id, { role: m!.role });
   });
 }
@@ -143,7 +150,7 @@ export async function passTo(t: Db, id: number, to: number, stays: Role | null):
 const afterwards = (who: string, stays: Role | null): string => `${who} ${stays ? `is on the team as ${roleName(stays).toLowerCase()} afterwards.` : 'is not on the team afterwards.'}`;
 export async function offer(s: Services, me: Me, id: number, u: Person, stays: Role | null, limits: () => Promise<void>): Promise<Told> {
   const p = await ask(s, async (t) => {
-    const p = await own(t, me, id); settled(p); await forgetAsked(t, id); const l = await offersOf(t, id), now = l.find((x) => !x.declined_at), no = l.find((x) => x.declined_at && Number(x.user_id) === Number(u.user_id));
+    const p = await own(t, me, id, u.user_id); settled(p); await forgetAsked(t, id); const l = await offersOf(t, id), now = l.find((x) => !x.declined_at), no = l.find((x) => x.declined_at && Number(x.user_id) === Number(u.user_id));
     if (now) throw new Refused(`It is offered to ${now.name}. Cancel that first.`, 409); if (no) throw new Refused(`${u.name} declined, and can be asked again on ${againOn(no.declined_at!)}.`, 409); await willing(t, p, u); return p;
   }, limits, async (t) => {
     await t.one('delete from project_transfers where project_id = $1 and declined_at is null', [id]);  // to somebody whose account is closed
@@ -165,3 +172,11 @@ export async function answerOffer(s: Services, me: Me, id: number, yes: boolean,
   if (yes) await tell(s, p.owner_email, `${p.name} has a new owner`, [`${me.display_name} (${me.handle}) is now the owner of ${p.name}${where(s, p)}`, '', stays ? `You are on its team as ${roleName(stays).toLowerCase()}.` : 'You are not on its team.']);
   else await tell(s, p.owner_email, `${p.name}: offer declined`, [`${me.display_name} (${me.handle}) declined to take over ${p.name}${where(s, p)}`]);
 }
+
+/** A mod whose owner deleted their account goes to the maintainer who has been one for longest. They agreed to it when they became one. */
+export async function toHeir(t: Db, id: number): Promise<{ name: string; slug: string; email: string | null } | null> {
+  const from = (await t.one('select owner_id from projects where project_id = $1', [id]))!.owner_id, h = await t.one("select u.user_id, u.email::text from project_members m join users u using (user_id) where m.project_id = $1 and m.role = 'maintainer' and m.accepted_at is not null and u.deleted_at is null and u.user_id <> $2 order by m.accepted_at, u.user_id limit 1", [id, from]); if (!h) return null;
+  await passTo(t, id, h.user_id, null); await t.one("insert into audit_log (via, action, subject, subject_id, detail) values ('session', 'project.transfer', 'project', $1, $2::text::jsonb)", [id, JSON.stringify({ from, to: h.user_id, stays: null })]);
+  return { ...(await t.one('select name, slug::text from projects where project_id = $1', [id])) as { name: string; slug: string }, email: h.email };
+}
+export const tellHeir = (s: Services, m: { name: string; slug: string; email: string | null }): Promise<Told> => tell(s, m.email, `You are the owner of ${m.name}`, [`The owner of ${m.name} deleted their account. You are its maintainer, and so its new owner: ${s.config.origin}/account/mods/${m.slug}/team`]);

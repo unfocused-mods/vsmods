@@ -6,6 +6,7 @@ import { ERASED } from './housekeeping.ts';
 import { Refused } from './http.ts';
 import { tell, type Told } from './lib/tell.ts';
 import { settle } from './publish/publish.ts';
+import { tellHeir, toHeir } from './team.ts';
 import type { Db, Services } from './services.ts';
 
 /** What somebody can report something for, and what it can be said about. */
@@ -43,8 +44,9 @@ function fair(me: Me, whose: { user_id: number | null; role?: string | null; mem
   if (whose.role && whose.role !== 'user') throw new Refused('Only an admin can do this to a moderator.', 403);
 }
 /** Whether $2 is on the team of the mod, or was on it or had it within the year that the log goes back. Otherwise leaving it, or handing it to a friend, would be enough to decide about it. */
-const TOOK_PART = `(exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = $2 and m.accepted_at is not null) or exists (select 1 from audit_log a where a.subject = 'project' and a.subject_id = p.project_id
-  and ((a.action in ('team.join', 'team.leave') and a.actor_id = $2) or (a.action = 'team.remove' and a.detail ->> 'invitation' = 'false' and a.detail ->> 'user' = $2::bigint::text) or (a.action = 'project.transfer' and $2::bigint::text in (a.detail ->> 'from', a.detail ->> 'to')))))`;
+const WAS_ON = (mod: string): string => `exists (select 1 from audit_log a where a.subject = 'project' and a.subject_id = ${mod}
+  and ((a.action in ('team.join', 'team.leave', 'project.delete') and a.actor_id = $2) or (a.action = 'team.remove' and a.detail ->> 'invitation' = 'false' and a.detail ->> 'user' = $2::bigint::text) or (a.action = 'project.transfer' and $2::bigint::text in (a.detail ->> 'from', a.detail ->> 'to'))))`;
+const TOOK_PART = `(exists (select 1 from project_members m where m.project_id = p.project_id and m.user_id = $2 and m.accepted_at is not null) or ${WAS_ON('p.project_id')})`;
 
 // ---- telling people
 const contact = (s: Services) => s.config.operator.contact ?? 'the contact address (not set)';
@@ -65,10 +67,12 @@ export async function lockMod(s: Services, me: Me, id: number, g: Ground): Promi
   return tell(s, p.email, `${p.name} was locked`, [`A moderator locked your mod ${p.name}: ${at(s, p)}`, 'Only you and its team can open it, and the game warns players who have it.', ...because(s, g), '', `You can still edit it and add versions: ${s.config.origin}/account/mods/${p.slug}`, `Once the reason is gone, write to ${contact(s)}.`, ...objection(s)]);
 }
 export async function unlockMod(s: Services, me: Me, id: number, why: string): Promise<Told> {
-  const p = await act(s, me, { why }, async (t) => {
+  const [p, heir] = await act(s, me, { why }, async (t) => {
     const p = await modOf(t, me, id); if (p.status !== 'locked') throw new Refused('It is not locked.', 409);
-    await t.one("update projects set status = coalesce(locked_from, 'private'), locked_from = null, lock_reason = null where project_id = $1", [id]); return p;
+    await t.one("update projects set status = coalesce(locked_from, 'private'), locked_from = null, lock_reason = null where project_id = $1", [id]);
+    return [p, await t.one('select 1 from users where user_id = $1 and deleted_at is not null and closure is null', [p.user_id]) ? await toHeir(t, id) : null] as const;  // its owner has left since
   });
+  if (heir) return tellHeir(s, heir);
   return tell(s, p.email, `${p.name} was unlocked`, [`A moderator unlocked your mod ${p.name}: ${at(s, p)}`, why && `\n${why}`]);
 }
 
@@ -185,7 +189,8 @@ export async function setRole(s: Services, me: Me, id: number, role: string): Pr
 const OWNER: Record<Kind, string> = { project: `select owner_id as user_id, ${TOOK_PART} as member from projects p where project_id = $1`, comment: 'select user_id, $2::bigint is null as member from comments where comment_id = $1', user: 'select user_id, $2::bigint is null as member from users where user_id = $1' };
 /** Whether this moderator may read and answer reports about it. They name who sent them. */
 export async function mayJudge(db: Db, me: Me, kind: Kind, id: number): Promise<boolean> {
-  const x = await db.one(`select x.user_id, x.member, u.role::text from (${OWNER[kind]}) x left join users u on u.user_id = x.user_id`, [id, me.user_id]); if (!x) return true;
+  const x = await db.one(`select x.user_id, x.member, u.role::text from (${OWNER[kind]}) x left join users u on u.user_id = x.user_id`, [id, me.user_id]);
+  if (!x) return me.role === 'admin' || kind !== 'project' || !await db.one(`select 1 where ${WAS_ON('$1::bigint')}`, [id, me.user_id]);  // deleted, perhaps by themselves
   try { fair(me, x as { user_id: number; role: string; member: boolean }); return true; } catch { return false; }
 }
 /** The same answer to everybody who reported it. */

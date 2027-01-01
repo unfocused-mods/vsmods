@@ -1,8 +1,7 @@
 // Deleting an account. The row in users stays, with nothing left in it, so that versions and log entries still point at somebody.
 import { ERASED } from '../housekeeping.ts';
-import { tell } from '../lib/tell.ts';
 import type { Db, Services } from '../services.ts';
-import { passTo } from '../team.ts';
+import { tellHeir, toHeir } from '../team.ts';
 
 export type Choice = 'remove' | 'keep';
 /** What becomes of one mod. "choice" is for its owner to say. */
@@ -15,28 +14,28 @@ export async function ownedMods(db: Db, user: number): Promise<Owned[]> {
     from projects p left join lateral (select u.user_id, u.display_name, u.handle from project_members m join users u using (user_id)
       where m.project_id = p.project_id and m.role = 'maintainer' and m.accepted_at is not null and u.deleted_at is null and u.user_id <> p.owner_id order by m.accepted_at, u.user_id limit 1) h on true
     where p.owner_id = $1 order by lower(p.name), p.project_id`, [user]);
-  // Somebody else's work too: it goes to them. A locked mod goes to nobody: whoever gets it would answer for it. It has to stay, as one with a blocked version has to, because players who have it are warned by it. A private one is closed to everybody else already, so there is nobody to leave it up for.
+  // Somebody else's work too: it goes to them. A locked mod goes to them only when it is unlocked, because whoever has it answers for it. It has to stay, as one with a blocked version has to: players who have it are warned by it. A private one is closed to everybody else already, so there is nobody to leave it up for.
   return l.map(({ held, ...m }) => ({ ...m, fate: m.heir && m.status !== 'locked' ? 'passes' : held ? 'held' : m.status === 'private' || m.status === 'draft' ? 'removed' : 'choice' }));
 }
 
+const inTurn = async <A, B>(l: A[], f: (x: A) => Promise<B>): Promise<B[]> => { const out: B[] = []; for (const x of l) out.push(await f(x)); return out; };
 /** Everything at once, or nothing. False when there is no such account any more. */
 export async function deleteAccount(s: Services, user: number, choice: Choice): Promise<{ email: string | null } | false> {
   const done = await s.db.tx(async (t) => {
-    const u = await t.one('select email::text as email from users where user_id = $1 and deleted_at is null for update', [user]); if (!u) return false;
-    await t.one('select 1 from projects where owner_id = $1 order by project_id for update', [user]);  // one of them can be changing hands just now
-    await t.all('select 1 from users where user_id = any ($1::bigint[]) order by user_id for key share', [(await ownedMods(t, user)).map((m) => m.heir).filter((x) => x)]);  // and who gets one can be leaving
+    // Everybody it is about first, in one order, and then the mods: src/team.ts has the same order. One of the mods can be changing hands just now, and who gets one can be leaving too.
+    const heirs = (await ownedMods(t, user)).map((m) => m.heir).filter((x) => x !== null);
+    for (const id of [...new Set([user, ...heirs])].sort((a, b) => a - b)) await t.one(`select 1 from users where user_id = $1 for ${id === user ? 'update' : 'key share'}`, [id]);
+    await t.one('select 1 from projects where owner_id = $1 order by project_id for update', [user]);
+    const u = await t.one('select email::text as email from users where user_id = $1 and deleted_at is null', [user]); if (!u) return false;
     const mods = await ownedMods(t, user), gone = mods.filter((m) => m.fate === 'removed' || (m.fate === 'choice' && choice === 'remove')).map((m) => m.id);
 
-    for (const m of mods.filter((x) => x.fate === 'passes')) {
-      await passTo(t, m.id, m.heir!, null); await t.one("insert into audit_log (via, action, subject, subject_id, detail) values ('session', 'project.transfer', 'project', $1, $2::text::jsonb)", [m.id, JSON.stringify({ from: user, to: m.heir, stays: null })]);
-    }
-    const passed = await t.all<{ name: string; slug: string; email: string | null }>('select p.name, p.slug::text, u.email::text from projects p join users u on u.user_id = p.owner_id where p.project_id = any ($1::bigint[])', [mods.filter((x) => x.fate === 'passes').map((m) => m.id)]);
+    const passed = (await inTurn(mods.filter((x) => x.fate === 'passes'), (m) => toHeir(t, m.id))).filter((m) => m !== null);
     if (gone.length) await removeMods(t, gone);
     // Nobody is left who could take these back, so nothing may publish to the mods that stay.
     for (const table of ['trusted_publishers', 'webhooks']) await t.one(`delete from ${table} where project_id in (select project_id from projects where owner_id = $1)`, [user]);
     await t.one('delete from project_transfers where project_id in (select project_id from projects where owner_id = $1)', [user]);
     await t.one('delete from project_members where accepted_at is null and project_id in (select project_id from projects where owner_id = $1)', [user]);
-    await t.one("update project_members set role = 'contributor', asked_role = null where project_id in (select project_id from projects where owner_id = $1)", [user]);
+    await t.one('update project_members set asked_role = null where asked_role is not null and project_id in (select project_id from projects where owner_id = $1)', [user]);
 
     // Comments go. One that others replied to leaves "Comment removed." in its place.
     const talked = (await t.all('select distinct project_id from comments where user_id = $1', [user])).map((r) => r.project_id);
@@ -55,7 +54,7 @@ export async function deleteAccount(s: Services, user: number, choice: Choice): 
     await t.one("update users set handle = 'deleted-' || user_id, display_name = 'Deleted user', email = null, email_verified = null, role = 'user', bio = '', website = '', avatar = '', deleted_at = now() where user_id = $1", [user]);
     return { email: u.email as string | null, passed };
   });
-  if (done) for (const m of done.passed) await tell(s, m.email, `You are the owner of ${m.name}`, [`The owner of ${m.name} deleted their account. You are its maintainer, and so its new owner: ${s.config.origin}/account/mods/${m.slug}/team`]);
+  if (done) for (const m of done.passed) await tellHeir(s, m);
   return done && { email: done.email };
 }
 

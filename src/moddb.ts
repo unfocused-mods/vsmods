@@ -135,7 +135,7 @@ const shortName = (m: { name: string; id: number }) => { const n = m.name.trim()
 export async function startImport(s: Services, me: Me, mod: TheirPage, picked: TheirRelease[]): Promise<string> {
   const details = await detailsOf(s.db, mod), { slug, ids } = await s.db.tx(async (t) => {
     const had = await t.one('select project_id, slug::text, owner_id from projects where official_id = $1', [mod.id]);
-    if (had && Number(had.owner_id) !== me.user_id) throw new Refused(`${mod.name} is already here.`, 409);
+    if (had && Number(had.owner_id) !== me.user_id) throw new Refused(`${mod.name} is already here.`, 409); if (had) await stillMay(t, me, had.project_id, ['owner']);
     const slug = had ? had.slug as string : await freeSlug(t, details.name, picked[0]!.id || 'mod'), project = had ? had.project_id as number : await newProject(t, me, details, mod.side, slug, { id: mod.id, page: mod.page });
     const rows = [...picked.map((r, i) => ({ position: i, ...waitingFor(mod, r) })), ...(had ? [] : imagesOf(mod)), talkAbout(s, mod)];
     await t.one("delete from imports where project_id = $1 and kind = 'comments'", [project]);
@@ -201,7 +201,7 @@ export async function copyOne(s: Services, id: number): Promise<void> {
     if (j.kind === 'comments') { await copyTalk(s, j.project_id, j.detail); await s.db.one("update imports set state = 'done', problem = '', detail = '{}' where import_id = $1", [id]); return; }
     const r = await s.fetch(j.url, { headers: { 'user-agent': 'vsmods', 'accept-encoding': 'identity' }, signal: AbortSignal.timeout(10 * 60_000) }).catch(() => null); if (!r?.ok || !r.body) throw new Error('The Mod DB did not send the file.');
     const size = Number(r.headers.get('content-length')) || undefined;
-    if (j.kind === 'image') await addPicture(s, j.project_id, r.body, size, j.position);
+    if (j.kind === 'image') await addPicture(s, j.project_id, r.body, size, j.position, async (t) => { await stillMay(t, j as { user_id: number }, j.project_id); if (!await t.one('select 1 from imports where import_id = $1', [id])) throw new Refused('This import was removed.'); });
     else await copyFile(s, id, j.project_id, j.user_id, j.file_name, r.body, size);
     await s.db.one("update imports set state = 'done', detail = '{}' where import_id = $1", [id]);
   } catch (e) {
@@ -215,7 +215,7 @@ async function copyFile(s: Services, job: number, project: number, user: number,
   try {
     await placeFile(s, u);
     await s.db.tx(async (t) => {
-      await t.one('select 1 from projects where project_id = $1 for update', [project]);  // the files of one mod go in one after another
+      await stillMay(t, me, project);  // the files of one mod go in one after another
       const d = (await t.one('select detail from imports where import_id = $1', [job]))?.detail as FileDetail | undefined; if (!d) throw new Refused('This import was removed.');  // read only now: the author may have answered while the file came in
       const held = await t.one('select state::text, project_id, official_id from mod_ids where identifier = $1', [u.info.id]);
       if (Number(held?.project_id) !== project) {
