@@ -7,10 +7,10 @@ import { emptyQuery, every, linesOf, TICK_KEYS, TICKS, words, type Query } from 
 
 export interface Card {
   id: number; slug: string; name: string; summary: string; handle: string; author: string; avatar: string; owner_id: number; category_id: string; kind: string; tags: string[];
-  downloads: number; follows: number; comments: number; updated_at: Date; published_at: Date; side: string | null; lines: string[]; labels: bigint; obsolete: boolean; obsolete_note: string; image: string | null; /** A smaller copy of it, when there is one. */ small: string | null; ids: string[];
+  downloads: number; follows: number; comments: number; updated_at: Date; published_at: Date; side: string | null; lines: string[]; labels: bigint; obsolete: boolean; obsolete_note: string; image: string | null; /** A smaller copy of it, when there is one. */ small: string | null; /** About square, or taller. */ tall: boolean; ids: string[];
 }
 const COLUMNS = `p.project_id as id, p.slug::text, p.name, p.summary, u.handle::text, u.display_name as author, u.avatar, p.owner_id, p.category_id, p.kind::text, p.tags, p.downloads, p.follows, p.comment_count as comments,
-  p.updated_at, p.published_at, p.side::text, p.game_lines as lines, p.labels, p.obsolete, p.obsolete_note, (select i.object_key from project_images i where i.project_id = p.project_id and i.role = 'card') as image, (select i.small from project_images i where i.project_id = p.project_id and i.role = 'card') as small,
+  p.updated_at, p.published_at, p.side::text, p.game_lines as lines, p.labels, p.obsolete, p.obsolete_note, (select i.object_key from project_images i where i.project_id = p.project_id and i.role = 'card') as image, (select i.small from project_images i where i.project_id = p.project_id and i.role = 'card') as small, coalesce((select i.height >= 0.9 * i.width from project_images i where i.project_id = p.project_id and i.role = 'card'), false) as tall,
   array(select m.identifier from mod_ids m where m.project_id = p.project_id order by 1) as ids`;
 const FROM = 'from projects p join users u on u.user_id = p.owner_id';
 const asCard = (r: any): Card => ({ ...r, labels: BigInt(r.labels) });
