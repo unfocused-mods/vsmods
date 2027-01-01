@@ -50,6 +50,8 @@ export interface Services {
   db: Db;
   files: Files;
   cache: Cache;
+  /** In this process only, and small: what everybody is shown and may be a minute old. See lib/kept.ts. */
+  near: Cache;
   mail: Mail;
   fetch: typeof fetch;
   /** The drawings in public/art, by name. Empty where there are none. */
@@ -58,5 +60,9 @@ export interface Services {
   count(release: number, source: DownloadSource): void;
   /** Copies files from the official Mod DB in the background: the numbers of rows in `imports`. */
   copyLater(imports: number[]): Promise<void>;
+  /** A smaller copy of a picture, as WebP. Null: this one cannot be made smaller, or not now. Missing where nothing can do it. */
+  shrink?(picture: ReadableStream<Uint8Array>): Promise<Uint8Array | null>;
+  /** The folder with the scripts and styles, "/s/1a2b3c4d". Its name changes with what is in it, so that browsers keep them for good. Empty in development. */
+  shelf: string;
 }
 export type DownloadSource = 'web' | 'game' | 'server' | 'pack' | 'api';

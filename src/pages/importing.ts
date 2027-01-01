@@ -1,7 +1,7 @@
 // Bringing mods over from the official Mod DB: proving which account there is yours, choosing, and watching the copy.
 import { Hono } from 'hono';
 import { confirmed, limit, PUBLISHING, Refused, signedIn, type App, type Ctx } from '../http.ts';
-import { bioCode, canFinish, copyAgain, discard, holdersOf, link, linkedTo, modsOf, readMod, startImport, startMany, unfinishedOf, whoHas, type Person, type TheirMod, type Unfinished } from '../moddb.ts';
+import { bioCode, canFinish, copyAgain, discard, holdersOf, link, linkedTo, modsOf, readMod, startImport, startMany, unfinishedOf, unlink, whoHas, type Person, type TheirMod, type Unfinished } from '../moddb.ts';
 import { disclosureOf } from '../catalogue/project.ts';
 import { finishMod, officialUrl, readDeclaration, readDetails, readReason } from '../publish/publish.ts';
 import type { Db } from '../services.ts';
@@ -41,7 +41,7 @@ importing.post('/account/import/verify', async (c) => {
   const found = await whoHas(s, people, await bioCode(s, me.user_id, name)); if (!found) throw new Refused(`The code is not in the Bio of ${name}. Save the profile on the Mod DB, then verify again.`);
   await link(s, s.db, me.user_id, found); return c.redirect('/account/import', 303);
 });
-importing.post('/account/import/unlink', async (c) => { const me = signedIn(c); await c.get('s').db.one("delete from user_identities where user_id = $1 and provider = 'moddb'", [me.user_id]); return c.redirect('/account/import', 303); });
+importing.post('/account/import/unlink', async (c) => { const me = signedIn(c); await unlink(c.get('s'), me.user_id); return c.redirect('/account/import', 303); });
 
 // ---- many at once. The questions are answered afterwards, and until then only the author can open them.
 importing.post('/account/import/many', async (c) => {
@@ -80,7 +80,7 @@ importing.get('/account/mods/:slug/finish', async (c) => {
   const v = await viewOf(c), own = p.owner_id === me.user_id, next = own ? after(l, p.id) : undefined, ready = l.filter((x) => x.id !== p.id && canFinish(x)).length, copies = await givenBefore(db, me.user_id, p.id), was = c.req.query('done') ? await db.one('select name, slug::text from projects where slug = $1 and owner_id = $2', [c.req.query('done'), me.user_id]) : undefined;
   return page(c, { v, title: `Finish ${p.name}`, index: false, side: accountNav(c, v), scripts: ['/publish.js', '/import.js'], main: html`<p class="crumb"><a href="/account/import/finish">Unfinished mods</a></p>${titled(p.name, html`${next && html`<a class="btn" href="/account/mods/${next.slug}/finish">Skip</a>`}${draft && own && html`<button class="btn" form="discard">Remove</button>`}`)}
 ${was && html`<p class="intro"><span class="hl">Finished:</span> <a href="/mods/${was.slug}">${was.name}</a></p>`}<p class="intro" id="copied" data-live>${draft ? html`<a href="/mods/${p.slug}">Private</a> until finished.` : `${many(todo.held + todo.coming, 'new version')}.`} <a href="${here}/import">${stateOf(todo)}</a>.${next && ` ${many(ready, 'more mod')} to finish.`}</p>${draft && html`<form id="discard" method="post" action="${here}/discard"></form>`}
-<form id="declare" method="post" data-kind="finish" ${attr('data-compiled', todo.compiled)}>${draft && html`${nameBox(p)}${await categoryBox(db, p.category_id)}${sourceBox(p)}`}${declaration({ copies })}<div id="held-programs" data-live="once">${programsBox(todo.programs)}</div>
+<form id="declare" method="post" data-kind="finish" ${attr('data-compiled', todo.compiled)}>${draft && html`${nameBox(p)}${categoryBox(v, p.category_id)}${sourceBox(p)}`}${declaration({ copies })}<div id="held-programs" data-live="once">${programsBox(todo.programs)}</div>
 ${draft && html`${visibilityBox()}<details class="extra"><summary>Tags, description, links</summary>${await optionalBoxes(db, p)}</details>`}${finish(next ? 'Finish and open next' : 'Finish', next && html`<button class="btn" name="then" value="stop" data-publish disabled>Finish</button>`)}</form>` });
 });
 importing.post('/account/mods/:slug/finish', async (c) => {
@@ -108,6 +108,7 @@ importing.get('/account/import/:id{[0-9]+}', async (c) => {
   return page(c, { v, title: `Import ${m.name}`, index: false, side: accountNav(c, v), main: html`<p class="crumb"><a href="/account/import">Import from the Mod DB</a></p><h1 class="${m.name.length > 26 ? 'long' : ''}">${m.name}</h1><form method="post">
 ${section('Versions', html`<div class="wide versions"><table class="vers-list"><thead><tr><th>Version</th><th>Game versions</th><th>Date</th><th></th></tr></thead><tbody>${list.map(row)}</tbody></table></div>`, can ? `${can} of ${list.length} can be imported. The files are copied unchanged and keep their dates.` : 'Nothing to import.')}
 ${!had && section('Images', html`<p>${m.images.length ? `${many(m.images.length, 'image')} will be copied.` : 'None.'}</p>`)}
+${section('Comments and download counts', html`<p>Imported too, and marked as imported.</p>`)}
 ${can > 0 && html`<p class="act publish"><button class="btn go">Import</button><span>Next: AI usage and the other required fields.</span></p>`}</form>` });
 });
 importing.post('/account/import/:id{[0-9]+}', async (c) => {
@@ -124,7 +125,7 @@ importing.get('/account/mods/:slug/import', async (c) => {
   if (c.req.query('open') && l.length && !waiting && !failed && p.status !== 'draft') return c.redirect(modUrl(p));
   const row = (x: Record<string, any>) => html`<tr><td>${x.file_name}</td><td>${x.state === 'done' ? 'Copied' : x.state === 'waiting' ? 'Waiting' : html`<span class="hl">Failed</span> ${x.problem}`}</td></tr>`;
   return page(c, { v, title: `Import ${p.name}`, index: false, side: accountNav(c, v), scripts: ['/import.js'], main: html`<div id="copy-head" data-live>${titled(p.name, html`${draft && p.role === 'owner' && html`<button class="btn" form="discard">Remove</button>`}${!draft && html`<a class="btn" href="/account/mods/${p.slug}">Edit</a>`}${todo ? html`<a class="btn go" href="/account/mods/${p.slug}/finish">Finish</a>` : !draft && html`<a class="btn go" href="/mods/${p.slug}">View</a>`}`)}</div>${draft && html`<form id="discard" method="post" action="/account/mods/${p.slug}/discard"></form>`}<div id="copy" role="status" data-live ${waiting ? 'data-busy' : ''}>
-<p class="intro">${l.length ? html`${num(n('done'))} of ${num(l.length)} files copied.${waiting > 0 && ' This continues if you close the page.'}` : 'Nothing is being imported.'}</p>${failed > 0 && html`<form method="post" action="/account/mods/${p.slug}/import"><p><button class="btn">Try the ${failed} failed again</button></p></form>`}
-${l.length > 0 && html`<div class="wide"><table class="vers-list"><thead><tr><th>File</th><th>State</th></tr></thead><tbody>${l.map(row)}</tbody></table></div>`}</div>` });
+<p class="intro">${l.length ? html`${num(n('done'))} of ${num(l.length)} copied.${waiting > 0 && ' This continues if you close the page.'}` : 'Nothing is being imported.'}</p>${failed > 0 && html`<form method="post" action="/account/mods/${p.slug}/import"><p><button class="btn">Try the ${failed} failed again</button></p></form>`}
+${l.length > 0 && html`<div class="wide"><table class="vers-list"><thead><tr><th></th><th>State</th></tr></thead><tbody>${l.map(row)}</tbody></table></div>`}</div>` });
 });
 importing.post('/account/mods/:slug/import', async (c) => { confirmed(c, PUBLISHING); const p = await mine(c); await limit(c, 'publish', 30, 3600); await copyAgain(c.get('s'), p.id); return c.redirect(`/account/mods/${p.slug}/import?open=1`, 303); });

@@ -2,7 +2,8 @@
 import type { Me } from './auth/session.ts';
 import { Refused } from './http.ts';
 import { hex, utf8 } from './lib/bytes.ts';
-import { plainText } from './lib/markdown.ts';
+import { plainText, toMarkdown } from './lib/markdown.ts';
+import { recount } from './catalogue/project.ts';
 import { parseVersion } from './lib/version.ts';
 import { addPicture, addRelease, columns, freeSlug, newProject, placeFile, receivePackage, type Declaration, type Details } from './publish/publish.ts';
 import type { Db, Services } from './services.ts';
@@ -60,9 +61,20 @@ export async function linkedTo(s: Services, user: number): Promise<Linked | null
   return { ...p, number };
 }
 export async function link(s: Services, db: Db, user: number, { person, page }: { person: Person; page: string }): Promise<void> {
-  await db.one("delete from user_identities where user_id = $1 and provider = 'moddb' and subject <> $2", [user, person.hash]);
+  if ((await db.one("delete from user_identities where user_id = $1 and provider = 'moddb' and subject <> $2 returning 1", [user, person.hash]))) await letGo(db, user);
   if (!await db.one("insert into user_identities (provider, subject, user_id, label, number) values ('moddb', $1, $2, $3, $4) on conflict (provider, subject) do update set label = excluded.label, number = excluded.number, verified_at = now() where user_identities.user_id = excluded.user_id returning 1", [person.hash, user, person.name, await numberOf(s, person, page)])) throw new Refused('That Mod DB account is linked to another vsmods account.', 409);
+  await db.one('update comments set user_id = $1 where moddb_user = $2 and user_id is null', [user, person.hash]);  // what they wrote there is theirs here too
   await db.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', 'user.link', 'user', $1, $2::text::jsonb)", [user, JSON.stringify({ moddb: person.name })]);
+}
+
+/** What they wrote there goes back to the name it came with. */
+const letGo = (db: Db, user: number) => db.one('update comments set user_id = null where user_id = $1 and moddb_id is not null and moddb_user is not null', [user]);
+export const unlink = (s: Services, user: number): Promise<void> => s.db.tx(async (t) => { await t.one("delete from user_identities where user_id = $1 and provider = 'moddb'", [user]); await letGo(t, user); });
+/** The page of whoever has this account there: here if they have shown that it is theirs, otherwise there. */
+export async function whereIs(s: Services, hash: string): Promise<string | null> {
+  if (!isHash(hash)) return null;
+  const u = await s.db.one("select u.handle::text from user_identities i join users u using (user_id) where i.provider = 'moddb' and i.subject = $1 and u.deleted_at is null", [hash]);
+  return u ? `/users/${u.handle}` : `${s.config.official}/show/user/${hash}`;
 }
 
 // ---- mods
@@ -79,8 +91,9 @@ export async function isTheirs(s: Services, user: number, mod: number): Promise<
   const me = await linkedTo(s, user); return !!me?.number && !!(await modsOf(s, me.number))?.some((m) => m.id === mod);
 }
 
-export interface TheirRelease { n: number; id: string; version: string; games: string[]; file: string; url: string; log: string; at: string; problem: string }
-export interface TheirPage { id: number; page: number; name: string; summary: string; text: string; side: string; type: string; tags: string[]; links: Record<'source' | 'issues' | 'wiki' | 'website' | 'video', string>; images: string[]; releases: TheirRelease[] }
+export interface TheirRelease { n: number; id: string; version: string; games: string[]; file: string; url: string; log: string; at: string; downloads: number; problem: string }
+export interface TheirPage { id: number; page: number; name: string; summary: string; text: string; side: string; type: string; tags: string[]; links: Record<'source' | 'issues' | 'wiki' | 'website' | 'video', string>; images: string[]; downloads: number; releases: TheirRelease[] }
+const amount = (n: unknown): number => Math.min(Math.max(Math.trunc(Number(n)) || 0, 0), 2_000_000_000);
 const utc = (d: unknown): string => { const t = Date.parse(`${String(d ?? '').replace(' ', 'T')}Z`); return new Date(Number.isNaN(t) ? 0 : t).toISOString(); };
 
 export async function readMod(s: Services, mine: TheirMod): Promise<TheirPage> {
@@ -91,17 +104,22 @@ export async function readMod(s: Services, mine: TheirMod): Promise<TheirPage> {
   const seen = new Set<string>(), releases = (Array.isArray(m.releases) ? m.releases as any[] : []).slice(0, 500).map((r): TheirRelease => {
     const version = String(r.modversion ?? ''), file = String(r.filename ?? ''), url = from(r.mainfile), games = (Array.isArray(r.tags) ? r.tags : []).map((x: unknown) => String(x).replace(/^v/, '')).filter((x: string) => known.has(x)), key = parseVersion(version)?.join('.') ?? '';
     const problem = !key ? 'Version not readable' : !/\.zip$/i.test(file) ? 'Not a zip' : !url ? 'No file' : !games.length ? 'No supported game version' : seen.has(key) ? 'Listed twice' : ''; if (!problem) seen.add(key);
-    return { n: Number(r.releaseid), id: String(r.modidstr ?? '').toLowerCase(), version, games, file, url, log: plainText(String(r.changelog ?? '')).slice(0, 50_000), at: utc(r.created), problem };
+    return { n: Number(r.releaseid), id: String(r.modidstr ?? '').toLowerCase(), version, games, file, url, log: plainText(String(r.changelog ?? '')).slice(0, 50_000), at: utc(r.created), downloads: amount(r.downloads), problem };
   });
   const images = [...new Set([m.logofiledb || m.logofile, ...(Array.isArray(m.screenshots) ? m.screenshots as any[] : []).map((x) => x.mainfile)].map(from).filter(Boolean))].slice(0, 30);
-  return { id: mine.id, page: mine.asset, name: String(m.name ?? ''), summary: mine.summary, text: String(m.text ?? ''), side: ['client', 'server'].includes(m.side) ? m.side : 'both', type: String(m.type ?? ''), tags: (Array.isArray(m.tags) ? m.tags : []).map(String), images, releases,
+  return { id: mine.id, page: mine.asset, name: String(m.name ?? ''), summary: mine.summary, text: String(m.text ?? ''), side: ['client', 'server'].includes(m.side) ? m.side : 'both', type: String(m.type ?? ''), tags: (Array.isArray(m.tags) ? m.tags : []).map(String), images, downloads: amount(m.downloads), releases,
     links: { source: web(m.sourcecodeurl), issues: web(m.issuetrackerurl), wiki: web(m.wikiurl), website: web(m.homepageurl), video: web(m.trailervideourl) } };
 }
 
 // ---- copying
-interface FileDetail { id: string; official: number; games: string[]; log: string; at: string; visibility?: string; declaration?: Declaration; reason?: string }
-const waitingFor = (mod: TheirPage, r: TheirRelease) => ({ kind: 'file', url: r.url, file: r.file, detail: { id: r.id, official: mod.id, games: r.games, log: r.log, at: r.at } satisfies FileDetail });
+interface FileDetail { id: string; official: number; games: string[]; log: string; at: string; downloads?: number; visibility?: string; declaration?: Declaration; reason?: string }
+const waitingFor = (mod: TheirPage, r: TheirRelease) => ({ kind: 'file', url: r.url, file: r.file, detail: { id: r.id, official: mod.id, games: r.games, log: r.log, at: r.at, downloads: r.downloads } satisfies FileDetail });
 const imagesOf = (mod: TheirPage) => mod.images.map((url, i) => ({ kind: 'image', position: i, url, file: decodeURIComponent(new URL(url).pathname.split('/').pop()!), detail: {} }));
+/** What was said about it there, and how often it was downloaded. */
+interface TalkDetail { id: number; page: number; counts?: { all: number; each: [string, number][] } }
+const countsOf = (m: TheirPage): TalkDetail['counts'] => ({ all: m.downloads, each: m.releases.flatMap((r): [string, number][] => { const k = parseVersion(r.version)?.join('.'); return k && !r.problem ? [[k, r.downloads]] : []; }) });
+const talkAbout = (s: Services, m: TheirPage) => ({ kind: 'comments', position: 0, url: `${s.config.official}/show/mod/${m.page}`, file: TALK, detail: { id: m.id, page: m.page, counts: countsOf(m) } satisfies TalkDetail });
+const TALK = 'Comments and download counts';
 const ROWS = 'insert into imports (project_id, user_id, kind, position, url, file_name, detail) select $1, $2, x.kind, x.position, x.url, x.file, x.detail from jsonb_to_recordset($3::text::jsonb) as x(kind text, position int, url text, file text, detail jsonb) order by x.kind, x.position returning import_id';
 
 /** What the page there says, as far as it fits here. Category and licence are not on it. */
@@ -118,7 +136,8 @@ export async function startImport(s: Services, me: Me, mod: TheirPage, picked: T
     const had = await t.one('select project_id, slug::text, owner_id from projects where official_id = $1', [mod.id]);
     if (had && Number(had.owner_id) !== me.user_id) throw new Refused(`${mod.name} is already here.`, 409);
     const slug = had ? had.slug as string : await freeSlug(t, details.name, picked[0]!.id || 'mod'), project = had ? had.project_id as number : await newProject(t, me, details, mod.side, slug, { id: mod.id, page: mod.page });
-    const rows = [...picked.map((r, i) => ({ position: i, ...waitingFor(mod, r) })), ...(had ? [] : imagesOf(mod))];
+    const rows = [...picked.map((r, i) => ({ position: i, ...waitingFor(mod, r) })), ...(had ? [] : imagesOf(mod)), talkAbout(s, mod)];
+    await t.one("delete from imports where project_id = $1 and kind = 'comments'", [project]);
     await t.one("delete from imports where project_id = $1 and kind = 'file' and state = 'failed' and file_name = any ($2::text[])", [project, picked.map((r) => r.file)]);
     const added = await t.all(ROWS, [project, me.user_id, JSON.stringify(rows)]);
     await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', 'project.import', 'project', $2, $3::text::jsonb)", [me.user_id, project, JSON.stringify({ moddb: mod.id, versions: picked.length })]);
@@ -147,7 +166,7 @@ async function copyPage(s: Services, project: number, user: number, m: TheirMod)
     await t.one('select 1 from projects where project_id = $1 for update', [project]);
     const had = await t.all("select import_id from imports where project_id = $1 and kind <> 'mod' and state = 'waiting'", [project]); if (had.length) return had;  // written down before, and not sent on
     await t.one(`update projects set name = $2, summary = $3, body = $4, body_format = $5, body_text = $6, tags = $7, source_access = $8::text::source_access, source_url = $9, issues_url = $10, wiki_url = $11, website_url = $12, donate_url = $13, video_url = $14, side = $15::text::mod_side where project_id = $1`, [project, ...columns(d), d.source, d.sourceUrl, ...Object.values(d.links), page.side]);
-    return t.all(ROWS, [project, user, JSON.stringify([...picked.map((r, i) => ({ position: i, ...waitingFor(page, r) })), ...imagesOf(page)])]);
+    return t.all(ROWS, [project, user, JSON.stringify([...picked.map((r, i) => ({ position: i, ...waitingFor(page, r) })), ...imagesOf(page), talkAbout(s, page)])]);
   });
   await s.copyLater(ids.map((x) => Number(x.import_id)));
 }
@@ -156,7 +175,7 @@ async function copyPage(s: Services, project: number, user: number, m: TheirMod)
 export interface Unfinished { id: number; slug: string; name: string; status: string; held: number; compiled: boolean; programs: string[]; files: number; done: number; failed: number; coming: number; reading: boolean; unread: string | null }
 export const unfinishedOf = (db: Db, user: number): Promise<Unfinished[]> => db.all<Unfinished>(`select p.project_id as id, p.slug::text, p.name, p.status::text, r.held, r.compiled, array(select distinct f from releases x, unnest(x.programs) as f where x.project_id = p.project_id and x.state = 'held' order by f) as programs, i.files, i.done, i.failed, i.coming, i.reading, i.unread
   from projects p, lateral (select count(*)::int as held, coalesce(bool_or(compiled_code is distinct from false), false) as compiled from releases where project_id = p.project_id and state = 'held') r,
-    lateral (select count(*) filter (where kind <> 'mod')::int as files, count(*) filter (where kind <> 'mod' and state = 'done')::int as done, count(*) filter (where kind <> 'mod' and state = 'failed')::int as failed, count(*) filter (where kind = 'file' and state = 'waiting' and not detail ? 'declaration')::int as coming,
+    lateral (select count(*) filter (where kind in ('file', 'image'))::int as files, count(*) filter (where kind in ('file', 'image') and state = 'done')::int as done, count(*) filter (where kind in ('file', 'image') and state = 'failed')::int as failed, count(*) filter (where kind = 'file' and state = 'waiting' and not detail ? 'declaration')::int as coming,
       coalesce(bool_or(kind = 'mod' and state = 'waiting'), false) as reading, max(problem) filter (where kind = 'mod' and state = 'failed') as unread, coalesce(bool_or(kind = 'file' and state <> 'done' and detail ? 'declaration'), false) as answered from imports where project_id = p.project_id) i
   where p.owner_id = $1 and ((p.status = 'draft' and not i.answered) or r.held > 0 or i.coming > 0) order by lower(p.name), p.project_id`, [user]);
 
@@ -178,6 +197,7 @@ export async function copyOne(s: Services, id: number): Promise<void> {
   const j = await s.db.one("update imports set tries = tries + 1, started_at = now() where import_id = $1 and state = 'waiting' and (started_at is null or started_at < now() - interval '15 minutes') returning project_id, user_id, kind, position, url, file_name, detail, tries", [id]); if (!j) return;
   try {
     if (j.kind === 'mod') { await copyPage(s, j.project_id, j.user_id, j.detail); await s.db.one("update imports set state = 'done', problem = '', detail = '{}' where import_id = $1", [id]); return; }
+    if (j.kind === 'comments') { await copyTalk(s, j.project_id, j.detail); await s.db.one("update imports set state = 'done', problem = '', detail = '{}' where import_id = $1", [id]); return; }
     const r = await s.fetch(j.url, { headers: { 'user-agent': 'vsmods', 'accept-encoding': 'identity' }, signal: AbortSignal.timeout(10 * 60_000) }).catch(() => null); if (!r?.ok || !r.body) throw new Error('The Mod DB did not send the file.');
     const size = Number(r.headers.get('content-length')) || undefined;
     if (j.kind === 'image') await addPicture(s, j.project_id, r.body, size, j.position);
@@ -185,7 +205,7 @@ export async function copyOne(s: Services, id: number): Promise<void> {
     await s.db.one("update imports set state = 'done', detail = '{}' where import_id = $1", [id]);
   } catch (e) {
     const last = e instanceof Refused || j.tries >= TRIES; if (!(e instanceof Refused)) console.error('import', id, e);
-    await s.db.one("update imports set state = $2, problem = $3, started_at = null where import_id = $1", [id, last ? 'failed' : 'waiting', last ? (e instanceof Refused ? e.message : j.kind === 'mod' ? NO_ANSWER : 'The file could not be copied.') : '']);
+    await s.db.one("update imports set state = $2, problem = $3, started_at = null where import_id = $1", [id, last ? 'failed' : 'waiting', last ? (e instanceof Refused ? e.message : j.kind === 'mod' || j.kind === 'comments' ? NO_ANSWER : 'The file could not be copied.') : '']);
     if (!last) throw e;
   }
 }
@@ -202,9 +222,50 @@ async function copyFile(s: Services, job: number, project: number, user: number,
         await t.one("insert into mod_ids (identifier, state, project_id, official_id, claimed_at) values ($1, 'claimed', $2, $3, now()) on conflict (identifier) do update set state = 'claimed', project_id = excluded.project_id, claimed_at = now()", [u.info.id, project, d.official]);
       }
       const asks = u.info.programs.length > 0 && !d.reason;  // nobody has said yet why it holds executable files
-      await addRelease(s, t, me, project, u, d.games, d.log, asks ? null : d.declaration ?? null, d.visibility ?? 'private', d.at, d.reason ?? '');
+      const release = await addRelease(s, t, me, project, u, d.games, d.log, asks ? null : d.declaration ?? null, d.visibility ?? 'private', d.at, d.reason ?? '');
+      if (d.downloads) await t.one('update releases set downloads = downloads + $2, moddb_downloads = $2 where release_id = $1', [release, d.downloads]);
     });
   } finally { await s.files.remove(u.object_key); await s.db.one('delete from uploads where upload_id = $1', [u.upload_id]); }
+}
+
+// ---- comments and download counts
+interface TheirComment { id: number; at: string; body: string; user: string; name: string; parent: number }
+/** The list has the words and the dates. Who wrote each, and what it answers, is only on the page, in the lines above the words. */
+export function commentsOf(list: unknown, page: string): TheirComment[] {
+  const said = new Map<number, { user: string; name: string; parent: number } | null>();
+  for (const part of page.split('<div id="cmt-').slice(1)) {
+    const head = part.slice(0, Math.max(part.indexOf('<div class="body">'), 0)), id = Number(/^(\d{1,9})"/.exec(head)?.[1]), who = /<a href="\/show\/user\/([\da-f]{20})">([^<]{1,100})<\/a>/i.exec(head); if (!id || !who) continue;
+    const user = who[1]!.toLowerCase(); said.set(id, said.has(id) || !isHash(user) ? null : { user, name: plainText(who[2]!), parent: Number(/class="reference" href="#cmt-(\d{1,9})"/.exec(head)?.[1]) || 0 });  // the same number twice: somebody wrote a comment that looks like one
+  }
+  return (Array.isArray(list) ? list as any[] : []).flatMap((x) => { const id = Number(x?.commentid), who = said.get(id); if (!who) return []; const text = toMarkdown(String(x.text ?? '')); return text ? [{ id, at: utc(x.created), body: text.length > 65_000 ? `${text.slice(0, 64_900)}…` : text, ...who }] : []; });
+}
+/** Adds what is new, changes what was changed there, and takes away what was removed there. What its writer changed here stays. */
+export async function copyTalk(s: Services, project: number, d: TalkDetail): Promise<void> {
+  const l = await json(s, `/api/comments/${d.page}`, 30_000), page = Array.isArray(l?.comments) ? await (await get(s, `/show/mod/${d.page}`, 30_000))?.text() : undefined; if (page === undefined) throw new Error(NO_ANSWER);
+  const all = commentsOf(l.comments, page), byId = new Map(all.map((x) => [x.id, x])), counts = d.counts ?? countsOf(await readMod(s, { id: d.id, asset: d.page, summary: '' } as TheirMod).catch((e: unknown) => { throw e instanceof Refused ? new Error(e.message) : e; }));
+  // One level of replies here, ten there: a reply to a reply goes below the first comment, and says to whom it was.
+  const rows = all.map((x) => { let top = x; for (let i = 0; i < 20 && byId.has(top.parent); i++) top = byId.get(top.parent)!; const to = byId.get(x.parent); return { ...x, root: top === x ? 0 : top.id, about: to && to !== top ? `To ${to.name}` : '' }; });
+  await s.db.tx(async (t) => {
+    await t.one('select 1 from projects where project_id = $1 for update', [project]);
+    for (const reply of [false, true]) await t.one(`insert into comments (project_id, parent_id, user_id, about, body_md, created_at, moddb_id, moddb_user, moddb_name)
+      select $1, (select c.comment_id from comments c where c.moddb_id = x.root and c.project_id = $1), (select i.user_id from user_identities i where i.provider = 'moddb' and i.subject = x."user"), x.about, x.body, x.at, x.id, x."user", x.name
+      from jsonb_to_recordset($2::text::jsonb) as x(id int, root int, about text, body text, at timestamptz, "user" text, name text) where not exists (select 1 from moddb_left_out o where o.moddb_id = x.id) order by x.at
+      on conflict (moddb_id) do update set body_md = excluded.body_md, moddb_name = excluded.moddb_name where comments.project_id = excluded.project_id and comments.hidden_at is null and comments.edited_at is null`, [project, JSON.stringify(rows.filter((x) => !!x.root === reply))]);
+    await t.one('update comments set hidden_at = now() where project_id = $1 and moddb_id is not null and hidden_at is null and moddb_id <> all ($2::int[])', [project, (l.comments as any[]).map((x) => Number(x?.commentid)).filter(Number.isSafeInteger)]);
+    await recount(t, project);
+    await t.one('update projects set downloads = downloads - moddb_downloads + $2, moddb_downloads = $2, moddb_read_at = now() where project_id = $1', [project, counts!.all]);
+    await t.one("update releases r set downloads = r.downloads - r.moddb_downloads + x.n, moddb_downloads = x.n from unnest($2::text[], $3::int[]) as x(k, n) where r.project_id = $1 and array_to_string(r.version_key, '.') = x.k", [project, counts!.each.map((x) => x[0]), counts!.each.map((x) => x[1])]);
+  });
+}
+/** Reads them again, for a mod that is here. Only one at a time is waited for. */
+export async function readAgain(s: Services, me: Me, p: { id: number; official_id: number | null; official_page: number | null }): Promise<void> {
+  if (!p.official_id || !p.official_page || !await isTheirs(s, me.user_id, p.official_id)) throw new Refused('This is not one of your mods on the Mod DB.', 403);
+  const { official_id: id, official_page: page } = p, ids = await s.db.tx(async (t) => {
+    await t.one('select 1 from projects where project_id = $1 for update', [p.id]); if (await t.one("select 1 from imports where project_id = $1 and kind = 'comments' and state = 'waiting' and created_at > now() - interval '10 minutes'", [p.id])) return [];
+    await t.one("delete from imports where project_id = $1 and kind = 'comments'", [p.id]);
+    return (await t.all(ROWS, [p.id, me.user_id, JSON.stringify([{ kind: 'comments', position: 0, url: `${s.config.official}/show/mod/${page}`, file: TALK, detail: { id, page } satisfies TalkDetail }])])).map((x) => Number(x.import_id));
+  });
+  if (ids.length) await s.copyLater(ids);
 }
 
 /** Once more, for what failed. */

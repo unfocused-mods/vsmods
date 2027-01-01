@@ -3,13 +3,13 @@ import { compareVersions, isFinished, type VersionKey } from '../lib/version.ts'
 import type { Db } from '../services.ts';
 
 export interface Release {
-  release_id: number; version: string; version_key: VersionKey; identifier: string | null; changelog_md: string; state: string; retraction: string | null; downloads: number; public_at: Date | null; created_at: Date;
+  release_id: number; version: string; version_key: VersionKey; identifier: string | null; changelog_md: string; state: string; retraction: string | null; downloads: number; moddb_downloads: number; public_at: Date | null; created_at: Date;
   file_id: number | null; file_name: string | null; size_bytes: number | null; sha256: Uint8Array | null; signature: Uint8Array | null; games: string[]; lines: string[]; source_ref: string | null; sexual_content: string[] | null; published_by: number | null; programs: string[]; program_reason: string; compiled_code: boolean | null;
 }
 export interface Project {
   id: number; slug: string; name: string; summary: string; body: string; body_format: string; body_text: string; tags: string[]; kind: string; status: string; side: string | null; obsolete: boolean; obsolete_note: string;
   licence_spdx: string | null; source_access: string | null; source_url: string | null; issues_url: string | null; wiki_url: string | null; website_url: string | null; donate_url: string | null; video_url: string | null;
-  comments_open: boolean; official_page: number | null; downloads: number; follows: number; comments: number; labels: bigint; category_id: string; current_release: number | null; updated_at: Date; published_at: Date | null; created_at: Date;
+  comments_open: boolean; official_id: number | null; official_page: number | null; downloads: number; moddb_downloads: number; moddb_read_at: Date | null; follows: number; comments: number; labels: bigint; category_id: string; current_release: number | null; updated_at: Date; published_at: Date | null; created_at: Date;
   owner_id: number; handle: string; author: string; avatar: string; image: string | null; lines: string[]; ids: string[]; role: 'owner' | 'maintainer' | 'contributor' | null;
 }
 
@@ -24,12 +24,13 @@ export async function findProject(db: Db, slug: string, me: Me | null): Promise<
   return { ...p, labels: BigInt(p.labels) } as Project;
 }
 
-export async function releasesOf(db: Db, project: number, all = false): Promise<Release[]> {
-  return db.all<Release>(`select r.release_id, r.version, r.version_key, r.identifier, r.changelog_md, r.state::text, r.retraction, r.downloads, r.public_at, r.created_at, r.source_ref, r.sexual_content, r.published_by, r.programs, r.program_reason, r.compiled_code, f.file_id, f.file_name, f.size_bytes, f.sha256, f.signature,
+/** By its number, or by its address when nothing else is known of it yet. */
+export async function releasesOf(db: Db, project: number | string, all = false): Promise<Release[]> {
+  return db.all<Release>(`select r.release_id, r.version, r.version_key, r.identifier, r.changelog_md, r.state::text, r.retraction, r.downloads, r.moddb_downloads, r.public_at, r.created_at, r.source_ref, r.sexual_content, r.published_by, r.programs, r.program_reason, r.compiled_code, f.file_id, f.file_name, f.size_bytes, f.sha256, f.signature,
       coalesce(g.games, '{}') as games, coalesce(g.lines, '{}') as lines
     from releases r left join release_files f on f.release_id = r.release_id and f.platform = 'any'
       left join lateral (select array_agg(v.version order by v.version_key) as games, array_agg(distinct v.line) as lines from release_game_versions x join game_versions v on v.version = x.game_version where x.release_id = r.release_id) g on true
-    where r.project_id = $1 and (r.state in ('public', 'retracted', 'blocked') or $2) order by r.version_key desc`, [project, all]);
+    where r.project_id = ${typeof project === 'string' ? '(select project_id from projects where slug = $1)' : '$1'} and (r.state in ('public', 'retracted', 'blocked') or $2) order by r.version_key desc`, [project, all]);
 }
 
 /** The newest finished release for a game version, or the newest there is. A held one is in the list only when its author reads. */
@@ -40,8 +41,8 @@ export function pickRelease(releases: Release[], line: string): { release: Relea
 
 export interface Disclosure { code: string; providers: string[]; provider_other: string; notes: string; declared_at: Date; changed_at: Date | null; correction: string | null; answers: Map<string, string[]> }
 export async function disclosureOf(db: Db, release: number): Promise<Disclosure | null> {
-  const [d, a] = await Promise.all([
-    db.one('select code::text, providers::text[] as providers, provider_other, notes, declared_at, changed_at, correction from ai_disclosures where release_id = $1', [release]),
-    db.all("select category || ':' || place as k, methods::text[] as methods from ai_answers where release_id = $1", [release])]);
-  return d ? { ...d, answers: new Map(a.map((x) => [x.k, x.methods])) } as Disclosure : null;
+  const d = await db.one(`select code::text, providers::text[] as providers, provider_other, notes, declared_at, changed_at, correction,
+    (select jsonb_object_agg(category || ':' || place, methods::text[]) from ai_answers a where a.release_id = d.release_id) as answers from ai_disclosures d where release_id = $1`, [release]);
+  return d ? { ...d, answers: new Map(Object.entries(d.answers ?? {})) } as Disclosure : null;
 }
+export const recount = (db: Db, project: number) => db.one('update projects set comment_count = (select count(*) from comments where project_id = $1 and hidden_at is null) where project_id = $1', [project]);

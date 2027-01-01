@@ -43,7 +43,8 @@ export async function makeSite(official: (url: URL) => Response | Promise<Respon
   const folder = mkdtempSync(path.join(tmpdir(), 'vsmods-')), sent: { to: string; subject: string; text: string }[] = [], asked: URL[] = [], counter = new Counter(db), later: number[] = [];
   const s: Services = {
     config: await readConfig({ ORIGIN, DEV: '1', MAX_FILE_MB: '5', ...await newKeys() }),
-    db, files: diskFiles(folder), cache: memoryCache(),
+    db, files: diskFiles(folder), cache: memoryCache(), shelf: '',
+    near: { get: async () => undefined, put: async () => {}, add: async () => 1 },  // a test changes something and looks at once
     mail: { send: async (to, subject, text) => { sent.push({ to, subject, text }); } },
     fetch: (async (url: string) => { asked.push(new URL(url)); return official(new URL(url)); }) as typeof fetch,
     count: (r, source) => counter.add(r, source),

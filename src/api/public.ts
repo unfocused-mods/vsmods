@@ -67,14 +67,14 @@ async function needs(s: Services, ids: number[]): Promise<Needs> {
   return out;
 }
 const version = (s: Services, r: Release, n: Needs) => ({
-  version: r.version, mod_id: r.identifier, state: r.state, reason: r.retraction || null, game_versions: r.games, published_at: at(r.public_at), downloads: r.downloads, changelog: r.changelog_md, dependencies: n.get(Number(r.release_id)) ?? [], executable_files: r.programs.length ? { files: r.programs, reason: r.program_reason } : null,
+  version: r.version, mod_id: r.identifier, state: r.state, reason: r.retraction || null, game_versions: r.games, published_at: at(r.public_at), downloads: r.downloads, downloads_from_mod_db: r.moddb_downloads, changelog: r.changelog_md, dependencies: n.get(Number(r.release_id)) ?? [], executable_files: r.programs.length ? { files: r.programs, reason: r.program_reason } : null,
   file: r.file_id && r.state !== 'blocked' ? { name: r.file_name, size: r.size_bytes, url: `${s.config.origin}/download/${r.file_id}/${encodeURIComponent(r.file_name!)}`, sha256: r.sha256 && hex(r.sha256), signature: r.signature && toBase64url(r.signature) } : null,
 });
 
 export async function getMod(s: Services, id: string, game = '') {
   const p = await find(s, id), { release } = pickRelease(await releasesOf(s.db, p.id), game), d = release && await disclosureOf(s.db, release.release_id);
   return {
-    ...summary(s, p), description: p.body, description_format: p.body_format, licence: p.licence_spdx, source: { access: p.source_access as (typeof SOURCES)[number][0] | null, url: p.source_url },
+    ...summary(s, p), downloads_from_mod_db: p.moddb_downloads, description: p.body, description_format: p.body_format, licence: p.licence_spdx, source: { access: p.source_access as (typeof SOURCES)[number][0] | null, url: p.source_url },
     links: { issues: p.issues_url, wiki: p.wiki_url, website: p.website_url, donate: p.donate_url, video: p.video_url }, latest: release ? version(s, release, await needs(s, [release.release_id])) : null, disclosure: d ? disclosedAs(d) : null, text: p.body_text,
   };
 }
@@ -83,6 +83,6 @@ export async function getVersions(s: Services, id: string) {
   return { slug: p.slug, versions: all.map((r) => version(s, r, n)) };
 }
 export async function vocabulary(s: Services) {
-  const [cats, tags, lines, games] = await Promise.all([categories(s.db), s.db.all<{ name: string }>('select name from tags order by lower(name)'), gameLines(s.db), s.db.all<{ version: string; line: string }>('select version, line from game_versions order by version_key desc')]);
+  const [cats, tags, lines, games] = await Promise.all([categories(s), s.db.all<{ name: string }>('select name from tags order by lower(name)'), gameLines(s), s.db.all<{ version: string; line: string }>('select version, line from game_versions order by version_key desc')]);
   return { categories: cats.all.map((c) => ({ id: c.id, parent: c.parent, title: c.title })), tags: tags.map((t) => t.name), lines, games };
 }

@@ -57,6 +57,7 @@ policies.get('/policies/privacy', (c) => {
 part('data', 'Data', html`<h3>Without an account</h3>${table(['Data', 'Purpose', 'Legal basis', 'Kept'], [
     ['IP address, browser, address requested', 'Sending the page, security', INTEREST, 'Not stored by vsmods. Cloudflare handles them to deliver the page'],
     ['Error messages of the site', 'Finding faults', INTEREST, `${days(ELSEWHERE.errorLog)}, in Cloudflare’s log`],
+    ['Comments imported from the official Mod DB with a mod: text, date, username and profile address there', 'Keeping what was written about a mod with the mod', INTEREST, 'Until removed there or here. The writer can object at any time'],
     ['Hash of the IP address, made with a secret key and different each day', 'Rate limits, counting a download once', INTEREST, 'Up to 2 hours'],
     ['Preferences', 'Showing the site as chosen', INTEREST, html`In your browser only: ${link('/policies/cookies', 'Cookies')}`]])}
 <h3>With an account</h3>${table(['Data', 'Purpose', 'Legal basis', 'Kept'], [
@@ -77,7 +78,7 @@ part('data', 'Data', html`<h3>Without an account</h3>${table(['Data', 'Purpose',
     ['Reports, notices and other email to the contact address', 'Handling them', INTEREST, `${days(KEEP.closedReport)} after the matter is closed`]])}
 <p>Legal basis: GDPR Article 6(1)(b) for contract, Article 6(1)(f) for legitimate interests. Nothing rests on consent.</p><p>Legitimate interests: keeping the site available and secure, correct download counts, tracing misuse of accounts and files, answering complaints.</p>
 <p>An account needs an email address and a username. Everything else is optional. Browsing and downloading need no account.</p><p>No automated decisions about people. No profiling, analytics or advertising.</p>`),
-part('public', 'Public data', html`<p>Username, name, avatar, About, website, mods and comments. Mods and their authors’ names are also in the ${link('/api', 'API and MCP server')}. Email addresses are not public.</p><p>Download counts are kept for each version. Who downloaded is not recorded, apart from the hash above.</p>`),
+part('public', 'Public data', html`<p>Username, name, avatar, About, website, mods and comments. A comment imported from the official Mod DB shows the username it has there, and links to the original and to the writer’s profile. Mods and their authors’ names are also in the ${link('/api', 'API and MCP server')}. Email addresses are not public.</p><p>Download counts are kept for each version. Who downloaded is not recorded, apart from the hash above.</p>`),
 part('recipients', 'Recipients', html`${table(['Recipient', 'Data', 'Place'], [
     [out('https://www.cloudflare.com/cloudflare-customer-dpa/', 'Cloudflare, Inc.'), 'Hosting, file storage, email delivery, request log: everything sent to and from the site, uploaded files, email addresses of those who are sent an email', 'Worldwide, company in the USA'],
     [out('https://planetscale.com/legal/data-processing-addendum', 'PlanetScale, Inc.'), 'Database, on Amazon Web Services: everything in the tables above except request logs and files', 'Dublin, Ireland, company in the USA'],
@@ -88,11 +89,12 @@ part('embeds', 'Content from other sites', html`${table(['Content', 'Requested',
     ['Background images in the Original layout', 'When the description is shown', 'IP address, browser, the address of vsmods'],
     ['Video files', 'When played', 'IP address, browser, the address of vsmods'],
     ['YouTube videos, from youtube-nocookie.com', 'When Play is pressed', 'IP address, browser, the address of vsmods. YouTube can then store data in the browser']])}
-<p>Authors choose these images and videos. With JavaScript off, descriptions are plain text and nothing is requested. Images in a mod’s gallery and thumbnails come from vsmods.</p>`),
+<p>Authors choose these images and videos. With JavaScript off, descriptions are plain text and nothing is requested. Images in a mod’s gallery and thumbnails come from vsmods, and so does the picture shown for a YouTube video before Play is pressed.</p>`),
 part('rights', 'Your rights', html`${table(['Right', 'How'], [
     ['Access, copy to take elsewhere', html`${link('/account/data', 'Your data')}, Download: everything held about the account, as JSON`],
     ['Correction', html`${link('/account', 'Profile')}. For the username or email address, write to ${email(c)}`],
     ['Deletion', html`${link('/account/data', 'Your data')}, Delete account`],
+    ['Removal of your comments imported from the Mod DB', html`${link('/account/import', 'Link your Mod DB account')} and delete them, delete them on the Mod DB, or write to ${email(c)}. Removed comments are not imported again`],
     ['Restriction, and anything without an account', html`Write to ${email(c)}`]])}
 <p>Requests are free. They are answered within 20 working days, and never later than one month. Proof that the account is yours may be asked for.</p>`),
 part('object', 'Right to object', html`<p><b>You can object at any time to processing that rests on legitimate interests.</b> Write to ${email(c)} and give the reasons that come from your situation. The processing stops unless there are compelling grounds to go on.</p>`),

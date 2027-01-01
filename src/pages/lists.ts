@@ -2,9 +2,11 @@
 import { Hono } from 'hono';
 import { AI_PARTS, AI_PLACES, AI_TICKS, contentOf, METHODS, SOURCES, type AiPart } from '../catalogue/ai.ts';
 import { categories, type Categories } from '../catalogue/categories.ts';
-import { cardsById, count, list, tallies, type Card } from '../catalogue/list.ts';
+import { cardsById, count, list, tallies, whereOf, type Card } from '../catalogue/list.ts';
 import { emptyQuery, every, filtersOn, linesOf, readQuery, settle, SIDES, SORTS, SPANS, ticked, TICKS, title, usual, usualLine, words, writeQuery, type Query, type Tick } from '../catalogue/query.ts';
 import { Refused, type App, type Ctx } from '../http.ts';
+import { kept } from '../lib/kept.ts';
+import { whereIs } from '../moddb.ts';
 import { browse, page, viewOf } from './layout.ts';
 import { ago, aiSummary, art, attr, byline, chip, day, downloads, face, heading, html, link, many, modUrl, num, option, outLink, rows, thumb, tick, tiles, userUrl, warned, works, type Html, type Part, type View } from './parts.ts';
 
@@ -13,46 +15,47 @@ const LISTS: Record<string, [string, string]> = { '/mods': ['All mods', 'downloa
 export const lists = new Hono<App>();
 
 lists.get('/', async (c) => {
-  const { db } = c.get('s'), v = await viewOf(c), { prefs } = v, cats = await categories(db), any = emptyQuery(), used = new Set<number>();
+  const s = c.get('s'), { db } = s, prefs = c.get('prefs'), any = emptyQuery(), used = new Set<number>();
   const take = (l: Card[], n: number) => { const out = l.filter((m) => !used.has(m.id)).slice(0, n); out.forEach((m) => used.add(m.id)); return out; };
-  const [up, fresh, changed, most, liked, whole, week, tally] = await Promise.all([
-    list(db, any, prefs, { sort: 'trending', limit: 40 }), list(db, any, prefs, { sort: 'new', limit: 60 }), list(db, any, prefs, { sort: 'updated', limit: 60 }), list(db, any, prefs, { sort: 'downloads', limit: 80 }),
-    list(db, { ...any, min: '400', max: '12000', updated: '200' }, prefs, { sort: 'rate', limit: 40 }), count(db, { ...any, all: '1' }, prefs),
-    db.one(`select count(*) filter (where published_at > now() - interval '7 days')::int as born, count(*) filter (where updated_at > now() - interval '7 days')::int as changed from projects p where status = 'published' and ($1 = '' or game_lines @> array[$1::text]) and labels & $2::bigint = 0`, [prefs.line, String(prefs.hide)]),
-    list(db, any, prefs, { limit: 1 }).then((l) => tallies(db, l.where))]);
+  const [v, up, fresh, changed, most, liked, sum] = await Promise.all([viewOf(c),
+    list(db, any, prefs, { sort: 'trending', limit: 40, total: false }), list(db, any, prefs, { sort: 'new', limit: 60, total: false }), list(db, any, prefs, { sort: 'updated', limit: 60, total: false }), list(db, any, prefs, { sort: 'downloads', limit: 80 }),
+    list(db, { ...any, min: '400', max: '12000', updated: '200' }, prefs, { sort: 'rate', limit: 40, total: false }),
+    kept(s, `week:${prefs.line}:${prefs.hide}`, 60, async () => (await db.one<{ whole: number; born: number; changed: number }>(`select count(*) filter (where $1 = '' or game_lines @> array[$1::text])::int as whole, count(*) filter (where ok and published_at > now() - interval '7 days')::int as born, count(*) filter (where ok and updated_at > now() - interval '7 days')::int as changed
+      from (select *, ($1 = '' or game_lines @> array[$1::text]) and labels & $2::bigint = 0 as ok from projects where status = 'published') p`, [prefs.line, String(prefs.hide)]))!)]);
   const lead = up.cards.find((m) => m.image) ?? up.cards[0]; if (lead) used.add(lead.id);
-  const rise = take(up.cards, 32), added = take(fresh.cards, 20), updated = take(changed.cards, 20), top = take(most.cards, 40), rate = take(liked.cards, 20), n = cats.sum(tally.categories), latest = v.lines[0];
-  const quick: [string, string][] = [['/mods?side=client', 'Client-side'], ['/mods?side=server', 'Server-side'], ['/mods?noai=1', 'No AI'], ['/mods?tag=QoL', 'QoL'], ['/mods?tag=Cosmetics', 'Cosmetics'], ['/categories/packs', 'Modpacks'], ...(latest && prefs.line !== latest ? [[`/mods?v=${latest}`, latest] as [string, string]] : [])];
-  return page(c, { v, main: html`<nav class="quick" aria-label="Quick lists">${quick.map(([u, t]) => html`<a class="pill" href="${u}">${t}</a>`)}</nav>
-${heading('Trending', link('/trending', 'View all'))}${lead ? html`<div class="lead"><a class="big" href="${modUrl(lead)}">${thumb(v, lead)}<span class="txt"><b>${lead.name}</b><span>${lead.summary}</span><small>${warned(v, lead.labels)}</small><span class="foot">${face(v, lead.author, lead.avatar, 'mini')}<span>${lead.author}</span>${downloads(lead.downloads)}</span></span></a>${tiles(v, rise, 2)}</div>` : html`<p class="quiet">No mods.</p>`}
-${added.length > 0 && html`${heading('New', link('/new', 'View all'), `${num(week!.born)} this week`)}${tiles(v, added, 1, (m) => ago(m.published_at))}`}
-${updated.length > 0 && html`${heading('Recently updated', link('/updated', 'View all'), `${num(week!.changed)} this week`)}${tiles(v, updated, 1, (m) => ago(m.updated_at))}`}
+  const rise = take(up.cards, 32), added = take(fresh.cards, 20), updated = take(changed.cards, 20), top = take(most.cards, 40), rate = take(liked.cards, 20);
+  return page(c, { v, main: html`<h1 class="said">vsmods</h1>${heading('Trending', link('/trending', 'View all'))}${lead ? html`<div class="lead"><a class="big" href="${modUrl(lead)}">${thumb(v, lead, 'large')}<span class="txt"><b>${lead.name}</b><span>${lead.summary}</span>${warned(v, lead.labels)}<span class="foot">${face(v, lead.author, lead.avatar, 'mini')}<span>${lead.author}</span>${downloads(lead.downloads)}</span></span></a>${tiles(v, rise, 2)}</div>` : html`<p class="quiet">No mods.</p>`}
+${added.length > 0 && html`${heading('New', link('/new', 'View all'), `${num(sum.born)} this week`)}${tiles(v, added, 1, (m) => ago(m.published_at))}`}
+${updated.length > 0 && html`${heading('Recently updated', link('/updated', 'View all'), `${num(sum.changed)} this week`)}${tiles(v, updated, 1, (m) => ago(m.updated_at))}`}
 ${top.length > 0 && html`${heading('Most downloaded', link('/popular', 'View all'))}<ol class="rank" data-rows="4" data-least="6">${top.map((m, i) => html`<li><a href="${modUrl(m)}"><i>${i + 1}</i>${thumb(v, m)}<span><b>${m.name}</b><small>${downloads(m.downloads)}</small></span></a></li>`)}</ol>`}
 ${rate.length > 0 && html`${heading('Highest follow rate', link('/follow-rate', 'View all'), '400 to 12,000 downloads')}${tiles(v, rate, 1)}`}
-${heading('Categories')}<div class="cats">${cats.top.map((x) => html`<a class="cat" href="/categories/${x.id}"><span class="ph art">${art(v, x.art, x.title)}</span><b>${x.title}</b><small>${num(n.get(x.id) ?? 0)}</small></a>`)}</div>
-<p class="quiet">${many(most.total, 'mod')}${prefs.line && ` for ${prefs.line}`}. ${whole > most.total && html`${num(whole - most.total)} hidden by <a href="/account/preferences">Preferences</a>.`}</p>` });
+${heading('Categories')}<div class="cats">${v.cats.top.map((x) => html`<a class="cat" href="/categories/${x.id}"><span class="ph art">${art(v, x.art, x.title)}</span><b>${x.title}</b><small>${num(v.counts.get(x.id) ?? 0)}</small></a>`)}</div>
+<p class="quiet">${many(most.total, 'mod')}${prefs.line && ` for ${prefs.line}`}. ${sum.whole > most.total && html`${num(sum.whole - most.total)} hidden by <a href="/account/preferences">Preferences</a>.`}</p>` });
 });
 
 for (const path of Object.keys(LISTS)) lists.get(path, (c) => listing(c, path));
-lists.get('/categories/:id', async (c) => { if (!(await categories(c.get('s').db)).get(c.req.param('id'))) throw new Refused('Category not found.', 404); return listing(c, `/categories/${c.req.param('id')}`, { cat: c.req.param('id') }); });
+lists.get('/categories/:id', async (c) => { if (!(await categories(c.get('s'))).get(c.req.param('id'))) throw new Refused('Category not found.', 404); return listing(c, `/categories/${c.req.param('id')}`, { cat: c.req.param('id') }); });
 lists.get('/users/:handle', async (c) => {
+  // From an imported comment: whoever wrote it may have no account here.
+  const to = c.req.query('moddb') ? await whereIs(c.get('s'), c.req.query('moddb')!) : null; if (to) return c.redirect(to, 302);
   const u = await c.get('s').db.one('select user_id, handle::text, display_name, avatar, bio, website from users u where handle = $1 and (deleted_at is null or exists (select 1 from projects p where p.owner_id = u.user_id and p.status = \'published\'))', [c.req.param('handle')]);
   if (!u) throw new Refused('User not found.', 404);
   return listing(c, userUrl(u.handle), { by: u.handle, person: u });
 });
 
 async function listing(c: Ctx, path: string, o: { cat?: string; by?: string; person?: Record<string, any> } = {}): Promise<Response> {
-  const { db } = c.get('s'), v = await viewOf(c), cats = await categories(db), asked = new URL(c.req.url).searchParams, q = settle(readQuery(asked), v.prefs), named = LISTS[path], from = (Math.max(1, Math.min(500, Number(asked.get('page')) || 1)) - 1) * PAGE;
+  const s = c.get('s'), { db } = s, prefs = c.get('prefs'), asked = new URL(c.req.url).searchParams, q = settle(readQuery(asked), prefs), named = LISTS[path], from = (Math.max(1, Math.min(500, Number(asked.get('page')) || 1)) - 1) * PAGE;
   const ask: Query = { ...q, cat: o.cat ? [o.cat] : q.cat, by: o.by ? [o.by] : q.by }, sort = q.sort || (q.q ? '' : named?.[1] ?? 'downloads');
   if (path === '/follow-rate') { ask.min ||= '400'; ask.max ||= '12000'; ask.updated ||= '200'; }
-  const r = await list(db, ask, v.prefs, { sort, limit: PAGE, offset: from }), url = (change: Partial<Query>, more = '') => { const s = writeQuery({ ...q, ...change }); return `${path}${s}${more && (s ? '&' : '?') + more}`; };
+  const url = (change: Partial<Query>, more = '') => { const s = writeQuery({ ...q, ...change }); return `${path}${s}${more && (s ? '&' : '?') + more}`; }, text = words(q.q).plain.join(' ');
+  // Everything that does not wait for the results. The counts are for the same conditions: only where nothing was found and similar spellings were, they are asked for again.
+  const [v, r, tally, people, mine] = await Promise.all([viewOf(c), list(db, ask, prefs, { sort, limit: PAGE, offset: from }), asked.has('items') ? null : tallies(s, whereOf(ask, prefs).where),
+    !o.by && !o.cat && text.length > 1 && !asked.has('items') ? db.all(`select handle::text, display_name from users u where (display_name ilike $1 or handle::text ilike $1) and exists (select 1 from projects p where p.owner_id = u.user_id and p.status = 'published') order by length(display_name) limit 4`, [`%${text.replace(/[\\%_]/g, '\\$&')}%`]) : [],
+    o.person ? db.one("select count(*)::int as n, coalesce(sum(downloads), 0)::bigint as dl from projects where owner_id = $1 and status = 'published'", [o.person.user_id]) : undefined]), { cats } = v;
   if (asked.has('items')) return c.html(v.prefs.view === 'grid' ? tiles(v, r.cards, 0, undefined, 'items') : rows(v, r.cards, { head: false, tagUrl: (t) => toggleTag(q, t, url), on: q.tag }));
-  const cat = o.cat ? cats.get(o.cat)! : undefined, top = cat && cats.get(cat.parent ?? cat.id)!, parts = top ? cats.parts(top.id) : [], on = filtersOn(q, cats.title), text = words(q.q).plain.join(' ');
-  const [t, partCounts, people, elsewhere, mine] = await Promise.all([
-    tallies(db, r.where), parts.length ? list(db, { ...ask, cat: [top!.id] }, v.prefs, { limit: 1 }).then((l) => tallies(db, l.where)) : null,
-    !o.by && !o.cat && text.length > 1 ? db.all(`select handle::text, display_name from users u where (display_name ilike $1 or handle::text ilike $1) and exists (select 1 from projects p where p.owner_id = u.user_id and p.status = 'published') order by length(display_name) limit 4`, [`%${text.replace(/[\\%_]/g, '\\$&')}%`]) : [],
-    !r.total && linesOf(q, v.prefs.line).length ? count(db, { ...ask, v: ['any'] }, v.prefs) : 0,
-    o.person ? db.one("select count(*)::int as n, coalesce(sum(downloads), 0)::bigint as dl from projects where owner_id = $1 and status = 'published'", [o.person.user_id]) : undefined]);
+  const cat = o.cat ? cats.get(o.cat)! : undefined, top = cat && cats.get(cat.parent ?? cat.id)!, parts = top ? cats.parts(top.id) : [], on = filtersOn(q, cats.title);
+  const [t, partCounts, elsewhere] = await Promise.all([
+    r.loose ? tallies(s, r.where) : tally!, parts.length ? tallies(s, whereOf({ ...ask, cat: [top!.id] }, prefs).where) : null, !r.total && linesOf(q, prefs.line).length ? count(db, { ...ask, v: ['any'] }, prefs) : 0]);
   const heading1 = o.person ? o.person.display_name : cat ? cat.title : q.q || named![0], tagRow = t.tags.filter(([x, n]) => !q.tag.includes(x) && n < r.total).slice(0, 24), shown = from + r.cards.length;
   const main = html`${top && cat !== top && html`<p class="crumb"><a href="/categories/${top.id}">${top.title}</a></p>`}${o.person ? html`<div class="person">${face(v, o.person.display_name, o.person.avatar)}<h1 class="${heading1.length > 22 ? 'long' : ''}">${heading1}</h1></div>` : html`<h1 class="${heading1.length > 22 ? 'long' : ''}">${heading1}</h1>`}
 ${o.person && html`<p class="intro tally"><span>${many(mine!.n, 'mod')}</span>${downloads(mine!.dl)}${o.person.website && html`<span>${outLink(o.person.website)}</span>`}<button class="link" form="set-view" name="author" value="${o.person.user_id}">${v.prefs.authors.includes(Number(o.person.user_id)) ? 'Unhide author' : 'Hide author'}</button></p>${o.person.bio && html`<p class="intro">${o.person.bio}</p>`}`}${path === '/follow-rate' && html`<p class="intro">Followers per download. 400 to 12,000 downloads, updated in the last 200 days.</p>`}
@@ -66,7 +69,7 @@ ${r.loose && html`<p class="intro">Including similar spellings.</p>`}
 ${!r.total ? html`<div class="none"><p><b>No mods found.</b></p>${elsewhere > 0 && html`<p>${many(elsewhere, 'mod')} for other game versions. <a class="btn" href="${url({ v: ['any'] })}">Show</a></p>`}${on.length > 0 && html`<p><a href="${path}${writeQuery({ ...emptyQuery(), q: q.q })}">Clear filters</a></p>`}</div>`
     : v.prefs.view === 'grid' ? tiles(v, r.cards, 0, undefined, 'items') : rows(v, r.cards, { sort, sortUrl: (k) => url({ sort: k }), tagUrl: (x) => toggleTag(q, x, url), on: q.tag })}
 ${r.total > shown ? html`<p class="all"><a class="btn" id="more" href="${url({}, `page=${from / PAGE + 2}`)}">Show ${Math.min(PAGE, r.total - shown)} more</a> <span>${num(shown)} of ${num(r.total)}</span></p>` : ''}`;
-  const side = html`<div class="seg" role="group" aria-label="Sidebar"><button type="button" data-panel="browse" aria-pressed="true">Browse</button><button type="button" data-panel="filters" aria-pressed="false">Filters${on.length > 0 && html`<i class="n">${on.length}</i>`}</button></div><div data-shows="browse">${await browse(c, v, path)}</div><div data-shows="filters" hidden>${filters(v, q, cats, t, r.total, path, on.length > 0, url)}</div>`;
+  const side = html`<div class="seg" role="group" aria-label="Sidebar"><button type="button" data-panel="browse" aria-pressed="true">Browse</button><button type="button" data-panel="filters" aria-pressed="false">Filters${on.length > 0 && html`<i class="n">${on.length}</i>`}</button></div><div data-shows="browse">${browse(v, path)}</div><div data-shows="filters" hidden>${filters(v, q, cats, t, r.total, path, on.length > 0, url)}</div>`;
   return page(c, { v, title: heading1, main, side, q: path === '/mods' ? q.q : '', index: !asked.size });
 }
 const toggleTag = (q: Query, t: string, url: (c: Partial<Query>) => string) => url({ tag: q.tag.includes(t) ? q.tag.filter((x) => x !== t) : [...q.tag, t], notag: q.notag.filter((x) => x !== t) });
@@ -112,7 +115,7 @@ ${box('Updated', pick('updated', SPANS, q.updated, 'Any time', 'Updated', (x) =>
 }
 
 lists.get('/search', async (c) => {
-  const { db } = c.get('s'), v = await viewOf(c), cats = await categories(db), q = settle(readQuery(new URL(c.req.url).searchParams), v.prefs), all = await list(db, emptyQuery(), v.prefs, { limit: 1 }), [t, found] = await Promise.all([tallies(db, all.where), list(db, q, v.prefs, { limit: 12 })]), n = cats.sum(t.categories), on = filtersOn(q, cats.title).length + (q.q ? 1 : 0);
+  const s = c.get('s'), prefs = c.get('prefs'), q = settle(readQuery(new URL(c.req.url).searchParams), prefs), [v, t, found] = await Promise.all([viewOf(c), tallies(s, whereOf(emptyQuery(), prefs).where), list(s.db, q, prefs, { limit: 12 })]), { cats } = v, n = cats.sum(t.categories), on = filtersOn(q, cats.title).length + (q.q ? 1 : 0);
   const box = (name: string, inner: Part, cls = '') => html`<fieldset class="${cls}"><legend>${name}</legend>${inner}</fieldset>`, line = (t2: string, inner: Part) => html`<label class="line"><span>${t2}</span>${inner}</label>`, amount = (k: 'min' | 'max' | 'followers' | 'comments', t2: string) => line(t2, html`<input type="number" min="1" name="${k}" value="${q[k]}" inputmode="numeric">`);
   const namesOf = (k: 'tag' | 'notag' | 'by' | 'noby') => q[k].map((x) => html`<label class="lim"><input type="checkbox" name="${k}" value="${x}" checked hidden>${k.startsWith('no') && 'Not '}${x}<span aria-hidden="true">×</span></label>`);
   return page(c, { v, title: 'Advanced search', index: !on, main: html`<h1>Advanced search</h1><form id="advanced" class="adv" action="/mods">

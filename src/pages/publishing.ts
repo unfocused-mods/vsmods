@@ -26,7 +26,7 @@ publishing.get('/account/upload', async (c) => {
   const v = await viewOf(c), { db } = c.get('s');
   return page(c, { v, title: 'Upload mod', index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`${titled('Upload mod', html`<a class="btn" href="/account/import">Import from the Mod DB</a>`)}<form id="declare" method="post" data-kind="new">
 ${section('File', html`${fileBox}<div id="own" hidden></div>`, `${REQUIRED} ID, version, side and dependencies are read from modinfo.json.`)}
-<div id="rest">${programsBox()}${nameBox()}${await categoryBox(db)}${sourceBox()}${await gamesBox(db)}${declaration()}${visibilityBox()}
+<div id="rest">${programsBox()}${nameBox()}${categoryBox(v)}${sourceBox()}${await gamesBox(db)}${declaration()}${visibilityBox()}
 ${changelogBox()}${await optionalBoxes(db)}${finish('Publish')}</div></form>` });
 });
 publishing.post('/account/upload', async (c) => {

@@ -33,8 +33,9 @@ export async function deleteAccount(s: Services, user: number, choice: Choice): 
 
     // Comments go. One that others replied to leaves "Comment removed." in its place.
     const talked = (await t.all('select distinct project_id from comments where user_id = $1', [user])).map((r) => r.project_id);
+    await t.one('insert into moddb_left_out select moddb_id from comments where user_id = $1 and moddb_id is not null on conflict do nothing', [user]);
     await t.one('delete from comments c where user_id = $1 and not exists (select 1 from comments k where k.parent_id = c.comment_id and k.user_id <> $1)', [user]);
-    await t.one("update comments set body_md = $2, about = '', edited_at = null, hidden_at = coalesce(hidden_at, now()) where user_id = $1", [user, ERASED]);
+    await t.one("update comments set body_md = $2, about = '', edited_at = null, moddb_user = null, moddb_name = null, hidden_at = coalesce(hidden_at, now()) where user_id = $1", [user, ERASED]);
     await t.one('update projects p set comment_count = (select count(*) from comments c where c.project_id = p.project_id and c.hidden_at is null) where project_id = any ($1::bigint[])', [talked]);
     const followed = (await t.all('select project_id from follows where user_id = $1', [user])).map((r) => r.project_id);
     await t.one('delete from follows where user_id = $1', [user]);

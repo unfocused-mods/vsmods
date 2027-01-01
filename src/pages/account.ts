@@ -69,7 +69,7 @@ function searchOf(path: string) {
   return q;
 }
 account.get('/account/searches', async (c) => {
-  const me = signedIn(c), { db } = c.get('s'), v = await viewOf(c), cats = await categories(db), l = await db.all('select search_id, name, path from saved_searches where user_id = $1 order by created_at desc', [me.user_id]);
+  const me = signedIn(c), { db } = c.get('s'), v = await viewOf(c), { cats } = v, l = await db.all('select search_id, name, path from saved_searches where user_id = $1 order by created_at desc', [me.user_id]);
   const found = await Promise.all(l.map((s) => count(db, searchOf(s.path), v.prefs)));
   return page(c, { v, title: 'Saved searches', index: false, side: accountNav(c, v), main: html`${titled('Saved searches', html`<a class="btn" href="/search">Advanced search</a>`)}${!l.length && html`<div class="empty"><p>No saved searches.</p></div>`}<ul class="things" ${attr('hidden', !l.length)}>${l.map((s, i) => {
     const q = searchOf(s.path), what = [q.q && `“${q.q}”`, ...filtersOn(q, cats.title).map((x) => x.text)].filter(Boolean).join(', ');
@@ -79,7 +79,7 @@ account.get('/account/searches', async (c) => {
 account.post('/account/searches', async (c) => {
   const me = signedIn(c), { db } = c.get('s'), path = inside(field(await c.req.formData(), 'path', 2001)), at = new URL(path, 'http://x'); await limit(c, 'search', 60, 3600);
   if (!LISTED.test(at.pathname)) throw new Refused('That is not a search.');
-  const cats = await categories(db), q = searchOf(path), name = [q.q, ...filtersOn(q, cats.title).slice(0, 3).map((x) => x.text)].filter(Boolean).join(', ').slice(0, 80) || 'All mods';
+  const cats = await categories(c.get('s')), q = searchOf(path), name = [q.q, ...filtersOn(q, cats.title).slice(0, 3).map((x) => x.text)].filter(Boolean).join(', ').slice(0, 80) || 'All mods';
   if ((await db.one('select count(*)::int as n from saved_searches where user_id = $1', [me.user_id]))!.n >= 100) throw new Refused('100 saved searches at most.');
   await db.one('insert into saved_searches (user_id, name, path) values ($1, $2, $3) on conflict do nothing', [me.user_id, name, path]);
   return c.redirect('/account/searches', 303);
@@ -111,7 +111,7 @@ const three = (name: string, say: string, on: Choice, all = ''): Html => html`<s
 
 account.get('/account/preferences', async (c) => {
   const { db } = c.get('s'), v = await viewOf(c), p = v.prefs, me = c.get('me'), [all, seen, tags, people] = await Promise.all([
-    count(db, { ...emptyQuery(), all: '1' }, p), count(db, emptyQuery(), p), list(db, { ...emptyQuery(), all: '1' }, p, { limit: 1 }).then((l) => tallies(db, l.where)),
+    count(db, { ...emptyQuery(), all: '1' }, p), count(db, emptyQuery(), p), list(db, { ...emptyQuery(), all: '1' }, p, { limit: 1 }).then((l) => tallies(c.get('s'), l.where)),
     db.all('select user_id, display_name, handle::text from users where user_id = any ($1::bigint[]) order by lower(display_name)', [[...p.authors, ...p.commenters]])]);
   const often = [...new Set([...p.tags, ...tags.tags.slice(0, 40).map(([t]) => t)])], hidden = (kind: 'author' | 'commenter', ids: number[]) => ids.length ? html`<p class="limits">${people.filter((u) => ids.includes(Number(u.user_id))).map((u) => html`<button class="lim" type="submit" form="set-view" name="${kind}" value="${u.user_id}" title="Unhide">${u.display_name}<span aria-hidden="true">×</span></button>`)}</p>` : html`<p>None.</p>`;
   const generated = PLACE_RULES.filter((r) => r.method === 'generated'), tools = PLACE_RULES.filter((r) => r.method === 'llm_tools'), cell = (r: Label | undefined): Part => (r ? html`<td data-th="${METHODS.find(([m]) => m === r.method)![1]}">${three(r.key, `${r.title}, ${METHODS.find(([m]) => m === r.method)![1]}`, choiceOf(p, r))}</td>` : html`<td class="na"></td>`);

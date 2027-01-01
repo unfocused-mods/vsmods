@@ -16,8 +16,8 @@ function youtube(u) {
   const id = host === 'youtu.be' ? x.pathname.slice(1) : /^youtube(-nocookie)?\.com$/.test(host) ? x.searchParams.get('v') ?? x.pathname.match(/\/(?:embed|shorts|live)\/([\w-]+)/)?.[1] : null;
   return id && /^[\w-]{6,20}$/.test(id) ? id : null;
 }
-function film(id) {  // Nothing is asked of YouTube until somebody presses it.
-  const b = make('button', 'Play', make('small', 'YouTube')); b.type = 'button'; b.className = 'film'; b.dataset.film = id; return b;
+function film(id) {  // Nothing is asked of YouTube until somebody presses it: the picture comes by way of this site.
+  const im = make('img'), b = make('button', im, make('span', 'Play video')); im.src = `/film/${id}.jpg`; im.alt = ''; im.loading = 'lazy'; im.onerror = () => im.remove(); b.type = 'button'; b.className = 'film'; b.dataset.film = id; return b;
 }
 function picture(src, alt = '') {
   const im = make('img'); im.src = src; im.alt = alt; im.loading = 'lazy'; im.decoding = 'async'; im.referrerPolicy = 'no-referrer'; return im;
@@ -170,7 +170,7 @@ img{height:auto;vertical-align:middle;object-fit:contain}hr{border:0;border-top:
 .wide{overflow-x:auto;margin:0 0 1em}table{border-collapse:collapse}.wide>table{max-width:none}td,th{padding:6px 10px;vertical-align:top}table[border]:not([border="0"]) :is(td,th){border:1px solid var(--rule)}
 blockquote{margin:0 0 .9em;padding:.2em 0 .2em 1em;border-left:3px solid var(--rule)}pre{font:13.5px/1.45 Consolas,monospace;background:var(--tile);color:var(--k);padding:10px 12px;overflow:auto;max-height:480px;margin:0 0 1em}code,kbd,samp,tt{font-family:Consolas,monospace;font-size:.92em}
 details:not([style]){border:1px solid var(--rule);padding:0 12px;margin:0 0 .7em}summary{cursor:pointer;font-weight:700}summary:not([style]){padding:9px 0}details[open]:not([style]){padding-bottom:8px}:focus-visible{outline:3px solid var(--k);outline-offset:1px}
-.film{display:block;width:100%;max-width:640px;aspect-ratio:16/9;background:#000;color:#fff;border:0;font:800 27px Archivo,Arial,sans-serif;font-stretch:68%;cursor:pointer;margin:0 auto 1em}.film small{display:block;font-size:14px;font-weight:400;font-stretch:92%}.film:hover{background:#ffe100;color:#111}iframe{display:block;width:100%;max-width:860px;aspect-ratio:16/9;border:0;margin:0 auto 1em}video{width:100%}.lost{display:inline-block;border:1px dashed var(--soft);color:var(--soft);background:var(--bg);font-size:14px;padding:3px 8px}`;
+.film{display:block;position:relative;width:100%;max-width:860px;aspect-ratio:16/9;background:#000;border:0;padding:0;overflow:hidden;cursor:pointer;margin:0 auto 1em}.film img{position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover}.film span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:10px;background:#111;color:#fff;font:700 17px/1 Archivo,Arial,sans-serif;font-stretch:88%;padding:14px 18px;white-space:nowrap}.film span::before{content:'';border:8px solid transparent;border-left:14px solid;border-right:0}.film:is(:hover,:focus-visible) span{background:#ffe100;color:#111}iframe{display:block;width:100%;max-width:860px;aspect-ratio:16/9;border:0;margin:0 auto 1em}video{width:100%}.lost{display:inline-block;border:1px dashed var(--soft);color:var(--soft);background:var(--bg);font-size:14px;padding:3px 8px}`;
 
 let made;
 function sheet() { if (!made) { made = new CSSStyleSheet(); made.replaceSync(BASE); } return made; }
@@ -235,5 +235,5 @@ function readable(host) {
   return n;
 }
 function lost(im) { const s = make('span', `Image missing${im.alt ? `: ${im.alt}` : ` (${new URL(im.src).hostname})`}`); s.className = 'lost'; return s; }
-function player(id) { const f = make('iframe'); f.className = 'tube'; f.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1`; f.allow = 'autoplay; fullscreen'; f.allowFullscreen = true; f.referrerPolicy = 'strict-origin-when-cross-origin'; return f; }
+function player(id) { const f = make('iframe'); f.className = 'tube'; f.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1`; f.title = 'YouTube video'; f.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture'; f.allowFullscreen = true; f.referrerPolicy = 'strict-origin-when-cross-origin'; return f; }
 export { clean, contents, film, full, lost, picture, player, readable, safeUrl, youtube };

@@ -18,11 +18,14 @@ import { publishing } from './pages/publishing.ts';
 import { reference } from './pages/reference.ts';
 import type { Services } from './services.ts';
 
-export function createApp(s: Services): Hono<App> {
+/** Without services here, each request brings its own: on Cloudflare the database connection belongs to the request. */
+export function createApp(s?: Services): Hono<App> {
   const app = new Hono<App>();
-  app.use(async (c, next) => { c.set('s', s); c.set('me', null); return next(); });
+  app.use(async (c, next) => { c.set('s', s ?? c.env.s!); c.set('me', null); return next(); });
   app.use(headers, testSite);
   for (const part of [v1, mcp]) app.route('/', part);  // the same for everybody: these never look at who is asking
+  // A page from before the last release asks for a script of that release.
+  app.get('/s/:old/:file{[a-z]+\\.(?:js|css)}', (c) => { const { shelf } = c.get('s'), { old, file } = c.req.param(); return `/s/${old}` === shelf ? c.text('File not found.', 404) : c.redirect(`${shelf}/${file}`, 302); });
   app.use(sameSite, whoIsAsking);
   app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /account\nDisallow: /sign-in\nDisallow: /search\n'));
   app.route('/', game);

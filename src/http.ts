@@ -1,12 +1,12 @@
 // What every request goes through: who is asking, what they want to see, and the headers that keep a page safe.
 import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie } from 'hono/cookie';
-import { readPrefs, type Prefs } from './prefs.ts';
+import { prefsFromCookie, type Prefs } from './prefs.ts';
 import type { Services } from './services.ts';
-import { findSession, isStrong, type Me } from './auth/session.ts';
+import { findReader, isStrong, type Me } from './auth/session.ts';
 import { hex, sha256, utf8 } from './lib/bytes.ts';
 
-export type App = { Bindings: { ip?: string }; Variables: { s: Services; me: Me | null; prefs: Prefs } };
+export type App = { Bindings: { ip?: string; s?: Services }; Variables: { s: Services; me: Me | null; prefs: Prefs; following: Set<number> } };
 export type Ctx = Context<App>;
 
 export const clientIp = (c: Ctx): string => c.env?.ip ?? '';
@@ -29,6 +29,8 @@ export const headers: MiddlewareHandler<App> = async (c, next) => {
   h.set('referrer-policy', 'strict-origin-when-cross-origin');
   h.set('cross-origin-opener-policy', 'same-origin');
   h.set('permissions-policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  // Without this line a cache in front of the site keeps an answer for two hours, whoever it was for.
+  if (!h.has('cache-control')) h.set('cache-control', 'private, no-cache');
   if (!h.has('content-security-policy')) h.set('content-security-policy', CSP);
   if (c.get('s').config.origin.startsWith('https:')) h.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
 };
@@ -56,11 +58,20 @@ export const sameSite: MiddlewareHandler<App> = async (c, next) => {
 };
 
 export const whoIsAsking: MiddlewareHandler<App> = async (c, next) => {
-  const s = c.get('s'), token = getCookie(c, cookieName(s)), me = token ? await findSession(s, token) : null;
-  c.set('me', me);
-  c.set('prefs', await readPrefs(s, me, getCookie(c, 'prefs')));
+  const s = c.get('s'), token = getCookie(c, cookieName(s)), r = token ? await findReader(s, token) : null;
+  c.set('me', r?.me ?? null); c.set('prefs', r?.prefs ?? prefsFromCookie(getCookie(c, 'prefs'))); c.set('following', r?.following ?? new Set());
   return next();
 };
+
+/** How long a page may be kept. One that shows nothing about its reader is the same for everybody without a cookie, and Cloudflare keeps it near them
+ *  for a minute. Anyone with a cookie gets their own, never kept: except that the browser may use one it fetched early (site.js) when its link is pressed. */
+export function forEverybody(c: Ctx, whole: boolean): void {
+  const open = whole && !PERSONAL.test(c.req.path);
+  c.header('cache-control', open && c.req.header('x-early') ? 'private, max-age=8' : 'private, no-cache');
+  if (open && c.req.method === 'GET' && !c.req.header('cookie')) c.header('cloudflare-cdn-cache-control', 'public, max-age=60, stale-while-revalidate=300');
+  c.header('vary', 'Cookie, Authorization');
+}
+const PERSONAL = /^\/(account|sign-|confirm|preferences)/;
 
 export function signedIn(c: Ctx): Me {
   const me = c.get('me');

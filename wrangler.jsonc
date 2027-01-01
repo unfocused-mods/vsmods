@@ -9,6 +9,8 @@
   "preview_urls": false,
   "vars": { "ORIGIN": "https://vsmods.download", "MAIL_FROM": "no-reply@vsmods.download", "OPERATOR_COUNTRY": "New Zealand", "CONTACT_EMAIL": "admin@x3200.media" },
   "assets": { "directory": "./public", "binding": "ASSETS" },
+  "cache": { "enabled": true },  // pages for people with no cookie are kept near them for a minute: src/http.ts, forEverybody
+  "images": { "binding": "IMAGES" },  // smaller copies of pictures
   "placement": { "region": "aws:eu-west-1" },  // beside the database: a page asks it several things in a row
   "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000000" }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "vsmods-files", "jurisdiction": "eu" }],
@@ -30,6 +32,8 @@
       "preview_urls": false,
       "vars": { "ORIGIN": "https://test.vsmods.download", "TEST_SITE": "1", "MAIL_FROM": "no-reply@vsmods.download", "OPERATOR_COUNTRY": "New Zealand", "CONTACT_EMAIL": "admin@x3200.media" },
       "assets": { "directory": "./public", "binding": "ASSETS" },
+      "cache": { "enabled": true },
+      "images": { "binding": "IMAGES" },
       "placement": { "region": "aws:eu-west-1" },
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "f875d06558cb48528cb32811fa5ec896" }],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "vsmods-test-files" }],
