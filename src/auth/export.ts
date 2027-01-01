@@ -12,13 +12,13 @@ export async function exportAccount(s: Services, user: number, prefs: Prefs): Pr
   const version = `r.version, p.slug::text as mod`;
   return {
     site: config.origin, made_at: new Date(),
-    account: await one(`select user_id as number, handle::text as username, display_name as name, email::text as email, email_verified as email_confirmed_at, bio as about, website, avatar, case when avatar like 'avatars/%' then $2 || '/images/' || avatar end as avatar_url, role::text as role, created_at, signed_in_at as last_sign_in_at from users where user_id = $1`, [config.origin]),
+    account: await one(`select user_id as number, handle::text as username, display_name as name, email::text as email, email_verified as email_confirmed_at, bio as about, website, avatar, case when avatar like 'avatars/%' then $2 || '/images/' || avatar end as avatar_url, role::text as role, created_at, signed_in_at as last_sign_in_at, renamed_at as username_changed_at, (select jsonb_agg(jsonb_build_object('username', o.handle::text, 'until', o.left_at, 'leads_to_your_page', o.leads) order by o.left_at) from old_handles o where o.user_id = users.user_id) as earlier_usernames from users where user_id = $1`, [config.origin]),
     sign_in: {
       passkeys: await all('select label, created_at, last_used_at from passkeys where user_id = $1 order by created_at'),
       authenticator_app: await one('select confirmed_at as turned_on_at from totp_factors where user_id = $1') ?? null,
       recovery_codes_left: (await one('select count(*)::int as n from recovery_codes where user_id = $1 and used_at is null'))!.n,
       sessions: await all('select label, created_at, expires_at from sessions where user_id = $1 order by created_at'),
-      links_sent: await all('select l.created_at as sent_at, l.expires_at, l.used_at from email_links l join users u on u.email = l.email where u.user_id = $1 order by l.created_at'),
+      links_sent: await all('select l.email::text, l.created_at as sent_at, l.expires_at, l.used_at from email_links l join users u on case when l.user_id is null then u.email = l.email else u.user_id = l.user_id end where u.user_id = $1 order by l.created_at'),
       copied_from_mod_db: await all('select p.slug::text as mod, i.file_name, i.url, i.state, i.created_at from imports i join projects p using (project_id) where i.user_id = $1 order by i.import_id'),
       other_accounts: await all('select provider, subject, label, verified_at from user_identities where user_id = $1 order by verified_at'),
       api_tokens: await all('select label, scopes, expires_at, last_used_at, revoked_at from api_tokens where user_id = $1 order by token_id'),

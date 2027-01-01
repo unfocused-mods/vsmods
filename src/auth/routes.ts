@@ -10,6 +10,7 @@ import { accountNav, page, viewOf } from '../pages/layout.ts';
 import { ago, html, raw, section, things, type Part } from '../pages/parts.ts';
 import { KEEP, MIN_AGE } from '../policy.ts';
 import { savePrefs } from '../prefs.ts';
+import { isEmail, isTaken, readHandle } from './names.ts';
 import { offerRegistration, offerSignIn, register, signInWith } from './passkey.ts';
 import { confirmSession, deviceName, endSession, startSession } from './session.ts';
 import { checkTotp, newRecoveryCodes, newTotp, pendingTotp, useRecoveryCode } from './totp.ts';
@@ -38,7 +39,7 @@ ${section('Email', html`<div class="signin"><form method="post" action="/sign-in
 });
 auth.post('/sign-in/email', async (c) => {
   const s = c.get('s'), f = await c.req.formData(), email = field(f, 'email').toLowerCase(), next = nextPath(f.get('next'));
-  if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email)) throw new Refused('That is not an email address.');
+  if (!isEmail(email)) throw new Refused('That is not an email address.');
   await limit(c, 'email', 10, 3600, await masked(c));
   const n = await s.db.one("select count(*)::int as n from email_links where email = $1 and created_at > now() - interval '1 hour'", [email]); if (n!.n >= 5) throw new Refused('Too many links sent. Try again in an hour.', 429);
   const { secret, hash } = await newSecret(), url = `${s.config.origin}/sign-in/email/${secret}`;
@@ -47,7 +48,7 @@ auth.post('/sign-in/email', async (c) => {
   return page(c, { title: 'Check your email', index: false, main: html`<h1>Check your email</h1><div class="empty"><p>Link sent to ${email}. It works once, for ${KEEP.linkMinutes} minutes.</p><p><a href="/sign-in${next === '/' ? '' : `?next=${encodeURIComponent(next)}`}">Use another email</a></p>${s.config.dev && html`<p class="ask">Development: <a href="${url}">open the link</a></p>`}</div>` });
 });
 const linkFor = async (c: Ctx) => {
-  const l = await c.get('s').db.one('select l.email::text, l.next_path, u.user_id, t.confirmed_at is not null as two from email_links l left join users u on u.email = l.email and u.deleted_at is null left join totp_factors t on t.user_id = u.user_id where l.token_hash = $1 and l.used_at is null and l.expires_at > now()', [await sha256(c.req.param('token') ?? '')]);
+  const l = await c.get('s').db.one('select l.email::text, l.next_path, u.user_id, t.confirmed_at is not null as two from email_links l left join users u on u.email = l.email and u.deleted_at is null left join totp_factors t on t.user_id = u.user_id where l.token_hash = $1 and l.user_id is null and l.used_at is null and l.expires_at > now()', [await sha256(c.req.param('token') ?? '')]);
   if (!l) throw new Refused('This link has expired or has been used. Ask for a new one.', 404);
   const shut = l.user_id ? undefined : await c.get('s').db.one('select closure from users where email = $1 and deleted_at is not null', [l.email]); if (shut) throw new Refused(`This account was closed by a moderator. Reason: ${shut.closure ?? 'sent by email'}`, 403);
   return l;
@@ -62,17 +63,16 @@ auth.get('/sign-in/email/:token', async (c) => {
   const l = await linkFor(c); c.header('referrer-policy', 'no-referrer');
   return l.user_id ? signInPage(c, l) : createPage(c, l);
 });
-const RESERVED = /^(admin|administrator|moderator|mod|mods|vsmods|anego|anegostudios|vintagestory|official|support|staff|system|root|api|null|undefined|deleted-.*)$/i;
 auth.post('/sign-in/email/:token', async (c) => {
   const s = c.get('s'), l = await linkFor(c), f = await c.req.formData();
   await limit(c, 'link', 20, 600, await masked(c, l.email));
   if (l.two) { const code = field(f, 'code', 40); if (!await checkTotp(s, l.user_id, code.replace(/\s/g, '')) && !await useRecoveryCode(s.db, l.user_id, code)) throw new Refused('Wrong code.', 401); }
   const handle = field(f, 'handle', 40);
-  if (!l.user_id) { if (!/^[A-Za-z0-9_-]{2,32}$/.test(handle)) throw new Refused('A username is 2 to 32 letters, digits, _ and -.'); if (RESERVED.test(handle)) throw new Refused('That username is not available.', 409); if (f.get('agree') !== '1') throw new Refused(`Accounts are for people aged ${MIN_AGE} or older who accept the Terms of use.`); }
+  if (!l.user_id) { readHandle(handle); if (f.get('agree') !== '1') throw new Refused(`Accounts are for people aged ${MIN_AGE} or older who accept the Terms of use.`); }
   // A username on the official Mod DB belongs to whoever has it there.
   let proof: Awaited<ReturnType<typeof whoHas>> = null;
   if (!l.user_id) {
-    if (await s.db.one('select 1 from users where handle = $1', [handle])) return createPage(c, l, handle, [], 'That username is taken.');
+    if (await isTaken(s.db, handle)) return createPage(c, l, handle, [], 'That username is taken.');
     const people = await holdersOf(s, handle); if (people === 'unknown') throw new Refused(`${handle} is a username on the official Mod DB, which does not answer now. Try again later, or choose another username.`, 409);
     if (people.length && !(proof = await whoHas(s, people, await bioCode(s, l.email, handle)))) {
       // Time to go there and come back. A link lasts two hours at most.
@@ -84,7 +84,7 @@ auth.post('/sign-in/email/:token', async (c) => {
     if (!await t.one('update email_links set used_at = now() where token_hash = $1 and used_at is null returning 1', [await sha256(c.req.param('token'))])) throw new Refused('This link has been used.', 404);
     if (l.user_id) { await t.one('update users set email_verified = coalesce(email_verified, now()) where user_id = $1', [l.user_id]); return l.user_id as number; }
     const u = await t.one('insert into users (handle, display_name, email, email_verified) values ($1::text, $1::text, $2, now()) on conflict do nothing returning user_id', [handle, l.email]);
-    if (!u) throw new Refused('That username is taken.', 409); if (proof) await link(s, t, u.user_id, proof); return u.user_id as number;
+    if (!u || await isTaken(t, handle, u.user_id)) throw new Refused('That username is taken.', 409); if (proof) await link(s, t, u.user_id, proof); return u.user_id as number;
   });
   await begin(c, user, l.two);
   return c.redirect(nextPath(l.next_path), 303);
@@ -100,8 +100,8 @@ auth.post('/sign-out', async (c) => { const me = c.get('me'), s = c.get('s'); if
 // ---- confirming it is you, before something that matters
 auth.get('/confirm', async (c) => {
   const me = signedIn(c), next = nextPath(c.req.query('next')), h = await c.get('s').db.one('select exists (select 1 from passkeys where user_id = $1) as passkey, exists (select 1 from totp_factors where user_id = $1 and confirmed_at is not null) as app', [me.user_id]);
-  // The data on an account is its owner's, with or without a passkey. A link sent to their email confirms them for that, and for nothing else.
-  if (!h!.passkey && !h!.app && /^\/account\/data(\/|$)/.test(next)) return page(c, { title: 'Confirm', index: false, main: html`<h1>Confirm it is you</h1>${section('Email', html`<p>${me.email}</p><form method="post" action="/sign-in/email"><input type="hidden" name="email" value="${me.email}"><input type="hidden" name="next" value="${next}"><p><button class="btn go">Send link</button></p></form>`)}` });
+  // The data on an account is its owner's, and so are its username and address, with or without a passkey. A link sent to their email confirms them for that, and for nothing else.
+  if (!h!.passkey && !h!.app && /^\/account\/(data|username|email)(\/|$)/.test(next)) return page(c, { title: 'Confirm', index: false, main: html`<h1>Confirm it is you</h1>${section('Email', html`<p>${me.email}</p><form method="post" action="/sign-in/email"><input type="hidden" name="email" value="${me.email}"><input type="hidden" name="next" value="${next}"><p><button class="btn go">Send link</button></p></form>`)}` });
   if (!h!.passkey && !h!.app) return page(c, { title: 'Confirm', index: false, main: html`<h1>Add a passkey</h1><div class="empty"><p>Publishing, tokens and transfers need a passkey or two-factor authentication.</p><p><a class="btn go" href="/account/security">Security</a></p></div>` });
   return page(c, { title: 'Confirm', index: false, scripts: ['/passkey.js'], main: html`<h1>Confirm it is you</h1>${h!.passkey && section('Passkey', html`<div class="signin"><button class="btn go" type="button" data-passkey="sign-in" data-next="${next}">Use a passkey</button></div>`)}${h!.app && section('Two-factor code', html`<form class="signin" method="post"><input type="hidden" name="next" value="${next}"><input name="code" aria-label="Two-factor code" required maxlength="24" autocomplete="one-time-code"><p><button class="btn go">Confirm</button></p></form>`)}` });
 });
@@ -126,7 +126,7 @@ ${codes.length > 0 && html`<section class="ask"><h2>Recovery codes</h2><p>Each w
 ${section('Passkeys', html`${keys.length ? things(keys.map((k) => ({ title: k.label || 'Passkey', note: `Added ${ago(k.created_at).toLowerCase()}. ${k.last_used_at ? `Last used ${ago(k.last_used_at).toLowerCase()}.` : 'Not used yet.'}`, action: post('/account/security/passkey/remove', 'Remove', 'id', k.id) }))) : html`<p>None.</p>`}<p><button class="btn" type="button" data-passkey="add">Add passkey</button></p>`, 'Required to publish, create tokens or transfer a mod. Two-factor authentication also counts.')}
 ${section('Two-factor authentication', app ? things([{ title: 'Authenticator app', note: 'On', action: post('/account/security/app/remove', 'Turn off') }, { title: 'Recovery codes', note: `${left!.n} of 10 left`, action: post('/account/security/codes', 'Regenerate') }])
     : uri ? html`<div class="setup">${raw(renderSVG(uri, { border: 2 }))}<div><p>Scan this with an authenticator app, or enter the key:</p><p class="cmd"><code>${secret}</code></p><form method="post" action="/account/security/app"><label class="line"><span>Code</span><input name="code" required inputmode="numeric" maxlength="7" autocomplete="one-time-code"></label><p><button class="btn go">Turn on</button></p></form></div></div>` : html`<p>Off.</p>${post('/account/security/app/new', 'Set up', '', '', 'btn')}`)}
-${section('Email', html`<p>${me.email}</p>`)}
+${section('Email', html`<p>${me.email}</p><p><a class="btn" href="/account/email">Change</a></p>`)}
 ${section('Sessions', things(sessions.map((x) => ({ title: x.label, note: Number(x.session_id) === me.session_id ? 'This device' : `Signed in ${ago(x.created_at).toLowerCase()}`, action: Number(x.session_id) !== me.session_id && post('/account/security/session/end', 'Sign out', 'id', x.session_id) }))))}` });
 }
 auth.get('/account/security', (c) => security(c));

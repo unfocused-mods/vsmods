@@ -63,6 +63,7 @@ part('data', 'Data', html`<h3>Without an account</h3>${table(['Data', 'Purpose',
 <h3>With an account</h3>${table(['Data', 'Purpose', 'Legal basis', 'Kept'], [
     ['Email address', 'Signing in, notices about your account and content', CONTRACT, 'Until the account is deleted'],
     ['Username, name, avatar (drawing or uploaded picture), About, website', 'Public profile', CONTRACT, 'Until changed or the account is deleted'],
+    ['Earlier usernames', 'Keeping others from taking them, and redirecting to your page unless you turn that off', INTEREST, 'Until the account is deleted'],
     ['Sign-in links: email address, hash of the link', 'Signing in', CONTRACT, `${KEEP.linkMinutes} minutes, then removed within an hour`],
     ['Sessions: browser and system, time of sign-in, hash of the token', 'Staying signed in', CONTRACT, `${days(KEEP.session)}, or until you sign out`],
     ['Time of the last sign-in', 'Deleting unused accounts', INTEREST, 'Until the account is deleted'],
@@ -85,7 +86,7 @@ part('public', 'Public data', html`<p>Username, name, avatar, About, website, mo
 part('recipients', 'Recipients', html`${table(['Recipient', 'Data', 'Place'], [
     [out('https://www.cloudflare.com/cloudflare-customer-dpa/', 'Cloudflare, Inc.'), 'Hosting, file storage, email delivery, request log: everything sent to and from the site, uploaded files, email addresses of those who are sent an email', 'Worldwide, company in the USA'],
     [out('https://planetscale.com/legal/data-processing-addendum', 'PlanetScale, Inc.'), 'Database, on Amazon Web Services: everything in the tables above except request logs and files', 'Dublin, Ireland, company in the USA'],
-    [out('https://mods.vintagestory.at', 'Official Mod DB'), 'Mod IDs that are not on vsmods, usernames chosen for a new account, and the username of a Mod DB account you link, asked for by the vsmods server. A file that is only there is downloaded from there, so it gets the player’s IP address', 'Set by its operator']])}
+    [out('https://mods.vintagestory.at', 'Official Mod DB'), 'Mod IDs that are not on vsmods, usernames chosen for an account, and the username of a Mod DB account you link, asked for by the vsmods server. A file that is only there is downloaded from there, so it gets the player’s IP address', 'Set by its operator']])}
 <p>Cloudflare and PlanetScale process the data for vsmods under a data processing agreement. Both agreements contain the EU standard contractual clauses and the UK addendum for transfers to the USA. Both companies state that they take part in the EU–US Data Privacy Framework and its UK extension.</p>${nz && html`<p>The operator reads the data from New Zealand, which has an EU ${out('https://eur-lex.europa.eu/eli/dec_impl/2013/65/oj', 'adequacy decision')}.</p>`}<p>Authorities get data where the law requires it. Data is not sold.</p>`),
 part('embeds', 'Content from other sites', html`${table(['Content', 'Requested', 'The other site gets'], [
     ['Images in descriptions', 'When they come into view', 'IP address, browser'],
@@ -95,7 +96,7 @@ part('embeds', 'Content from other sites', html`${table(['Content', 'Requested',
 <p>Authors choose these images and videos. With JavaScript off, descriptions are plain text and nothing is requested. Images in a mod’s gallery and thumbnails come from vsmods, and so does the picture shown for a YouTube video before Play is pressed.</p>`),
 part('rights', 'Your rights', html`${table(['Right', 'How'], [
     ['Access, copy to take elsewhere', html`${link('/account/data', 'Your data')}, Download: everything held about the account, as JSON`],
-    ['Correction', html`${link('/account', 'Profile')}. For the username or email address, write to ${email(c)}`],
+    ['Correction', html`${link('/account', 'Profile')}. The username and the email address have pages of their own: ${link('/account/username', 'Username')}, ${link('/account/email', 'Email')}`],
     ['Deletion', html`${link('/account/data', 'Your data')}, Delete account`],
     ['Removal of your comments imported from the Mod DB', html`${link('/account/import', 'Link your Mod DB account')} and delete them, delete them on the Mod DB, or write to ${email(c)}. Removed comments are not imported again`],
     ['Restriction, and anything without an account', html`Write to ${email(c)}`]])}
@@ -104,7 +105,7 @@ part('object', 'Right to object', html`<p><b>You can object at any time to proce
 part('complaints', 'Complaints', html`<p>Write to ${email(c)}. Receipt is confirmed within 30 days.</p><p>You can also complain to an authority:</p>${list([
     nz && html`New Zealand: ${out('https://www.privacy.org.nz/your-rights/making-a-complaint-to-the-privacy-commissioner/', 'Office of the Privacy Commissioner')}`, html`EU and EEA: ${out('https://www.edpb.europa.eu/about-edpb/our-members_en', 'the data protection authority of your country')}`, html`United Kingdom: ${out('https://ico.org.uk/make-a-complaint/', 'Information Commissioner')}`])}`),
 part('unused', 'Unused accounts', html`<p>An account that nobody has signed in to for ${KEEP.idle / 365} years is deleted. An email says so ${days(KEEP.idleNotice)} before. Accounts with published mods stay.</p>`),
-part('deleted', 'Deleted accounts', html`<p>Deleted at once: email address, username, name, avatar and its picture, About, website, sign-in data, preferences, followed mods, notifications, saved searches, places on teams, unpublished files, comments, and your mods if you choose so. Files leave storage within a day.</p><p>Kept:</p>${table(['Data', 'Reason', 'How long'], KEPT.map(([, ...r]) => r))}<p>Copies that other people have downloaded are not affected.</p>`),
+part('deleted', 'Deleted accounts', html`<p>Deleted at once: email address, usernames, name, avatar and its picture, About, website, sign-in data, preferences, followed mods, notifications, saved searches, places on teams, unpublished files, comments, and your mods if you choose so. Files leave storage within a day.</p><p>Kept:</p>${table(['Data', 'Reason', 'How long'], KEPT.map(([, ...r]) => r))}<p>Copies that other people have downloaded are not affected.</p>`),
 part('age', 'Age', html`<p>Accounts are for people aged ${MIN_AGE} or older.</p>`),
 changes]);
 });

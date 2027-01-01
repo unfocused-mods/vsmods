@@ -10,8 +10,8 @@ import { hex, toBase64url } from '../lib/bytes.ts';
 import { descriptionHtml, safeMarkdown } from '../lib/markdown.ts';
 import { isFinished, parseVersion } from '../lib/version.ts';
 import { commentsPart, newsOf, talkOf } from './comments.ts';
-import { page, viewOf } from './layout.ts';
-import { ago, aiSummary, attr, byline, bytes, concealed, day, facts, followButton, heading, html, imageUrl, link, modUrl, num, outLink, raw, ringButton, thumb, tiles, userUrl, versions, warned, type Html, type Part, type View } from './parts.ts';
+import { page, viewOf, type About } from './layout.ts';
+import { ago, aiSummary, attr, byline, bytes, concealed, day, facts, followButton, heading, html, imageUrl, link, modUrl, num, outLink, raw, ringButton, thumb, tiles, userUrl, versions, warned, works, type Html, type Part, type View } from './parts.ts';
 
 const TABS = [['', 'Description'], ['changelog', 'Changelog'], ['versions', 'Versions'], ['comments', 'Comments'], ['ai', 'AI usage']] as const;
 export const mod = new Hono<App>();
@@ -64,7 +64,7 @@ mod.get('/mods/:slug/:tab?', async (c) => {
   if (concealed(v.prefs, p.labels) && !p.role) {  // asked not to see this, or to be told first
     const seen = (getCookie(c, 'shown') ?? '').split('.').filter((x) => /^\d+$/.test(x)), me = String(p.id);
     if (c.req.query('show') === '1') { setCookie(c, 'shown', [...new Set([...seen, me])].slice(-60).join('.'), { path: '/mods', httpOnly: true, sameSite: 'Lax', secure: config.origin.startsWith('https:') }); return c.redirect(modUrl(p, tab)); }
-    if (!seen.includes(me)) return page(c, { v, title: p.name, index: false, main: html`<h1 class="${p.name.length > 26 ? 'long' : ''}">${p.name}</h1><div class="empty"><p><span class="hl">${contentOf(p.labels).join(', ')}</span></p><p class="apart"><a class="btn go" href="?show=1" rel="nofollow">Show mod</a><a href="/account/preferences">Preferences</a></p></div>` });
+    if (!seen.includes(me)) return page(c, { v, title: p.name, index: false, about: { text: `${contentOf(p.labels).join(', ')}.`, path: modUrl(p) }, main: html`<h1 class="${p.name.length > 26 ? 'long' : ''}">${p.name}</h1><div class="empty"><p><span class="hl">${contentOf(p.labels).join(', ')}</span></p><p class="apart"><a class="btn go" href="?show=1" rel="nofollow">Show mod</a><a href="/account/preferences">Preferences</a></p></div>` });
   }
   const [all, pictures, { needed, others, similar }, talk] = await waiting, releases = all.filter((r) => p.role || ['public', 'retracted', 'blocked'].includes(r.state)), up = releases.filter((r) => r.state === (p.status === 'draft' ? 'held' : 'public')), { release, fits } = pickRelease(up, prefs.line);
   const [needs, d] = release ? await Promise.all([
@@ -72,13 +72,17 @@ mod.get('/mods/:slug/:tab?', async (c) => {
     disclosureOf(db, release.release_id)]) : [[], null], news = await newsOf(c, p, talk);
   // Every tab is in the page, so that pressing one shows it at once (mod.js). Comments are below the description too.
   const part = (on: string[], inner: Part, more: Part = '') => html`<section data-on="${on.join(' ')}" ${more} ${attr('hidden', !on.includes(tab || 'description'))}>${inner}</section>`;
-  return page(c, { v, title: p.name, index: p.status === 'published' && !tab, scripts: ['/mod.js'], needs: ['/clean.js', '/site.js'], main: html`<article class="mod" id="mod">${cat && html`<p class="crumb">${top && html`${link(`/categories/${top.id}`, top.title)} / `}${link(`/categories/${cat.id}`, cat.title)}</p>`}<h1 class="${p.name.length > 26 ? 'long' : ''}">${p.name}</h1><p class="say1">${p.summary}</p>
+  return page(c, { v, title: p.name, index: p.status === 'published' && !tab, about: aboutMod(v, p, pictures[0]), scripts: ['/mod.js'], needs: ['/clean.js', '/site.js'], main: html`<article class="mod" id="mod">${cat && html`<p class="crumb">${top && html`${link(`/categories/${top.id}`, top.title)} / `}${link(`/categories/${cat.id}`, cat.title)}</p>`}<h1 class="${p.name.length > 26 ? 'long' : ''}">${p.name}</h1><p class="say1">${p.summary}</p>
 ${p.status !== 'published' && html`<p><span class="hl">${p.status === 'locked' ? `Locked by a moderator${p.lock_reason ? `: ${p.lock_reason}` : ''}` : p.status === 'draft' ? 'Private. Unfinished.' : p.status[0]!.toUpperCase() + p.status.slice(1)}</span></p>`}${p.obsolete && html`<p><span class="hl">Obsolete${p.obsolete_note && `: ${p.obsolete_note}`}</span></p>`}
 <div class="two"><div id="show">${gallery(v, p, pictures)}</div><aside class="order" id="order">${order(v, p, release, fits, up, needs)}</aside>
 <nav class="tabs" id="tabs" aria-label="About this mod">${TABS.map(([k, t]) => html`<a href="${modUrl(p, k)}${k && '#tabs'}" data-tab="${k || 'description'}" ${attr('aria-current="page"', k === tab)}>${t}${k === 'versions' ? html` <small>${num(up.length)}</small>` : k === 'comments' ? html` <small id="talked">${num(p.comments)}</small>` : ''}</a>`)}</nav>
 <div id="body" data-tab="${tab || 'description'}">${part(['description'], description(p, v))}${part(['changelog'], changelog(up))}${part(['versions'], versionList(releases, release))}${part(['ai'], aiTable(d, release, p, config.sample && !release?.published_by && !d?.changed_at))}${part(['description', 'comments'], commentsPart(c, v, p, talk, news), raw('id="comments"'))}</div></div>
 ${needed.length > 0 && html`${heading('Required by')}${tiles(v, needed, 1)}`}${others.length > 0 && html`${heading(`More by ${p.author}`, link(userUrl(p.handle), 'View all'))}${tiles(v, others, 1)}`}${similar.length > 0 && html`${heading('Similar mods', link(`/categories/${p.category_id}`, 'View all'))}${tiles(v, similar, 1)}`}${news.rows.length > 0 && html`<form class="seen at-once" method="post" action="/account/notifications/read">${news.rows.map((r) => html`<input type="hidden" name="row" value="${r.id} ${r.until}">`)}</form>`}</article>` });
 });
+
+function aboutMod(v: View, p: Project, picture: Record<string, any> | undefined): About {
+  return { text: `${p.summary.replace(/[^.!?)]$/, '$&.')} By ${p.author}.${p.lines.length > 0 ? ` For ${works(p.lines, v.lines)}.` : ''}`, path: modUrl(p), image: picture && { url: imageUrl(picture.object_key), width: picture.width, height: picture.height } };
+}
 
 /** The picture of a video comes from YouTube by way of this site, so that YouTube hears of nobody before they press play. */
 mod.get('/film/:id{[A-Za-z0-9_-]{6,20}\\.jpg}', async (c) => {
