@@ -4,7 +4,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { strToU8 } from 'fflate';
 import { codeAt, stepNow } from '../src/auth/totp.ts';
 import { QUESTIONS } from '../src/catalogue/ai.ts';
-import { addMod, addVersion, makeSite, type Site } from './site.ts';
+import { addMod, addVersion, makeSite, type Site, ORIGIN } from './site.ts';
 
 let site: Site;
 beforeEach(() => { site.s.cache = memoryCache(); });  // or the sign-ups of this file run into the limit for one address
@@ -36,11 +36,28 @@ test('an account by email: the link works once, opening it does nothing', async 
 });
 test('two-factor: asked for at sign-in, a code counts once, a recovery code too', async () => {
   const { email, secret, user, code: spent } = await join('careful'), b = site.browser(), start = async () => { await b.go('/sign-in/email', { form: { email } }); return linkIn(site.sent.at(-1)!.text); };
-  let link = await start(); assert.match(await text(b.go(link)), /Two-factor code/); assert.equal((await b.go(link, { form: { code: '000000' } })).status, 401);
+  let link = await start(); assert.match(await text(b.go(link)), /Two-factor code/); const no = await b.go(link, { form: { code: '000000' } }), retry = await text(no); assert.equal(no.status, 401); assert.match(retry, /Wrong code\./); assert.match(retry, /<form method="post">[^]*name="code"/, 'the link still works: try again here');
   assert.equal((await b.go(link, { form: { code: spent } })).status, 401, 'the code used to turn it on is spent');
   await site.db.one('update totp_factors set last_step = 0 where user_id = $1', [user]); const code = await codeAt(unbase32(secret), stepNow()); assert.equal((await b.go(link, { form: { code } })).status, 303); link = await start(); assert.equal((await b.go(link, { form: { code } })).status, 401);
   const codes = /<pre>([^<]+)<\/pre>/.exec(await text(b.go('/account/security/codes', { form: {} })))![1]!.split('\n'); assert.equal(codes.length, 10); const c = site.browser(); assert.equal((await c.go(link, { form: { code: codes[0]!.toLowerCase() } })).status, 303); link = await start(); assert.equal((await c.go(link, { form: { code: codes[0]! } })).status, 401);
   assert.doesNotMatch(JSON.stringify(await site.db.all('select * from totp_factors')), new RegExp(secret));
+});
+test('what was sent before it was confirmed is sent again after it', async () => {
+  const PAGE = '/account/security', un = (s: string) => s.replace(/&(quot|#34);/g, '"').replace(/&(#39|apos);/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'), inputs = (h: string) => [...h.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map((m): [string, string] => [un(m[1]!), un(m[2]!)]);
+  const form = (h: string, start: string) => { const i = h.indexOf(start); assert.ok(i > 0, `${start} in ${h.slice(0, 3000)}`); return h.slice(i, h.indexOf('</form>', i)); }, from = { accept: 'text/html', referer: `${ORIGIN}${PAGE}` }, forget = (u: number) => site.db.one('update sessions set strong_until = null where user_id = $1', [u]), again = (u: number) => site.db.one("update sessions set strong_until = now() + interval '10 minutes' where user_id = $1", [u]);
+  // With a passkey, turning the app on: the key is shown after a confirmation only, and the code is not lost to one.
+  const { b, user } = await join('keyholder', { strong: false }); await site.db.one("insert into passkeys (credential_id, user_id, public_key, label) values ('\\x01', $1, '\\x02', 'Key')", [user]); await again(user);
+  assert.equal((await b.go(`${PAGE}/app/new`, { form: {} })).status, 303); const secret = /<code>([A-Z2-7]{32})<\/code>/.exec(await text(b.go(PAGE)))![1]!; await forget(user); const shut = await text(b.go(PAGE)); assert.doesNotMatch(shut, new RegExp(secret)); assert.match(shut, /href="\/confirm\?next=\/account\/security">Set up</);
+  const code = await codeAt(unbase32(secret), stepNow()), no = await b.go(`${PAGE}/app`, { form: { code }, headers: from }), asks = await text(no); assert.equal(no.status, 403); assert.match(asks, /data-passkey="sign-in"/); assert.doesNotMatch(asks, /name="confirm-code"/);
+  const held = form(asks, '<form id="held"'); assert.match(held, /action="\/account\/security\/app" data-from="\/account\/security" hidden/); assert.deepEqual(inputs(held), [['code', code]]); await again(user); assert.match(await text(b.go(`${PAGE}/app`, { form: Object.fromEntries(inputs(held)) })), /Recovery codes/); assert.match(await text(b.go(PAGE)), /Authenticator app[^]*?On/);
+  // With a code: a wrong one keeps the form, a right one sends the browser on with it.
+  await forget(user); await site.db.one('update totp_factors set last_step = 0 where user_id = $1', [user]); const odd = `"><b>'&amp;`, sent = { label: odd, days: '90', scope: ['account:read', 'follows:write'], mod: '' }, r = await b.go('/account/access?x=1', { form: sent, headers: { ...from, referer: `${ORIGIN}/account/access` } }), first = form(await text(r), '<form class="signin" method="post" action="/confirm">');
+  const kept: [string, string][] = [['label', odd], ['days', '90'], ['scope', 'account:read'], ['scope', 'follows:write'], ['mod', ''], ['confirm-to', '/account/access?x=1'], ['confirm-from', '/account/access?again=1']]; assert.equal(r.status, 403); assert.deepEqual(inputs(first), kept);
+  const confirm = (c: string, to = '/account/access?x=1') => b.go('/confirm', { form: { ...sent, 'confirm-to': to, 'confirm-from': '/account/access?again=1', 'confirm-code': c } }), wrong = await confirm('000000'), second = await text(wrong); assert.equal(wrong.status, 401); assert.match(second, /Wrong code\./); assert.deepEqual(inputs(form(second, '<form class="signin" method="post" action="/confirm">')), kept);
+  const on = await confirm(await codeAt(unbase32(secret), stepNow())); assert.equal(on.status, 307); assert.equal(on.headers.get('location'), '/account/access?x=1'); await site.db.one('update totp_factors set last_step = 0 where user_id = $1', [user]); assert.equal((await confirm(await codeAt(unbase32(secret), stepNow()), '//evil.example')).headers.get('location'), '/');
+  // A script gets words, somebody with neither is told to add one, and files are not kept.
+  await forget(user); const plain = await b.go(`${PAGE}/codes`, { form: {} }); assert.equal(plain.status, 403); assert.match(await text(plain), /^Confirm with a passkey/); const w = await join('neither', { strong: false }), none = await w.b.go(`${PAGE}/codes`, { form: {}, headers: from }); assert.equal(none.status, 403); assert.match(await text(none), /Add a passkey/);
+  const files = new FormData(); files.set('a', new File(['x'], 'x.png')); const f = await b.go(`${PAGE}/codes`, { method: 'POST', body: files, headers: from }); assert.equal(f.status, 403); assert.match(await text(f), /href="\/confirm\?next=%2Faccount%2Fsecurity">Confirm</);
 });
 test('publishing needs a passkey or a code, and a change has to come from the site', async () => {
   const { b, user } = await join('weak', { strong: false }), { project } = await addMod(site, 'weaklamp', { owner: user, versions: [{ v: '1.0.0' }, { v: '1.1.0', carried: '1.0.0' }] }), at = '/account/mods/weaklamp'; assert.equal((await b.go(`${at}/delete`)).headers.get('location'), `/confirm?next=${encodeURIComponent(`${at}/delete`)}`); assert.match(await text(b.go('/confirm')), /Add a passkey/);
