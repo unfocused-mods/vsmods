@@ -4,6 +4,7 @@ import { readConfig } from './config.ts';
 import { writeDownloads } from './downloads.ts';
 import { hourly } from './housekeeping.ts';
 import { copyOne } from './moddb.ts';
+import { regular } from './regular.ts';
 import { cloudflareImages, type Images } from './run/cloudflare-images.ts';
 import { cloudflareMail, type Sender } from './run/cloudflare-mail.ts';
 import { memoryCache } from './run/memory.ts';
@@ -18,7 +19,7 @@ interface Download { release: number; source: DownloadSource }
 interface Copy { import: number }
 interface Settings {
   HYPERDRIVE: { connectionString: string }; FILES: Bucket; DOWNLOADS: { send(m: Download): Promise<void> }; IMPORTS: { sendBatch(l: { body: Copy }[]): Promise<void> }; ASSETS: { fetch(url: string): Promise<Response> }; IMAGES?: Images;
-  ORIGIN: string; SEAL_KEY: string; SIGNING_KEY: string; OPERATOR?: string; OPERATOR_COUNTRY?: string; CONTACT_EMAIL?: string; OFFICIAL?: string; DEV?: string; TEST_SITE?: string; MAX_FILE_MB?: string; EMAIL?: Sender; MAIL_KEY?: string; MAIL_FROM?: string;
+  ORIGIN: string; SEAL_KEY: string; OPERATOR?: string; OPERATOR_COUNTRY?: string; CONTACT_EMAIL?: string; OFFICIAL?: string; DEV?: string; TEST_SITE?: string; MAX_FILE_MB?: string; EMAIL?: Sender; MAIL_KEY?: string; MAIL_FROM?: string;
 }
 
 // Kept for as long as this copy of the Worker lives.
@@ -54,8 +55,9 @@ export default {
     // The queue of copies sends them one at a time, and sends one again that throws.
     try { for (const x of all) if ('import' in x) await copyOne(s, x.import); if (l.length) await writeDownloads(s.db, l.map((x) => x.release), l.map((x) => x.source), l.map(() => 1)); } finally { ctx.waitUntil(close()); }
   },
-  async scheduled(_: unknown, env: Settings, ctx: Context): Promise<void> {
+  /** Two timers, told apart by how they are written in wrangler.jsonc: every ten minutes, and every hour. */
+  async scheduled(timer: { cron: string }, env: Settings, ctx: Context): Promise<void> {
     const { s, close } = await services(env, ctx);
-    try { await hourly(s); } finally { ctx.waitUntil(close()); }
+    try { await (timer.cron.includes('/') ? regular(s) : hourly(s)); } finally { ctx.waitUntil(close()); }
   },
 };

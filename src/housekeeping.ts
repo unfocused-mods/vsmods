@@ -16,7 +16,6 @@ export const ERASED = '[deleted]';
 
 export async function hourly(s: Services): Promise<void> {
   await announceReports(s).catch((e: unknown) => console.error('mail', e));  // first: nothing below may stop it
-  await s.db.one('select refresh_trends()');
   for (const table of ['email_links', 'sessions', 'passkey_challenges']) await s.db.one(`delete from ${table} where expires_at < now()`);
   await s.db.one('delete from cache where until < now()');
   await forget(s);

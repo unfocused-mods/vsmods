@@ -7,7 +7,7 @@ import { OPERATIONS, type Operation } from './operations.ts';
 import type { Field, Fields } from './shape.ts';
 
 export interface Param { name: string; in?: 'path' | 'query'; type: 'text' | 'number' | 'date' | '1' | readonly string[]; many?: boolean; about: string }
-export interface Endpoint { method: string; path: string; about: string; params: Param[]; /** What the token has to allow. Nothing: no token. */ scopes?: Scope[]; body?: Fields; required?: readonly string[]; /** The body is a file of this type. */ file?: string; created?: boolean; /** One of OBJECTS, or fields of its own. */ answer?: string | Shapes; example?: string; errors?: string }
+export interface Endpoint { method: string; path: string; about: string; params: Param[]; /** What the token has to allow. Nothing: no token. */ scopes?: Scope[]; body?: Fields; required?: readonly string[]; /** One of OBJECTS, or fields of its own. */ answer?: string | Shapes; example?: string; errors?: string }
 
 const keys = (l: readonly (readonly [string, ...unknown[]])[]) => l.map(([k]) => k);
 const ID: Param = { name: 'mod', in: 'path', type: 'text', about: 'Mod ID or slug.' };
@@ -31,7 +31,6 @@ const ENDS: (Omit<Endpoint, 'method'> & { tool?: string })[] = [
   { path: '/api/v1/categories', tool: 'list_categories', about: 'Categories.', params: [], example: '/api/v1/categories' },
   { path: '/api/v1/tags', tool: 'list_categories', about: 'Tags.', params: [], example: '/api/v1/tags' },
   { path: '/api/v1/game-versions', tool: 'list_game_versions', about: 'Game versions, newest first.', params: [], example: '/api/v1/game-versions' },
-  { path: '/api/v1/keys', about: 'Public keys for file signatures.', params: [], example: '/api/v1/keys' },
 ];
 // The descriptions are shared with MCP and name other operations by their tool. Here each becomes its address. Of several for one tool, the one called like the field is meant, or else the first.
 const short = (path: string): string => path.replace('/api/v1', ''), ADDRESSES = [...ENDS.map((e) => [e.tool, `GET ${short(e.path)}`] as const), ...OPERATIONS.filter((o) => o.path).map((o) => [o.name, `${o.method} ${o.path}`] as const)];
@@ -40,8 +39,8 @@ const fieldInRest = (k: string, f: Field): Field => ({ ...f, description: inRest
 const asParam = (o: Operation, k: string, f: Field): Param => ({ name: k, in: o.path.includes(`{${k}}`) ? 'path' : 'query', type: f.enum ?? (f.type === 'integer' ? 'number' : f.type === 'boolean' ? '1' : 'text'), about: f.description });
 /** What is not in the address is in the body, where there is one. */
 const asEndpoint = (o: Operation): Endpoint => {
-  const all = Object.entries(inRestAll(o.fields)), query = o.method === 'GET' || o.method === 'DELETE' || !!o.file, params = all.filter(([k]) => query || o.path.includes(`{${k}}`)), body = all.filter((x) => !params.includes(x));
-  return { method: o.method, path: `/api/v1${o.path}`, about: inRest(o.about), params: params.map(([k, f]) => asParam(o, k, f)), ...(o.token || o.scopes ? { scopes: o.scopes ?? [] } : {}), ...(body.length ? { body: Object.fromEntries(body) } : {}), required: (o.required ?? []).filter((k) => body.some(([b]) => b === k)), ...(o.file ? { file: o.file } : {}), ...(o.created ? { created: true } : {}), ...(o.example ? { example: o.example } : {}), ...(o.errors ? { errors: o.errors } : {}) };
+  const all = Object.entries(inRestAll(o.fields)), query = o.method === 'GET' || o.method === 'DELETE', params = all.filter(([k]) => query || o.path.includes(`{${k}}`)), body = all.filter((x) => !params.includes(x));
+  return { method: o.method, path: `/api/v1${o.path}`, about: inRest(o.about), params: params.map(([k, f]) => asParam(o, k, f)), ...(o.token || o.scopes ? { scopes: o.scopes ?? [] } : {}), ...(body.length ? { body: Object.fromEntries(body) } : {}), required: (o.required ?? []).filter((k) => body.some(([b]) => b === k)), ...(o.example ? { example: o.example } : {}), ...(o.errors ? { errors: o.errors } : {}) };
 };
 const MORE = OPERATIONS.filter((o) => o.path).map(asEndpoint), isOpen = (e: Endpoint): boolean => !e.scopes && e.method === 'GET';
 export const ENDPOINTS: Endpoint[] = [...ENDS.slice(0, 3).map((e) => ({ method: 'GET', ...e })), ...MORE.filter(isOpen), ...ENDS.slice(3).map((e) => ({ method: 'GET', ...e })), ...MORE.filter((e) => !isOpen(e))].map((e) => ({ ...e, answer: ANSWERS[`${e.method} ${short(e.path)}`] }));
@@ -63,10 +62,10 @@ export function openApi(origin: string): object {
     openapi: '3.1.0', info: { title: 'vsmods', version: '1', description: `${RULES} ${GAME_TEXT}` }, servers: [{ url: origin }],
     components: { schemas: SCHEMAS, securitySchemes: { token: { type: 'http', scheme: 'bearer' }, app: { type: 'oauth2', description: `The parameter resource says what the token works for. ${RESOURCES(origin).map(([k, t]) => `${k}: ${t}.`).join(' ')}`, flows: { authorizationCode: { authorizationUrl: `${origin}/oauth/authorize`, tokenUrl: `${origin}/oauth/token`, refreshUrl: `${origin}/oauth/token`, scopes: Object.fromEntries(SCOPES.map(([k, t]) => [k, t])) } } } } },
     paths: Object.fromEntries([...Map.groupBy(ENDPOINTS, (e) => e.path)].map(([path, l]) => [path, Object.fromEntries(l.map((e) => [e.method.toLowerCase(), {
-      summary: e.about, parameters: e.params.map((p) => ({ name: p.name, in: p.in ?? 'query', required: p.in === 'path' || (!!e.file && p.in === 'query'), description: p.about, schema: schema(p), ...(p.many ? { style: 'form', explode: true } : {}) })),
+      summary: e.about, parameters: e.params.map((p) => ({ name: p.name, in: p.in ?? 'query', required: p.in === 'path', description: p.about, schema: schema(p), ...(p.many ? { style: 'form', explode: true } : {}) })),
       ...(e.scopes ? { security: [{ token: [] }, { app: e.scopes }] } : {}),
-      ...(e.file ? { requestBody: { required: true, content: { [e.file]: { schema: { type: 'string', format: 'binary' } } } } } : e.body ? { requestBody: { required: !!e.required!.length, content: { 'application/json': { schema: { type: 'object', properties: e.body, required: e.required, additionalProperties: false } } } } } : {}),
-      responses: { [e.created ? 201 : 200]: { description: 'OK', ...json(typeof e.answer === 'string' ? refTo(e.answer) : schemaOf(e.answer ?? {})) }, ...(e.errors ? { [e.errors.slice(0, 3)]: failed(e.errors) } : {}), ...(e.scopes ? { 401: failed('No token, or one that does not work.'), 403: failed('The token does not allow this.') } : {}), 429: often },
+      ...(e.body ? { requestBody: { required: !!e.required!.length, content: { 'application/json': { schema: { type: 'object', properties: e.body, required: e.required, additionalProperties: false } } } } } : {}),
+      responses: { 200: { description: 'OK', ...json(typeof e.answer === 'string' ? refTo(e.answer) : schemaOf(e.answer ?? {})) }, ...(e.errors ? { [e.errors.slice(0, 3)]: failed(e.errors) } : {}), ...(e.scopes ? { 401: failed('No token, or one that does not work.'), 403: failed('The token does not allow this.') } : {}), 429: often },
     }]))])),
   };
 }

@@ -6,7 +6,7 @@ import type { Db, Services } from './services.ts';
 
 export interface Poll { id: string; question: string; open: boolean; /** What was decided. */ outcome?: string; choices: { id: string; title: string; note: string }[] }
 export const POLLS: Poll[] = [{
-  id: 'uploads', question: 'How should mods get on vsmods?', open: false, outcome: 'Proxy only. A mod must exist on the official Mod DB. Uploads are being removed.', choices: [
+  id: 'uploads', question: 'How should mods get on vsmods?', open: false, outcome: 'Proxy only. A mod must exist on the official Mod DB.', choices: [
     { id: 'direct', title: 'Allow direct upload', note: 'Mods can be uploaded here. This could split the userbase.' },
     { id: 'proxy', title: 'Proxy only', note: 'A mod must exist on the official Mod DB. No upload option here.' }],
 }];

@@ -12,7 +12,6 @@ export async function readConfig(env: Env): Promise<Config> {
   // The policies name whoever runs the site, so a live site does not start without them. A test site, and one on somebody's own machine, say "Not set".
   const stated = (k: string) => (env.DEV === '1' || test ? env[k]?.trim() || null : need(k).trim()), contact = stated('CONTACT_EMAIL');
   if (contact && !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(contact)) throw new Error('CONTACT_EMAIL is not an email address.');
-  const jwk = JSON.parse(need('SIGNING_KEY')) as JsonWebKey, { d: _secret, key_ops: _ops, ...open } = jwk;
   return {
     origin,
     official: (env.OFFICIAL ?? 'https://mods.vintagestory.at').replace(/\/$/, ''),
@@ -22,20 +21,9 @@ export async function readConfig(env: Env): Promise<Config> {
     operator: { name: stated('OPERATOR'), country: stated('OPERATOR_COUNTRY'), contact },
     sealKey: await crypto.subtle.importKey('raw', fromBase64url(need('SEAL_KEY')), 'AES-GCM', false, ['encrypt', 'decrypt']),
     addressKey: await crypto.subtle.importKey('raw', await sha256(utf8(`addresses:${need('SEAL_KEY')}`)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']),
-    signKey: {
-      id: toBase64url(await sha256(jwk.x!)).slice(0, 12),
-      secret: await crypto.subtle.importKey('jwk', { ...jwk, key_ops: ['sign'] }, 'Ed25519', false, ['sign']),
-      public: await crypto.subtle.importKey('jwk', { ...open, key_ops: ['verify'] }, 'Ed25519', true, ['verify']),
-    },
     maxFile: Number(env.MAX_FILE_MB ?? 100) * MB,
     maxImage: 5 * MB, maxAvatar: MB,
   };
 }
 
-export async function newKeys(): Promise<{ SEAL_KEY: string; SIGNING_KEY: string }> {
-  const pair = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as CryptoKeyPair;
-  return {
-    SEAL_KEY: toBase64url(crypto.getRandomValues(new Uint8Array(32))),
-    SIGNING_KEY: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)),
-  };
-}
+export const newKeys = (): { SEAL_KEY: string } => ({ SEAL_KEY: toBase64url(crypto.getRandomValues(new Uint8Array(32))) });

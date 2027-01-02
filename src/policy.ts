@@ -8,11 +8,11 @@ export const KEEP = {
   session: 60,
   app: 90,              // an app that somebody connected and that was not used since
   linkMinutes: 20,
-  upload: 1,
-  importList: 30,       // which files were copied from the official Mod DB, and what went wrong
-  removedComment: 30,   // the text of a comment that its writer deleted, or the author of the mod removed
+  upload: 1,            // a file that was fetched to be checked, if the check never ended
+  importList: 30,       // what was read on the official Mod DB, and what went wrong
+  removedComment: 30,   // the text of a comment that was removed on the Mod DB
   moderatedComment: 190, // the same, where a moderator removed it: objections are open for 6 months
-  invitation: 30,       // to a team, or to take over a mod: unanswered or declined
+  invitation: 30,       // to a team: unanswered or declined
   log: 365,
   closedReport: 365,
   notification: 90,
@@ -28,4 +28,4 @@ export const ELSEWHERE = {
 } as const;
 
 /** The day each policy took effect. */
-export const IN_FORCE = { privacy: '2027-01-02', terms: '2026-12-31', content: '2026-12-31', copyright: '2026-12-31', cookies: '2026-12-31', monetisation: '2027-01-02', ai: '2026-12-31' } as const;
+export const IN_FORCE = { privacy: '2027-01-02', terms: '2027-01-02', content: '2026-12-31', copyright: '2027-01-02', cookies: '2026-12-31', monetisation: '2027-01-02', ai: '2026-12-31' } as const;

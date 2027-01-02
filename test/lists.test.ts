@@ -97,7 +97,7 @@ test('the theme follows the system until somebody chooses, and the menu starts c
   await c.go('/preferences/set', { form: { theme: 'nonsense', next: '/' } }); assert.match(await page(), /<html lang="en-GB" *>/);
 });
 test('the logo is on every page, and its files are the same drawing', async () => {
-  const home = await (await site.browser().go('/')).text(); assert.match(home, /<a class="mark" href="\/" aria-label="vsmods"><svg /); assert.match(home, /<button id="menu"[^>]* aria-label="Menu"[^>]*><svg /); assert.match(home, /href="\/account\/upload" title="Upload mod" aria-label="Upload mod"><svg /); assert.match(home, /title="Sign in" aria-label="Sign in" href="\/sign-in[^"]*"><svg /);
+  const home = await (await site.browser().go('/')).text(); assert.match(home, /<a class="mark" href="\/" aria-label="vsmods"><svg /); assert.match(home, /<button id="menu"[^>]* aria-label="Menu"[^>]*><svg /); assert.match(home, /href="\/account\/import" title="Import mods" aria-label="Import mods"><svg /); assert.match(home, /title="Sign in" aria-label="Sign in" href="\/sign-in[^"]*"><svg /);
   for (const [name, svg] of Object.entries(files())) assert.equal(await readFile(new URL(`../public/${name}`, import.meta.url), 'utf8'), `${svg}\n`, `${name}: run node tools/logo.ts`);
 });
 test('every grey in the style sheet is neutral, and colours are named once', async () => {

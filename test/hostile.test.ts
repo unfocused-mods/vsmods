@@ -6,15 +6,15 @@ import { removeFiles } from '../src/housekeeping.ts';
 import { hex, sha256 } from '../src/lib/bytes.ts';
 import { descriptionHtml, plainText, safeMarkdown } from '../src/lib/markdown.ts';
 import { crc32 } from '../src/publish/zip.ts';
+import { addPicture, freeSlug } from '../src/publish/publish.ts';
 import { scanPackage } from '../src/publish/scan.ts';
 import { memoryCache } from '../src/run/memory.ts';
 import { pngOf, start } from './programs.ts';
-import { addMod } from './site.ts';
+import { addComment, addMod } from './site.ts';
 
-const k = await start(), { site, join, token, api, zip, send, DISCLOSURE, MOD, create, IP } = k, { db } = site;
+const { site, IP } = await start(), { db } = site;
 beforeEach(() => { site.s.cache = memoryCache(); }); after(() => site.close());
 const get = async (path: string) => { const r = await site.app.request(path, {}, IP); return { status: r.status, text: await r.text() }; };
-const VERSION = { game_versions: ['1.22.0'], disclosure: DISCLOSURE, sexual_content: ['none'] };
 
 test('a comment holds no tag of its writer, however it is written', () => {
   const tags = (t: string) => [...new Set([...safeMarkdown(t).matchAll(/<\/?([a-z\d]+)/gi)].map((m) => m[1]!))].sort().join(' ');
@@ -31,31 +31,24 @@ test('a text made of thousands of marks is shown, and quickly', async () => {
   for (const m of ['> ', '- ', '1. ', '>- ', '*a ', '**a *b ', '[', '![', '[a](', '~~a ', '`', '<', '<!-- ', '<script ', '<a ', '|a']) for (const n of [10_000, 60_000]) { const t = m.repeat(n / m.length); if (n === 10_000) assert.ok(safeMarkdown(t), m); assert.ok(descriptionHtml(t, 'markdown'), m); plainText(t); }
   assert.ok(performance.now() - from < 20_000, 'takes too long');
   assert.match(safeMarkdown('> > > deep'), /<blockquote>\n<blockquote>\n<blockquote>/); assert.equal(plainText('<p>One<br>two</p><script>x()</script><!-- y --> <b>3</b> < 4'), 'One\ntwo\n3 < 4');
-  const { b } = await join('deepwriter'), { project } = await addMod(site, 'deepmod'); const deep = '> '.repeat(4990) + 'x';
-  assert.equal((await b.go('/mods/deepmod/comments', { form: { body: deep, kind: 'comment' } })).status, 303); await db.one('update releases set changelog_md = $2 where project_id = $1', [project, deep]); await db.one("update projects set body = $2, body_format = 'markdown' where project_id = $1", [project, deep]);
+  const { project } = await addMod(site, 'deepmod'), deep = '> '.repeat(4990) + 'x'; await addComment(site, project, deep); await db.one('update releases set changelog_md = $2 where project_id = $1', [project, deep]); await db.one("update projects set body = $2, body_format = 'markdown' where project_id = $1", [project, deep]);
   for (const at of ['/mods/deepmod', '/mods/deepmod/versions', '/api/v1/mods/deepmod', '/api/mod/deepmod']) assert.equal((await get(at)).status, 200, at);
 });
 
-test('a file is served while a version has it, and never because somebody sent it', async () => {
-  const { b } = await join('filer'), t = await token(b), at = async (x: Uint8Array, name: string) => `/files/${hex(await sha256(x))}/${name}`;
-  const exe = zipSync({ 'modinfo.json': strToU8(JSON.stringify({ type: 'content', modid: 'dropper', name: 'D', version: '1.0.0', dependencies: { game: '1.22.0' } })), 'run.exe': strToU8('MZ') }), u = await api(t, 'POST', '/uploads?name=dropper.zip', exe);
-  assert.equal((await api(t, 'POST', '/mods', { ...MOD, name: 'Dropper', upload: u.j.upload })).status, 400); assert.equal((await get(await at(exe, 'dropper.zip'))).status, 404);
-  // Refused only when it was about to be written: the file goes away again, unless a version has it.
-  await create(t, 'filelamp'); const again = zip({ modid: 'filelamp', extra: 1 }), up = async (x: Uint8Array, name: string) => (await api(t, 'POST', `/uploads?name=${name}`, x)).j.upload as string; assert.equal((await api(t, 'POST', '/mods/filelamp/versions', { ...VERSION, upload: await up(again, 'again.zip') })).status, 409);
-  const key = (await at(again, 'again.zip')).slice(1); assert.equal((await get(`/${key}`)).status, 404); assert.ok(await site.s.files.open(key).then((f) => f?.body.cancel().then(() => true))); await removeFiles(site.s); assert.equal(await site.s.files.open(key), null);
-  const first = await at(zip({ modid: 'filelamp', name: 'Lamps' }), 'lamps.zip'); assert.equal((await get(first)).status, 200); assert.equal((await api(t, 'POST', '/mods/filelamp/versions', { ...VERSION, upload: await send(t, { modid: 'filelamp' }) })).status, 409); await removeFiles(site.s); assert.equal((await get(first)).status, 200, 'the same file again takes nothing away');
-  // A blocked version does not come back under another name.
-  await db.one("update releases set state = 'blocked', retraction = 'Malware' where identifier = 'filelamp'"); await api(t, 'POST', '/mods/filelamp/versions', { ...VERSION, upload: await up(zip({ modid: 'filelamp' }), 'back.zip') }); for (const name of ['lamps.zip', 'back.zip']) assert.equal((await get(await at(zip({ modid: 'filelamp' }), name))).status, 404);
-  const pic = pngOf(480, 320), image = `/images/${hex(await sha256(pic))}.png`; await site.s.files.put(image.slice(1), pic, 1000); assert.equal((await get(image)).status, 404); await create(t, 'piclamp'); assert.equal((await api(t, 'POST', '/mods/piclamp/images', pic)).status, 201); assert.equal((await get(image)).status, 200);
+const stream = (b: Uint8Array) => new Response(b as BodyInit).body!;
+test('what is stored is served while something here uses it', async () => {
+  const { project } = await addMod(site, 'filelamp'), key = `files/${'ab'.repeat(32)}/lamps.zip`, { put } = site.s.files; await put.call(site.s.files, key, strToU8('PK'), 1000); assert.equal((await get(`/${key}`)).status, 404);
+  await db.one('update release_files set object_key = $2 where release_id = (select release_id from releases where project_id = $1)', [project, key]); assert.equal((await get(`/${key}`)).status, 200, 'a copy from before, until the next sync'); await db.one("update releases set state = 'blocked', retraction = 'Malware' where project_id = $1", [project]); assert.equal((await get(`/${key}`)).status, 404);
+  const pic = pngOf(480, 320), image = `images/${hex(await sha256(pic))}.png`; await put.call(site.s.files, image, pic, 1000); assert.equal((await get(`/${image}`)).status, 404); await addPicture(site.s, project, stream(pic)); assert.equal((await get(`/${image}`)).status, 200);
 });
-test('a file that is stored again while the old one is being removed stays', async () => {
-  const { b } = await join('racer'), t = await token(b), upload = await send(t, { modid: 'racelamp' }), key = `files/${hex(await sha256(zip({ modid: 'racelamp' })))}/lamps.zip`; await db.one('insert into file_removals (object_key) values ($1)', [key]);
-  const [made] = await Promise.all([api(t, 'POST', '/mods', { ...MOD, name: 'Race Lamp', upload }), removeFiles(site.s)]); assert.equal(made.status, 201, made.text); await removeFiles(site.s); assert.equal((await get(`/${key}`)).status, 200);
+test('an image that is stored again while the old one is being removed stays', async () => {
+  const { project } = await addMod(site, 'racelamp'), pic = pngOf(500, 320), key = `images/${hex(await sha256(pic))}.png`; await db.one('insert into file_removals (object_key) values ($1)', [key]);
+  await Promise.all([addPicture(site.s, project, stream(pic)), removeFiles(site.s)]); await removeFiles(site.s); assert.equal((await get(`/${key}`)).status, 200);
 });
 
 test('a mod cannot take the number of another', async () => {
-  const { b } = await join('numbers'), t = await token(b), a = await create(t, 'goodlamp'), list = JSON.parse((await get('/api/mods')).text).mods as { modid: number; modidstrs: string[] }[], n = list.find((m) => m.modidstrs.includes('goodlamp'))!.modid, named = async () => JSON.parse((await get(`/api/mod/${n}`)).text).mod.name; assert.equal(await named(), a.name ?? 'goodlamp');
-  const r = await create(t, 'badlamp', { name: String(n) }); assert.equal(r.slug, `mod-${n}`); assert.equal(await named(), 'goodlamp'); assert.match((await api(t, 'POST', '/uploads?name=a.zip', zip({ modid: String(n) }))).text, /needs a letter/);
+  await addMod(site, 'goodlamp'); const n = (JSON.parse((await get('/api/mods?text=goodlamp')).text).mods as { modid: number; modidstrs: string[] }[]).find((m) => m.modidstrs.includes('goodlamp'))!.modid, named = async () => JSON.parse((await get(`/api/mod/${n}`)).text).mod.name; assert.equal(await named(), 'goodlamp');
+  assert.equal(await freeSlug(db, String(n), 'badlamp'), `mod-${n}`); const z = zipSync({ 'modinfo.json': strToU8(JSON.stringify({ type: 'content', modid: String(n), name: 'N', version: '1.0.0' })) }); await assert.rejects(scanPackage(async (a, k) => z.slice(a, a + k), z.length), /needs a letter/);
   await addMod(site, String(n)); assert.equal(await named(), 'goodlamp', 'one that is here already does not either');
 });
 

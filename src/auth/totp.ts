@@ -1,5 +1,5 @@
 // Six-digit codes from an authenticator app (RFC 6238), and the recovery codes for when the phone is gone.
-import { hex, random, sha256, utf8 } from '../lib/bytes.ts';
+import { random, sha256, utf8 } from '../lib/bytes.ts';
 import type { Db, Services } from '../services.ts';
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -46,4 +46,3 @@ export async function newRecoveryCodes(db: Db, user: number): Promise<string[]> 
   return codes;
 }
 export const useRecoveryCode = async (db: Db, user: number, code: string): Promise<boolean> => tidy(code).length === 16 && !!await db.one('update recovery_codes set used_at = now() where user_id = $1 and code_hash = $2 and used_at is null returning 1', [user, await hashOf(user, code)]);
-export const fingerprint = async (text: string): Promise<string> => hex(await sha256(text)).slice(0, 32);

@@ -1,4 +1,4 @@
-// What a program may do for somebody: with a token they made, as an app they connected, or as the CI of a repository they trust. One check for all three.
+// What a program may do for somebody: with a token they made, or as an app they connected. One check for both.
 import { limit, PROGRAM, type Ctx } from '../http.ts';
 import { newSecret, sha256 } from '../lib/bytes.ts';
 import { Refused } from '../lib/refused.ts';
@@ -8,9 +8,8 @@ import type { Me } from './session.ts';
 
 export const SCOPES = [
   ['account:read', 'Read account', 'Your mods, also private ones. Mods you follow. Notifications. Not your email address.'],
-  ['mods:write', 'Edit mods', 'Create mods. Change details, descriptions and images.'],
-  ['versions:write', 'Publish versions', 'Publish, edit and retract versions.'],
-  ['comments:write', 'Comment', 'Write comments. Edit and delete yours. Remove comments on your mods.'],
+  ['mods:write', 'Edit mods', 'Change category, source, licence and donation link. Mark a mod as obsolete.'],
+  ['versions:write', 'Declare AI usage', 'AI usage, sexual content and executable files of versions.'],
   ['follows:write', 'Follow mods', 'Follow and unfollow mods. Mark notifications as read.'],
 ] as const;
 export type Scope = (typeof SCOPES)[number][0];
@@ -19,9 +18,7 @@ export const scopeName = (k: string): string => SCOPES.find(([x]) => x === k)?.[
 /** Unknown ones are left out: an app may ask for more than there is. */
 export const readScopes = (l: readonly unknown[]): Scope[] => ALL.filter((k) => l.includes(k));
 
-/** Where a version was built. Shown on its page when the repository is public. */
-export interface Built { repository: string; commit: string; ref: string; workflow: string; run: string; public: boolean }
-export interface Access { token: number; kind: 'personal' | 'oauth' | 'ci'; scopes: Scope[]; /** The one mod it may change. Null: all of theirs. */ project: number | null; expires_at: Date }
+export interface Access { token: number; kind: 'personal' | 'oauth'; scopes: Scope[]; /** The one mod it may change. Null: all of theirs. */ project: number | null; expires_at: Date }
 
 /** No token, one that does not work, or one that may not do this. The answer says so in a header that programs read. */
 export class NoAccess extends Refused {
@@ -31,11 +28,11 @@ export class NoAccess extends Refused {
 /** `at`: the address that the token is for, "/mcp" or nothing. */
 export const challenge = (s: Services, e: NoAccess, at = ''): string => `Bearer ${[e.error && `error="${e.error}"`, e.error && `error_description="${e.message.replace(/["\\]/g, '')}"`, e.scope && `scope="${e.scope}"`, `resource_metadata="${s.config.origin}/.well-known/oauth-protected-resource${at}"`].filter(Boolean).join(', ')}`;
 
-const PREFIX = { personal: 'vsmods_pat_', oauth: 'vsmods_oat_', ci: 'vsmods_ci_' } as const, SHAPE = /^vsmods_(pat|oat|ci)_[\w-]{43}$/;
-export async function addToken(t: Db, o: { kind: Access['kind']; user: number; project: number | null; label: string; scopes: Scope[]; seconds: number; grant?: number; publisher?: number; resource?: string; built?: Built }): Promise<{ id: number; secret: string }> {
+const PREFIX = { personal: 'vsmods_pat_', oauth: 'vsmods_oat_' } as const, SHAPE = /^vsmods_(pat|oat)_[\w-]{43}$/;
+export async function addToken(t: Db, o: { kind: Access['kind']; user: number; project: number | null; label: string; scopes: Scope[]; seconds: number; grant?: number; resource?: string }): Promise<{ id: number; secret: string }> {
   const { secret, hash } = await newSecret(PREFIX[o.kind]);
-  const r = await t.one('insert into api_tokens (user_id, project_id, label, token_hash, scopes, expires_at, kind, grant_id, publisher_id, resource, built) values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::int), $7, $8, $9, $10, $11::text::jsonb) returning token_id as id',
-    [o.user, o.project, o.label, hash, o.scopes, o.seconds, o.kind, o.grant ?? null, o.publisher ?? null, o.resource ?? '', o.built ? JSON.stringify(o.built) : null]);
+  const r = await t.one('insert into api_tokens (user_id, project_id, label, token_hash, scopes, expires_at, kind, grant_id, resource) values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::int), $7, $8, $9) returning token_id as id',
+    [o.user, o.project, o.label, hash, o.scopes, o.seconds, o.kind, o.grant ?? null, o.resource ?? '']);
   return { id: Number(r!.id), secret };
 }
 
@@ -44,14 +41,14 @@ export async function addToken(t: Db, o: { kind: Access['kind']; user: number; p
 export async function bearer(c: Ctx, at: string): Promise<Me | null> {
   const h = c.req.header('authorization'); if (!h || !/^Bearer\b/i.test(h)) return null;  // another kind is not a token of ours, and not a wrong one
   const s = c.get('s'), given = h.slice(6).trim();
-  const r = SHAPE.test(given) && await s.db.one(`select t.token_id, t.kind, t.scopes, t.project_id, t.resource, t.built, t.expires_at, t.grant_id, coalesce(t.last_used_at, 'epoch') < now() - interval '5 minutes' as stale, u.user_id, u.handle::text, u.display_name, u.avatar
+  const r = SHAPE.test(given) && await s.db.one(`select t.token_id, t.kind, t.scopes, t.project_id, t.resource, t.expires_at, t.grant_id, coalesce(t.last_used_at, 'epoch') < now() - interval '5 minutes' as stale, u.user_id, u.handle::text, u.display_name, u.avatar
     from api_tokens t join users u using (user_id) where t.token_hash = $1 and t.expires_at > now() and u.deleted_at is null`, [await sha256(given)]);
   if (!r) throw new NoAccess(GONE, 'invalid_token');
   if (r.resource && r.resource !== at) throw new NoAccess('The token is for another address', 'invalid_token');
   if (r.stale) { await s.db.one('update api_tokens set last_used_at = now() where token_id = $1', [r.token_id]); if (r.grant_id) await s.db.one('update oauth_grants set used_at = now() where grant_id = $1', [r.grant_id]); }
   return {
-    user_id: r.user_id, handle: r.handle, display_name: r.display_name, avatar: r.avatar, role: 'user', email: null, session_id: 0, strong_until: null, unread: 0, via: r.kind === 'ci' ? `oidc:${r.built.repository}` : r.grant_id ? `app:${r.grant_id}` : `token:${r.token_id}`,
-    access: { token: Number(r.token_id), kind: r.kind, scopes: readScopes(r.scopes), project: r.project_id === null ? null : Number(r.project_id), expires_at: r.expires_at }, ...(r.built ? { built: r.built } : {}),
+    user_id: r.user_id, handle: r.handle, display_name: r.display_name, avatar: r.avatar, role: 'user', email: null, session_id: 0, strong_until: null, unread: 0, via: r.grant_id ? `app:${r.grant_id}` : `token:${r.token_id}`,
+    access: { token: Number(r.token_id), kind: r.kind, scopes: readScopes(r.scopes), project: r.project_id === null ? null : Number(r.project_id), expires_at: r.expires_at },
   };
 }
 /** The same, and counts the request: for the account whose token it has, or for the address where it has none. Many people can share one address, above all those who use the same assistant. */

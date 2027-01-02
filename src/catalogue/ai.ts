@@ -51,14 +51,13 @@ export const PROGRAMS: Label = label(48, 'package', 'programs', 'Executable file
 export const RULES: Label[] = [...CODE_RULES, ...PLACE_RULES];
 
 /** A disclosure for a program to read. */
-export const disclosedAs = (d: { code: string; answers: Map<string, string[]>; providers: string[]; provider_other: string; notes: string; declared_at: Date; changed_at: Date | null; correction: string | null }) => ({
+export const disclosedAs = (d: { code: string; answers: Map<string, string[]>; providers: string[]; provider_other: string; notes: string; carried_from: string | null; declared_at: Date; changed_at: Date | null; correction: string | null }) => ({
   code: d.code, answers: Object.fromEntries(QUESTIONS.map((q) => [`${q.category}.${q.place}`, d.answers.get(`${q.category}:${q.place}`) ?? []])),
-  providers: d.providers.map((k) => (k === 'other' && d.provider_other ? d.provider_other : k)), notes: d.notes || null, declared_at: new Date(d.declared_at).toISOString(), changed_at: d.changed_at && new Date(d.changed_at).toISOString(), correction: d.correction,
+  providers: d.providers.map((k) => (k === 'other' && d.provider_other ? d.provider_other : k)), notes: d.notes || null, declared_for: d.carried_from, declared_at: new Date(d.declared_at).toISOString(), changed_at: d.changed_at && new Date(d.changed_at).toISOString(), correction: d.correction,
 });
 
 const maskOf = (g: Group) => RULES.filter((r) => r.group === g).reduce((m, r) => m | r.bit, 0n);
 export const MASK = { code: maskOf('code'), images: maskOf('images'), models: maskOf('models'), text: maskOf('text'), audio: maskOf('audio') };
-export const AI_MASK = Object.values(MASK).reduce((a, b) => a | b, 0n);
 
 /** Something to tick: its value, its words, and the label bit it stands for. "No AI" has none. */
 export type Option = readonly [string, string, bigint?];

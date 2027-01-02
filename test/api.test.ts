@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { TOOLS } from '../src/api/mcp.ts';
 import { ENDPOINTS } from '../src/api/reference.ts';
-import { fromBase64url } from '../src/lib/bytes.ts';
 import { addMod, makeSite, ORIGIN, type Site } from './site.ts';
 
 let site: Site, owner = '';
@@ -23,7 +22,7 @@ test('searching: what is found, and what is left out unless asked for', async ()
 test('one mod and its versions, by id or by slug', async () => {
   const { j } = await get('/api/v1/mods/lanterns'); assert.equal(j.description, '<p>Hello</p>'); assert.equal(j.latest.version, '1.1.0'); assert.equal('text' in j, false); assert.equal((await get('/api/v1/mods/lanterns?v=1.21')).j.latest.version, '1.0.0');
   const v = (await get('/api/v1/mods/lanterns/versions')).j; assert.deepEqual(v.versions.map((x: any) => x.version), ['1.1.0', '1.0.0']); assert.match(v.versions[0].file.url, new RegExp(`^${ORIGIN}/download/\\d+/`));
-  for (const p of ['/api/v1/mods/nothere', '/api/v1/mods/secret', '/api/v1/mods/secret/versions', '/api/v1/nope']) { const x = await get(p); assert.equal(x.status, 404, p); assert.ok(x.j.error); } assert.equal((await get('/api/v1/mods', { method: 'DELETE' })).status, 405); assert.equal((await get('/api/v1/mods', { method: 'POST', body: '{}' })).status, 401);
+  for (const p of ['/api/v1/mods/nothere', '/api/v1/mods/secret', '/api/v1/mods/secret/versions', '/api/v1/nope']) { const x = await get(p); assert.equal(x.status, 404, p); assert.ok(x.j.error); } assert.equal((await get('/api/v1/mods', { method: 'DELETE' })).status, 405); assert.equal((await get('/api/v1/mods', { method: 'POST', body: '{}' })).status, 405); assert.equal((await get('/api/v1/mods/lanterns', { method: 'PATCH', body: '{}' })).status, 401);
 });
 test('every endpoint in the reference is there, and the reference is a page', async () => {
   for (const e of ENDPOINTS.filter((e) => e.example)) { const x = await get(e.example!.replace('{mod}', 'stew').replace('{version}', '1.0.0').replace('{user}', owner)); assert.equal(x.status, 200, e.path); }
@@ -31,9 +30,6 @@ test('every endpoint in the reference is there, and the reference is a page', as
   for (const e of ENDPOINTS) assert.ok(doc.paths[e.path][e.method.toLowerCase()].responses, `${e.method} ${e.path}`);
   for (const p of ENDPOINTS[0]!.params) { const value = Array.isArray(p.type) ? p.type : [{ number: '5', date: '2026-01-01', 1: '1', text: p.name === 'v' ? '1.22' : p.name === 'cat' ? 'food' : 'x' }[p.type as string]!]; for (const v of value) assert.equal((await get(`/api/v1/mods?${p.name}=${v}`)).status, 200, `${p.name}=${v}`); }
   const page = await (await site.browser().go('/api')).text(); for (const e of ENDPOINTS) assert.ok(page.includes(e.path)); for (const t of TOOLS) assert.ok(page.includes(t.name)); assert.doesNotMatch(page, /undefined|\[object/);
-});
-test('the published key is the one that signs', async () => {
-  const k = (await get('/api/v1/keys')).j.keys[0]; assert.equal('d' in k, false); const key = await crypto.subtle.importKey('raw', fromBase64url(k.x), 'Ed25519', true, ['verify']), sig = await crypto.subtle.sign('Ed25519', site.s.config.signKey.secret, new Uint8Array([1, 2])); assert.ok(await crypto.subtle.verify('Ed25519', key, sig, new Uint8Array([1, 2])));
 });
 
 const P = 'io.modelcontextprotocol/', NOW = '2026-07-28';

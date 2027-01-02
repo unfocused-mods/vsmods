@@ -1,4 +1,4 @@
-// Prints a new SEAL_KEY and SIGNING_KEY. Keep both: without the first, two-factor stops working for everybody; without the second, old signatures stay valid but new ones differ.
+// Prints a new SEAL_KEY. Keep it: without it, two-factor stops working for everybody.
 import { newKeys } from '../src/config.ts';
 
-for (const [k, v] of Object.entries(await newKeys())) console.log(`${k}=${v}`);
+for (const [k, v] of Object.entries(newKeys())) console.log(`${k}=${v}`);

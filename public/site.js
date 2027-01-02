@@ -138,7 +138,6 @@ document.addEventListener('change', (e) => {
   if (t.dataset.column) for (const x of columnOf(t)) x.checked = t.checked;
   if (t.dataset.any) for (const x of form.querySelectorAll(`[name="${t.dataset.any}"]:checked`)) x.checked = false;
   if (form?.querySelector('[data-ticks]')) syncTicks();
-  if (t.name === 'kind' && t.closest('.write')) t.closest('.write').querySelector('.bug').hidden = !t.checked;
   if (t.dataset.all) for (const x of form.querySelectorAll(`.three input[value="${t.value}"]:not([data-all])`)) if (x.name.endsWith(`-${t.dataset.all}`)) x.checked = true;
   if (t.closest('.lim') && !t.checked) t.closest('.lim').remove();
   if (form?.dataset.autosave !== undefined || t.dataset?.autosave !== undefined) { const f = form ?? t; threes(f); autosave(f); }

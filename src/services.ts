@@ -45,7 +45,6 @@ export interface Config {
   sample: boolean;                // the catalogue is sample data, and every page says so
   sealKey: CryptoKey;             // AES-GCM: two-factor secrets
   addressKey: CryptoKey;          // HMAC: visitors' addresses, which are never kept as they are
-  signKey: { id: string; secret: CryptoKey; public: CryptoKey };  // Ed25519: every release file
   maxFile: number;                // bytes in one mod
   maxImage: number;
   maxAvatar: number;

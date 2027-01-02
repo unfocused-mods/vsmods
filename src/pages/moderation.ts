@@ -16,7 +16,7 @@ import { ago, attr, chip, day, facts, html, link, many, modUrl, num, option, raw
 
 export const moderation = new Hono<App>();
 const KINDS: Record<Kind, string> = { project: 'Mod', comment: 'Comment', user: 'User' };
-const STATES: Record<string, string> = { published: 'Public', unlisted: 'Unlisted', private: 'Private', draft: 'Unfinished', locked: 'Locked', archived: 'Archived' };
+const STATES: Record<string, string> = { published: 'Public', private: 'Private', draft: 'Unfinished', locked: 'Locked' };
 
 /** Moderators. To anybody else, and to somebody who is not signed in, these pages do not exist. */
 function staff(c: Ctx, admin = false): Me {

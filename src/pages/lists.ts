@@ -146,7 +146,7 @@ ${box('Other', html`<h3>Status</h3>${ticks(v, q, 'status')}<h3>Image</h3>${tick(
 });
 
 lists.get('/compare', async (c) => {
-  const { db } = c.get('s'), v = await viewOf(c), slugs = [...new Set(new URL(c.req.url).searchParams.getAll('m'))].slice(0, 4), ids = await db.all("select project_id, slug::text, source_access::text, source_url, licence_spdx from projects where slug = any ($1::citext[]) and status in ('published', 'unlisted', 'archived')", [slugs]);
+  const { db } = c.get('s'), v = await viewOf(c), slugs = [...new Set(new URL(c.req.url).searchParams.getAll('m'))].slice(0, 4), ids = await db.all("select project_id, slug::text, source_access::text, source_url, licence_spdx from projects where slug = any ($1::citext[]) and status = 'published'", [slugs]);
   const ms = (await cardsById(db, ids.map((r) => Number(r.project_id)))).sort((a, b) => slugs.indexOf(a.slug) - slugs.indexOf(b.slug)), of = (m: Card) => ids.find((r) => r.slug === m.slug)!, r = (t: string, f: (m: Card) => Part) => html`<tr><th scope="row">${t}</th>${ms.map((m) => html`<td>${f(m)}</td>`)}</tr>`;
   if (!ms.length) return page(c, { v, title: 'Compare', main: html`<h1>Compare</h1><div class="empty"><p>No mods selected.</p></div>` });
   return page(c, { v, title: 'Compare', index: false, main: html`<h1>Compare</h1><div class="wide"><table class="beside of${ms.length}"><thead><tr><td></td>${ms.map((m) => html`<th><a href="${modUrl(m)}">${thumb(v, m)}<b>${m.name}</b></a><a href="/compare?${ms.filter((x) => x !== m).map((x) => `m=${x.slug}`).join('&')}">Remove</a></th>`)}</tr></thead><tbody>

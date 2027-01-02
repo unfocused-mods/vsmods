@@ -31,9 +31,6 @@ export async function deleteAccount(s: Services, user: number, choice: Choice): 
 
     const passed = (await inTurn(mods.filter((x) => x.fate === 'passes'), (m) => toHeir(t, m.id))).filter((m) => m !== null);
     if (gone.length) await removeMods(t, gone);
-    // Nobody is left who could take these back, so nothing may publish to the mods that stay.
-    for (const table of ['trusted_publishers', 'webhooks']) await t.one(`delete from ${table} where project_id in (select project_id from projects where owner_id = $1)`, [user]);
-    await t.one('delete from project_transfers where project_id in (select project_id from projects where owner_id = $1)', [user]);
     await t.one('delete from project_members where accepted_at is null and project_id in (select project_id from projects where owner_id = $1)', [user]);
     await t.one('update project_members set asked_role = null where asked_role is not null and project_id in (select project_id from projects where owner_id = $1)', [user]);
 
@@ -43,11 +40,8 @@ export async function deleteAccount(s: Services, user: number, choice: Choice): 
     await t.one('delete from comments c where user_id = $1 and not exists (select 1 from comments k where k.parent_id = c.comment_id and k.user_id is distinct from $1)', [user]);
     await t.one("update comments set body_md = $2, about = '', edited_at = null, moddb_user = null, moddb_name = null, hidden_at = coalesce(hidden_at, now()) where user_id = $1", [user, ERASED]);
     await t.one('update projects p set comment_count = (select count(*) from comments c where c.project_id = p.project_id and c.hidden_at is null) where project_id = any ($1::bigint[])', [talked]);
-    const followed = (await t.all('select project_id from follows where user_id = $1', [user])).map((r) => r.project_id);
-    await t.one('delete from follows where user_id = $1', [user]);
-    await t.one('update projects p set follows = (select count(*) from follows f where f.project_id = p.project_id) where project_id = any ($1::bigint[])', [followed]);
 
-    for (const table of ['email_links', 'old_handles', 'imports', 'user_identities', 'passkeys', 'totp_factors', 'recovery_codes', 'sessions', 'passkey_challenges', 'uploads', 'project_members', 'project_transfers', 'user_preferences', 'user_blocks', 'saved_searches', 'api_tokens', 'oauth_grants', 'trusted_publishers', 'notifications', 'notification_settings']) await t.one(`delete from ${table} where user_id = $1`, [user]);
+    for (const table of ['follows', 'email_links', 'old_handles', 'imports', 'user_identities', 'passkeys', 'totp_factors', 'recovery_codes', 'sessions', 'passkey_challenges', 'uploads', 'project_members', 'project_transfers', 'user_preferences', 'user_blocks', 'saved_searches', 'api_tokens', 'oauth_grants', 'trusted_publishers', 'notifications', 'notification_settings']) await t.one(`delete from ${table} where user_id = $1`, [user]);
     if (u.email) await t.one('delete from email_links where email = $1', [u.email]);
     await t.one("delete from audit_log where actor_id = $1 and subject = 'user' and subject_id = $1", [user]);
     await t.one("insert into audit_log (via, action, subject, subject_id) values ('session', 'user.delete', 'user', $1)", [user]);

@@ -3,11 +3,12 @@
 A mod database for Vintage Story: [vsmods.download](https://vsmods.download). Not affiliated with Anego Studios.
 
 - Works with the game's own mod installer, from Vintage Story 1.21 on. `/setup` says how to point the game here. It answers the same requests as the official Mod DB, and passes on requests for mods it does not have.
-- AI usage, source, licence and sexual content are declared for every release, and can be changed later. People choose what to show, warn about or hide.
-- Two-factor authentication is required to publish. Every file is opened and checked: that it is a sound zip, its `modinfo.json`, and which compiled code and executable files it holds. The code is not analysed, and there is no virus scan. Each file is signed.
-- A mod with executable files is labelled. Its author has to say why it needs them before it can be published.
-- Imports mods from the official Mod DB, for whoever proves that they own them there. Many can be imported at once. Each stays private until its author fills in its required fields. Their files are copied, or stay there and downloads are passed on. Usernames in use there are kept for the people who have them.
-- An API and an MCP server for everything from searching to publishing, described at `/api`. Scripts use a token, apps and assistants connect with OAuth, and a GitHub workflow publishes with no stored secret.
+- Nothing is uploaded here. A mod, its versions, files, images and comments are on the official Mod DB, and a listing here is kept up to date with it. Downloads go there and count there.
+- Only mods whose authors imported them and declared their AI usage are listed. Whoever imports a mod proves that they own it there. Usernames in use there are kept for the people who have them.
+- AI usage and sexual content are declared for each version, source and licence for the mod. A new version has the answers of the one before it, and says so, until its author confirms or changes them. People choose what to show, warn about or hide.
+- Each file is fetched once and checked: that it is a sound zip, its `modinfo.json`, and which compiled code and executable files it holds. The code is not analysed, and there is no virus scan. The checksum is shown.
+- A mod with executable files is labelled. Its author has to say why it needs them.
+- An API and an MCP server for searching, reading, following and declaring, described at `/api`. Scripts use a token, apps and assistants connect with OAuth.
 
 TypeScript, Postgres and server-rendered HTML. No build step. It runs on Cloudflare Workers, or as a plain Node server.
 
@@ -33,8 +34,9 @@ It opens at <http://localhost:8787> with an empty database in `.data/`. Mail is 
 | --- | --- |
 | `db/` | Schema, as numbered migrations. Never edit one that has been released |
 | `src/api/` | The game's API, the REST API and MCP |
-| `src/auth/` | Accounts, passkeys, authenticator apps, tokens, OAuth, GitHub |
-| `src/publish/` | Reading, scanning and publishing a mod |
+| `src/auth/` | Accounts, passkeys, authenticator apps, tokens, OAuth |
+| `src/publish/` | Reading and checking a mod's file, and what its author declares |
+| `src/moddb.ts`, `src/mirror.ts`, `src/regular.ts` | The official Mod DB: importing, keeping up to date, and when that happens |
 | `src/pages/` | The pages |
 | `src/run/` | What differs between Node and Cloudflare |
 
@@ -43,16 +45,16 @@ It opens at <http://localhost:8787> with an empty database in `.data/`. Mail is 
 | Name | |
 | --- | --- |
 | `ORIGIN` | The site's address, `https://vsmods.download` |
-| `SEAL_KEY`, `SIGNING_KEY` | Made by `npm run keys`. Keep a copy: without `SEAL_KEY`, nobody's authenticator app works |
+| `SEAL_KEY` | Made by `npm run keys`. Keep a copy: without it, nobody's authenticator app works |
 | `OPERATOR`, `OPERATOR_COUNTRY`, `CONTACT_EMAIL` | Who is responsible for the site by law, and where to write. The policies show them. A live site does not start without all three; a test site, or one with `DEV=1`, shows "Not set" |
 | `MAIL_FROM` | The sender's address |
 | `MAIL_KEY` | A [Resend](https://resend.com) key. Not needed on Cloudflare, which sends mail itself |
 | `TEST_SITE` | `1` says "test" beside the name and keeps search engines out |
-| `MAX_FILE_MB` | Largest mod. 100 unless set |
+| `MAX_FILE_MB` | Largest mod file that is checked. 100 unless set |
 | `OFFICIAL` | The official Mod DB's address |
 | `DEV` | `1` allows plain http and does not send mail |
 
-For the Node server only: `DATABASE_URL`, `DATA` (folder for files), `PORT`, `HOST`, and `IP_HEADER` (the header in which your proxy puts the visitor's address). Uploads are kept on disk.
+For the Node server only: `DATABASE_URL`, `DATA` (folder for files), `PORT`, `HOST`, and `IP_HEADER` (the header in which your proxy puts the visitor's address). Images are kept on disk.
 
 ## Deployment
 
@@ -81,7 +83,7 @@ What keeps the site fast, as the database is in one place and its readers are no
 
 - A page for somebody without a cookie is kept near them for a minute (Workers Cache, `forEverybody` in `src/http.ts`). After that they get the old one once more while a new one is made. Each deploy starts with an empty cache. Their browser keeps it for a minute too.
 - Whatever is limited is counted in the database (`count` in `src/http.ts`). There are many copies of the Worker, and each would count for itself. Cloudflare’s rate limiting binding was tried and did the same. Each copy remembers who is over a limit, so that a flood does not reach the database.
-- Files and pictures are kept near readers for an hour (`keepForever` in `src/pages/publishing.ts`), so that one that is removed is gone within the hour. A browser that already has one keeps it.
+- Pictures are kept near readers for an hour (`keepForever` in `src/pages/files.ts`), so that one that is removed is gone within the hour. A browser that already has one keeps it.
 - A page that was fetched early is used for eight seconds. Every change sets the cookie `changed` for twelve, and pages vary by cookie, so an early page from before a change is never shown.
 - `tools/shelf.ts` runs before each deploy and puts the scripts and styles in `/s/<hash>/`, which browsers keep for good.
 - Lists use a 640-pixel WebP of each larger image, made when it is added or within the hour (Cloudflare Images). 5,000 a month are free. After that the full image is used until the next month, and nothing is charged.
@@ -105,17 +107,25 @@ Readers report mods, comments and users (`src/pages/reporting.ts`). Moderators a
 
 ## Teams
 
-`src/team.ts` has the rules, `src/pages/team.ts` the pages. Each mod has one owner, and up to 30 maintainers and contributors. A maintainer edits the mod and publishes versions. A contributor is named, and can open the mod while it is private. Only the owner changes the team, deletes the mod and hands it over.
+`src/team.ts` has the rules, `src/pages/team.ts` the pages. Each mod has one owner, and up to 30 maintainers and contributors. A maintainer changes what is declared. A contributor is named, and can open the mod while it is private. Only the owner changes the team and deletes the mod. The owner is whoever owns the mod on the Mod DB: when that changes, the mod is hidden until the new owner imports it.
 
-- Nobody is on a team, or becomes an owner, without accepting. Queries that ask who is on a team have to look at `accepted_at`.
-- Invitations and offers end after 30 days. Somebody who declined cannot be asked again for the same time.
-- A new owner starts without the old owner's API tokens for the mod, trusted publishers, webhooks and open invitations.
+- Nobody is on a team without accepting. Queries that ask who is on a team have to look at `accepted_at`.
+- Invitations end after 30 days. Somebody who declined cannot be asked again for the same time.
+- A new owner starts without the old owner's API tokens for the mod and open invitations.
+
+## The official Mod DB
+
+`src/regular.ts` runs every ten minutes and asks for as little as it can: the 100 mods that changed last, the newest comments, and once an hour the whole list for the counts. Only mods that are listed here are then read one by one (`src/mirror.ts`), some at a time. When the Mod DB does not answer, the pauses get longer and everything here stays as it was.
+
+- Name, summary, description, images, tags, side, links, versions, game versions, changelogs, retractions, counts and comments are the Mod DB's. AI usage, sexual content, source access, licence, category, donation link, obsolete and the reason for executable files are only here.
+- A mod that two of their lists in a row do not have is asked for by itself, and hidden if it is gone. It comes back when it does there.
+- A download is the address on the Mod DB that counts it, never the one of its file server.
 
 ## API and MCP
 
-`src/api/operations.ts` has each operation once: its address, its fields, the permissions it needs, and what it does. The REST API, the MCP tools, the page `/api` and the OpenAPI document are made from that list. What each REST address answers is in `src/api/answers.ts`, and a test holds real answers against it. What changes a mod goes through `src/publish/actions.ts`, and comments and follows through `src/talk.ts`, the same as the forms on the site.
+`src/api/operations.ts` has each operation once: its address, its fields, the permissions it needs, and what it does. The REST API, the MCP tools, the page `/api` and the OpenAPI document are made from that list. What each REST address answers is in `src/api/answers.ts`, and a test holds real answers against it. What changes a mod goes through `src/publish/actions.ts`, and follows through `src/talk.ts`, the same as the forms on the site.
 
-- A token never has the powers of a moderator, and never counts as a confirmation with a passkey. Deleting a mod, its team and its ownership, and everything under Security exist only on the site.
+- A token never has the powers of a moderator, and never counts as a confirmation with a passkey. Importing and deleting a mod, its team, and everything under Security exist only on the site.
 - Tokens are stored as hashes. Those of an app last an hour and are renewed with a second one that works once. If that is used again later, the app is disconnected.
 - An app is known by the address of its description, or by an ID from `/oauth/register`. That ID is the description itself, signed with a key made from `SEAL_KEY`, so nothing is stored for apps that nobody connects.
 - AI usage and sexual content are required there too. Nothing fills them in.

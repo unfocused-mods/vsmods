@@ -1,6 +1,9 @@
 // The official Mod DB, asked about mods that are not here. Its answers are checked before the game sees them.
 import type { Services } from '../services.ts';
 
+/** Who asks, and where to complain. */
+export const agentOf = (s: Pick<Services, 'config'>) => ({ 'user-agent': `vsmods (+${s.config.origin})` });
+
 export interface InstallInfo {
   errorCode?: number;
   recommendedUpgrade?: string;
@@ -34,7 +37,7 @@ async function fetchPart(s: Services, specs: string[], gv: string, ignoreRetract
   if (gv) query.set('gv', gv);
   if (ignoreRetractions) query.set('ignore-retractions', '1');
   try {
-    const r = await s.fetch(`${s.config.official}/api/v2/mods/install-information?${query}`, { headers: { 'user-agent': 'vsmods' }, signal: AbortSignal.timeout(8000) });
+    const r = await s.fetch(`${s.config.official}/api/v2/mods/install-information?${query}`, { headers: agentOf(s), signal: AbortSignal.timeout(8000) });
     const body = await r.json() as { data?: unknown };
     return body.data && typeof body.data === 'object' ? body.data as Record<string, unknown> : null;
   } catch { return null; }
@@ -58,15 +61,4 @@ function clean(raw: unknown, base: string): InstallInfo {
 export function safeFileName(name: string): string | null {
   const plain = name.replace(/[\x00-\x1f<>:"/\\|?*]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '');
   return /\.(zip|dll|cs)$/i.test(plain) && plain.length <= 200 ? plain : null;
-}
-
-/** Whether the official site has this mod id, its number there and the number of its page. Null: no answer. */
-export async function officialMod(s: Services, id: string | number): Promise<{ id: number; page: number; text: string; name: string } | 'none' | null> {
-  try {
-    const r = await s.fetch(`${s.config.official}/api/mod/${encodeURIComponent(id)}`, { headers: { 'user-agent': 'vsmods' }, signal: AbortSignal.timeout(8000) });
-    const body = await r.json() as { statuscode?: string | number; mod?: Record<string, unknown> };
-    if (String(body.statuscode) === '404') return 'none';
-    const m = body.mod;
-    return m && Number.isInteger(m.modid) ? { id: Number(m.modid), page: Number(m.assetid), text: String(m.text ?? ''), name: String(m.name ?? '') } : null;
-  } catch { return null; }
 }
