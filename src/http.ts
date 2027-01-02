@@ -49,10 +49,12 @@ export const sameSite: MiddlewareHandler<App> = async (c, next) => {
   return next();
 };
 
+/** With something after the question mark, these put together a list that nobody has asked for before. It costs the database more than any other page. */
+const LISTS = /^\/(mods|search|categories\/[^/]+|users\/[^/]+)\/?$/;
 /** For one address, whoever is signed in there. It comes before everything that asks the database, so that a flood asks nothing more. What the cache near the reader answers does not get here. */
 export const notTooOften: MiddlewareHandler<App> = async (c, next) => {
   c.set('prefs', prefsFromCookie(getCookie(c, 'prefs'))); c.set('following', new Set()); c.set('muted', new Set());  // for the page that says no
-  const of = /^\/(api|download|film)(\/|$)/.test(c.req.path) ? null : /^\/(images|files)\//.test(c.req.path) ? 'picture' : 'page'; if (of) await limit(c, of, PROGRAM[of], 60);
+  const of = /^\/(api|download|film)(\/|$)/.test(c.req.path) ? null : /^\/(images|files)\//.test(c.req.path) ? 'picture' : LISTS.test(c.req.path) && new URL(c.req.url).search ? 'search' : 'page'; if (of) await limit(c, of, PROGRAM[of], 60);
   return next();
 };
 export const whoIsAsking: MiddlewareHandler<App> = async (c, next) => {
@@ -101,10 +103,15 @@ export const OFTEN = { publish: [300, 3600], edit: [300, 3600], follow: [200, 36
 export async function atMost(s: Services, me: { user_id: number }, what: keyof typeof OFTEN): Promise<void> {
   const [max, seconds] = OFTEN[what]; await count(s, `limit:${what}:${me.user_id}`, max, seconds);
 }
-/** Counted in the database, because there are many copies of the site and each would count for itself. */
+/** Counted in the database, because there are many copies of the site and each would count for itself. Limits by the minute are for programs: each
+ *  copy brings those together, a sixtieth of the limit at a time, and a person who looks around is never a question to the database. */
 async function count(s: Services, key: string, max: number, seconds: number): Promise<void> {
-  const until = await s.over?.get<number>(key); let left = until ? Math.ceil((until - Date.now()) / 1000) : 0;
-  if (left <= 0) { if (await s.cache.add(key, seconds) <= max) return; left = await s.cache.left(key) || 1; await s.over?.put(key, Date.now() + left * 1000, left); }
+  const { counts } = s; let left = counts?.shut(key) ?? 0;
+  if (!left) {
+    const by = counts ? counts.one(key, max, seconds, seconds > 60 ? 1 : Math.max(1, Math.floor(max / 60))) : 1; if (!by) return;
+    const n = await s.cache.add(key, seconds, by); counts?.total(key, n); if (n <= max) return;
+    left = await s.cache.left(key) || 1; counts?.shutFor(key, left);
+  }
   throw new Refused('Too many requests. Try again later.', 429, left);
 }
 /** At most `max` in `seconds` for one person or address. */
@@ -112,4 +119,4 @@ export async function limit(c: Ctx, what: string, max: number, seconds: number, 
   await count(c.get('s'), `limit:${what}:${whom ?? c.get('me')?.user_id ?? await masked(c)}`, max, seconds);
 }
 /** How many requests a minute. The API page lists them. A page can have a hundred pictures. */
-export const PROGRAM = { api: 300, mcp: 120, game: 300, file: 1200, page: 600, picture: 6000 } as const;
+export const PROGRAM = { api: 300, mcp: 120, game: 300, file: 1200, page: 600, search: 120, picture: 6000 } as const;
