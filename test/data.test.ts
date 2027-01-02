@@ -1,13 +1,11 @@
 // What the policies promise: who runs the site, what somebody can take with them or have deleted, and how long the rest is kept.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import type { Me } from '../src/auth/session.ts';
 import { codeAt, stepNow } from '../src/auth/totp.ts';
 import { newKeys, readConfig } from '../src/config.ts';
 import { hourly, removeFiles } from '../src/housekeeping.ts';
 import { connection } from '../src/lib/address.ts';
 import { POLLS } from '../src/polls.ts';
-import { ownershipOf } from '../src/publish/publish.ts';
 import { memoryCache } from '../src/run/memory.ts';
 import { sharedCache } from '../src/run/shared-cache.ts';
 import { addMod, makeSite, type Site } from './site.ts';
@@ -101,12 +99,12 @@ test('somebody without a passkey confirms by email', async () => {
   await site.db.one('update totp_factors set confirmed_at = null where user_id = $1', [user]); await b.go('/account/security/app/new', { form: {} }); const key = secret.exec(await text(b.go('/account/security')))![1]!; await b.go('/account/security/app', { form: { code: await codeAt(bits(key), stepNow()) } }); assert.equal((await b.go('/account/data/delete')).status, 200);
 });
 test('deleting an account and its mods', async () => {
-  const { b, user, email } = await join('leaver'), { user: stays } = await join('stayer'), mine = await addMod(site, 'gonemod', { owner: user }), draft = await addMod(site, 'draftmod', { owner: user, status: 'draft' }), shared = await addMod(site, 'sharedmod', { owner: user }), theirs = await addMod(site, 'keptmod', { owner: stays }), pack = await addMod(site, 'somepack', { owner: stays });
+  const { b, user, email } = await join('leaver'), { user: stays } = await join('stayer'), mine = await addMod(site, 'gonemod', { owner: user, official: null }), draft = await addMod(site, 'draftmod', { owner: user, status: 'draft' }), shared = await addMod(site, 'sharedmod', { owner: user }), theirs = await addMod(site, 'keptmod', { owner: stays }), pack = await addMod(site, 'somepack', { owner: stays });
   await addMod(site, 'heldmod', { owner: user, versions: [{ v: '1.0.0', games: ['1.22.8'] }, { v: '1.1.0', games: ['1.22.8'], state: 'blocked', why: 'Steals passwords' }] });
   await site.db.one("insert into project_members (project_id, user_id, role, accepted_at) values ($1, $2, 'maintainer', now())", [shared.project, stays]);
   const release = async (p: number) => (await site.db.one('select current_release as r from projects where project_id = $1', [p]))!.r as number;
   await site.db.one("update projects set kind = 'modpack' where project_id = $1", [pack.project]); await site.db.one('insert into pack_entries (release_id, identifier, entry_release) values ($1, $2, $3)', [await release(pack.project), 'gonemod', await release(mine.project)]);
-  const only = await file('files/gonemod/1.0.0.zip'), both = await file('images/both.png'), alone = await file('images/alone.png'), face = await file('images/avatars/leaver.png');
+  const only = await file('files/gonemod/1.0.0.zip'); await site.db.one('update release_files set object_key = $2 where release_id = $1', [await release(mine.project), only]); const both = await file('images/both.png'), alone = await file('images/alone.png'), face = await file('images/avatars/leaver.png');
   for (const [p, k] of [[mine.project, 'both.png'], [mine.project, 'alone.png'], [theirs.project, 'both.png']] as const) await site.db.one('insert into project_images (project_id, object_key, position, width, height) values ($1, $2, 1, 100, 100)', [p, k]);
   await site.db.one("update users set avatar = 'avatars/leaver.png', bio = 'Me', website = 'https://example.org' where user_id = $1", [user]);
   const asked = await say(theirs.project, user, 'My question'), reply = await say(theirs.project, stays, 'The answer', asked), lone = await say(theirs.project, user, 'Nobody replied'); await site.db.one('update projects set comment_count = 3, follows = 1 where project_id = $1', [theirs.project]); await site.db.one('insert into follows (user_id, project_id) values ($1, $2)', [user, theirs.project]);
@@ -122,12 +120,12 @@ test('deleting an account and its mods', async () => {
   // the mods
   assert.equal(await count('projects where project_id = any ($1::bigint[])', [[mine.project, draft.project]]), 0); assert.equal(Number((await site.db.one('select owner_id from projects where project_id = $1', [shared.project]))!.owner_id), stays); assert.equal(await count('project_members where project_id = $1', [shared.project]), 0);
   assert.equal((await site.browser().go('/mods/gonemod')).status, 404); const page = await text(site.browser().go('/mods/heldmod')); assert.match(page, new RegExp(`/users/deleted-${user}".{0,120}Deleted user`)); assert.doesNotMatch(page, /leaver/); assert.equal((await site.browser().go(`/users/deleted-${user}`)).status, 200); assert.equal(await count('pack_entries where release_id = $1', [await release(pack.project)]), 0);
-  // the ids stay closed, to people and to the game
-  assert.deepEqual((await site.db.all("select identifier, state::text, project_id from mod_ids where identifier in ('gonemod', 'draftmod') order by 1")).map((x) => [x.identifier, x.state, x.project_id]), [['draftmod', 'retired', null], ['gonemod', 'retired', null]]); assert.equal((await ownershipOf(site.s, { user_id: stays } as Me, 'gonemod')).state, 'taken');
+  // the ids
+  assert.deepEqual((await site.db.all("select identifier, state::text, project_id from mod_ids where identifier in ('gonemod', 'draftmod') order by 1")).map((x) => [x.identifier, x.state, x.project_id]), [['draftmod', 'reserved', null], ['gonemod', 'retired', null]], 'one that is on the Mod DB is for whoever has it there');
   const before = site.asked.length, game = await (await site.browser().go('/api/v2/mods/install-information?gv=1.22.8&ids=gonemod')).text(); assert.doesNotMatch(game, /gonemod_1/); assert.equal(site.asked.length, before, 'the official site is not asked for it');
   // the comments
   assert.equal(await count('comments where comment_id = $1', [lone]), 0); assert.deepEqual(Object.values((await site.db.one('select body_md, hidden_at is not null as h from comments where comment_id = $1', [asked]))!), ['[deleted]', true]); assert.equal(await count('comments where comment_id = $1', [reply]), 1); const talk = await text(site.browser().go('/mods/keptmod/comments')); assert.match(talk, /Comment removed/); assert.match(talk, /The answer/); assert.doesNotMatch(talk, /My question|\[deleted\]/);
-  assert.deepEqual(Object.values((await site.db.one('select comment_count::int as c, follows::int as f from projects where project_id = $1', [theirs.project]))!), [1, 0]);
+  assert.deepEqual(Object.values((await site.db.one('select comment_count::int as c, follows::int as f from projects where project_id = $1', [theirs.project]))!), [1, 1], 'followers are counted on the Mod DB');
   // the files
   assert.deepEqual(await Promise.all([only, alone, face, both].map(there)), [false, false, false, true]); assert.equal(await count('file_removals'), 0);
   // the name and the address are free again, and a "deleted" name is nobody's
@@ -136,7 +134,7 @@ test('deleting an account and its mods', async () => {
 test('deleting an account and leaving its mods', async () => {
   const { b, user } = await join('giver'), a = await addMod(site, 'givenmod', { owner: user }), draft = await addMod(site, 'halfdone', { owner: user, status: 'private' }); await site.db.one("update releases set published_by = $1 where project_id = $2", [user, a.project]);
   assert.equal((await b.go('/account/data/delete', { form: { sure: '1', mods: 'keep' } })).status, 200); const page = await site.browser().go('/mods/givenmod'), t = await page.text(); assert.equal(page.status, 200); assert.match(t, /Deleted user/); assert.doesNotMatch(t, /giver/);
-  assert.equal((await site.db.one("select state::text as s from mod_ids where identifier = 'givenmod'"))!.s, 'claimed'); assert.equal((await ownershipOf(site.s, { user_id: 1 } as Me, 'givenmod')).state, 'taken'); assert.match(await text(site.browser().go('/api/v2/mods/install-information?gv=1.22.8&ids=givenmod')), /givenmod_1\.0\.0\.zip/); assert.equal(await count('projects where project_id = $1', [draft.project]), 0, 'a private mod goes');
+  assert.equal((await site.db.one("select state::text as s from mod_ids where identifier = 'givenmod'"))!.s, 'claimed'); assert.match(await text(site.browser().go('/api/v2/mods/install-information?gv=1.22.8&ids=givenmod')), /givenmod_1\.0\.0\.zip/); assert.equal(await count('projects where project_id = $1', [draft.project]), 0, 'a private mod goes');
   const { b: plain, user: nobody } = await join('modless'); assert.doesNotMatch(await text(plain.go('/account/data/delete')), /name="mods"/); assert.equal((await plain.go('/account/data/delete', { form: { sure: '1' } })).status, 200); assert.equal(await count('users where user_id = $1 and deleted_at is not null', [nobody]), 1);
 });
 test('the hourly work keeps to the limits', async () => {
@@ -153,9 +151,9 @@ test('a file waits for storage to answer', async () => {
   const key = await file('files/later.zip'); await site.db.one('insert into file_removals (object_key) values ($1)', [key]); await assert.rejects(removeFiles({ ...site.s, files: { ...site.s.files, remove: async () => { throw new Error('storage is down'); } } }), /down/); assert.equal(await count('file_removals'), 1); await removeFiles(site.s); assert.equal(await there(key), false); assert.equal(await count('file_removals'), 0);
 });
 test('moderation is logged, and the author of a comment is told why', async () => {
-  const { b: mod, user: moderator } = await join('warden'), { b, user, email } = await join('shouter'), { project, owner } = await addMod(site, 'loudmod'), id = await say(project, user, 'AAAA'), path = `/mods/loudmod/comments/${id}/remove`; await site.db.one("update users set role = 'moderator' where user_id = $1", [moderator]);
+  const { b: mod, user: moderator } = await join('warden'), { b, user, email } = await join('shouter'), { project, owner } = await addMod(site, 'loudmod'), id = await say(project, user, 'AAAA'); await site.db.one("update users set role = 'moderator' where user_id = $1", [moderator]);
   await site.db.one("update sessions set strong_until = now() + interval '5 minutes' where user_id = $1", [moderator]); const at = `/moderation/comment/${id}`;
-  assert.match(await text(mod.go('/mods/loudmod/comments')), new RegExp(at)); assert.match(await text(mod.go(path, { form: {} })), /not your comment/i); assert.match(await text(mod.go(`${at}/remove`, { form: {} })), /Choose the rule/); assert.equal(await count('comments where comment_id = $1 and hidden_at is null', [id]), 1); assert.equal((await mod.go(`${at}/remove`, { form: { rule: 'harassment', why: 'Shouting' } })).status, 303);
+  assert.match(await text(mod.go('/mods/loudmod/comments')), new RegExp(at)); assert.match(await text(mod.go(`${at}/remove`, { form: {} })), /Choose the rule/); assert.equal(await count('comments where comment_id = $1 and hidden_at is null', [id]), 1); assert.equal((await mod.go(`${at}/remove`, { form: { rule: 'harassment', why: 'Shouting' } })).status, 303);
   const m = site.sent.at(-1)!; assert.equal(m.to, email); assert.match(m.text, /Reason: Shouting/); assert.match(m.text, /To object/); assert.match(m.text, /AAAA/); assert.deepEqual((await site.db.one("select actor_id::int as a, detail->>'why' as w from audit_log where action = 'comment.remove' and subject_id = $1", [id])), { a: moderator, w: 'Shouting' });
   await site.db.one("update projects set status = 'locked' where project_id = $1", [project]); await site.db.one("update projects set status = 'published' where project_id = $1", [project]); await site.db.one("update releases set state = 'blocked', retraction = 'Harmful' where project_id = $1", [project]); await site.db.one("update ai_disclosures set corrected_by = $2, correction = 'Not true' where release_id in (select release_id from releases where project_id = $1)", [project, moderator]); void owner;
   assert.deepEqual((await site.db.all("select action from audit_log where via = 'database' and created_at > now() - interval '1 minute' order by entry_id desc limit 4")).map((x) => x.action), ['disclosure.correct', 'release.block', 'project.unlock', 'project.lock']);

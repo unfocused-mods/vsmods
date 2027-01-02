@@ -14,6 +14,7 @@ update projects set files_there = true where not files_there;
 -- A mod is public, or not shown at all.
 update projects set obsolete = true where status = 'archived';
 update projects set status = 'published' where status in ('unlisted', 'archived');
+update projects set locked_from = 'published' where locked_from in ('unlisted', 'archived');
 
 -- The numbers of the version and of its file there.
 alter table releases add column official_id integer, add column official_file integer;

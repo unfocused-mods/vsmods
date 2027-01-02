@@ -156,7 +156,7 @@ export async function detailsOf(db: Db, m: TheirPage): Promise<Details> {
     links: { issues_url: m.links.issues || null, wiki_url: m.links.wiki || null, website_url: m.links.website || null, donate_url: null, video_url: m.links.video || null } };
 }
 export const LONGEST = 400_000;
-const shortName = (m: { name: string; id: number }) => { const n = cut(m.name.trim(), 80).trim(); return n.length < 2 ? `Mod ${m.id}` : n; }, shortSummary = (m: { summary: string | null }) => cut((m.summary ?? '').replace(/\s+/g, ' ').trim(), 160).trim();
+const shortName = (m: { name: string; id: number }) => { const n = cut(m.name.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim(), 80).trim(); return n.length < 2 ? `Mod ${m.id}` : n; }, shortSummary = (m: { summary: string | null }) => cut((m.summary ?? '').replace(/\s+/g, ' ').trim(), 160).trim();
 
 /** Each becomes a draft, and its page is read in the background. Those that are here already are left alone, unless somebody else brought them: the Mod DB says whose they are, and `mods` are the ones that it says are theirs. */
 export async function startMany(s: Services, me: Me, mods: TheirMod[]): Promise<string[]> {

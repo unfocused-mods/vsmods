@@ -7,7 +7,7 @@ import { tell, type Told } from './lib/tell.ts';
 import { KEEP } from './policy.ts';
 import type { Db, Services } from './services.ts';
 
-export const ROLES = [['maintainer', 'Maintainer', 'Edits the mod, and declares its AI usage.'], ['contributor', 'Contributor', 'Named on the mod’s page. Cannot edit it.']] as const;
+export const ROLES = [['maintainer', 'Maintainer', 'Edits the mod, and declares its AI usage. Gets the mod if its owner deletes their account.'], ['contributor', 'Contributor', 'Named on the mod’s page. Cannot edit it.']] as const;
 export type Role = (typeof ROLES)[number][0];
 export const roleName = (k: string | null): string => (k === 'owner' ? 'Owner' : ROLES.find(([x]) => x === k)?.[1] ?? '');
 export const readRole = (x: unknown): Role => { const r = ROLES.find(([k]) => k === x); if (!r) throw new Refused('Choose the role.'); return r[0]; };

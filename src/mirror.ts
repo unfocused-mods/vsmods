@@ -44,7 +44,7 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === 
 /** Everything but the comments and the files themselves, at once or not at all. */
 async function apply(s: Services, job: number, project: number, user: number, page: TheirPage, d: SyncDetail, fates: Map<number, Fate>): Promise<Report> {
   const [report, ids] = await s.db.tx(async (t) => {
-    const p = await t.one("select name, summary, body, body_format, tags, side::text, source_access::text, source_url, moddb_source_url, issues_url, wiki_url, website_url, video_url, source_correction, away, created_at from projects where project_id = $1 and status <> 'draft' for update", [project]);
+    const p = await t.one("select name, status::text, summary, body, body_format, tags, side::text, source_access::text, source_url, moddb_source_url, issues_url, wiki_url, website_url, video_url, source_correction, away, created_at from projects where project_id = $1 and status <> 'draft' for update", [project]);
     if (!p || !await t.one("select 1 from imports where import_id = $1 and state = 'waiting'", [job])) throw new Refused('This mod is not here any more.', 404);
     const changed: string[] = [], log = (action: string, subject: string, id: number, detail: object) => t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, $2, $3, $4, $5, $6::text::jsonb)", [d.user ? user : null, d.user ? 'session' : 'system', action, subject, id, JSON.stringify(detail)]);
 
@@ -67,8 +67,10 @@ async function apply(s: Services, job: number, project: number, user: number, pa
       const r = found.get(Number(h.id)), fate = r ? undefined : fates.get(Number(h.id)), version = h.version as string;
       if (!r) {
         if (!fate || h.state === 'blocked' || h.state === 'retracted') continue;
-        // The last one stays, as retracted: a mod has at least one version.
-        if (h.state === 'held' || (fate === 'deleted' && mine.some((o) => o !== h && o.state !== 'held' && fates.get(Number(o.id)) !== 'deleted'))) { await t.one('delete from releases where release_id = $1', [h.id]); await log('release.delete', 'project', project, { version }); changed.push(`deleted:${version}`); continue; }
+        // The last one stays, as retracted: a mod has at least one version. Another one is offered before this one goes.
+        const others = mine.filter((o) => o !== h && o.state !== 'held').map((o) => Number(o.id)), stays = others.some((o) => fates.get(o) !== 'deleted');
+        if (h.state === 'held' && !others.length && p.status !== 'draft') continue;
+        if (h.state === 'held' || (fate === 'deleted' && stays)) { await t.one("update projects set current_release = (select release_id from releases where release_id = any ($3::bigint[]) order by (state = 'public') desc, version_key desc limit 1) where project_id = $1 and current_release = $2", [project, h.id, others]); await t.one('delete from releases where release_id = $1', [h.id]); await log('release.delete', 'project', project, { version }); changed.push(`deleted:${version}`); continue; }
         const why = fate === 'deleted' ? 'Deleted on the Mod DB.' : fate.why; await t.one("update releases set state = 'retracted', retraction = $2 where release_id = $1", [h.id, why]); await log('release.retract', 'release', h.id, { why }); changed.push(`retracted:${version}`); continue;
       }
       counts.push({ id: Number(h.id), n: r.n, downloads: r.downloads }); if (h.state === 'blocked') continue;
@@ -146,18 +148,6 @@ export async function syncNow(s: Services, p: { id: number; official_id: number 
   if (!p.official_id || !p.official_page) throw new Refused('This mod is not from the Mod DB.', 409);
   const number = (await s.db.one("select number from user_identities where user_id = $1 and provider = 'moddb'", [p.owner_id]))?.number as number | null | undefined, m = number ? (await modsOf(s, number, true))?.find((x) => x.id === Number(p.official_id)) : undefined;
   return await queue(s, 'sync', [{ project: p.id, detail: { mod: { id: Number(p.official_id), asset: m?.asset ?? Number(p.official_page), summary: m?.summary ?? null }, ...(m ? { mark: await markOf(m), comments: m.comments } : {}), talk: true, user: true } satisfies SyncDetail }]) > 0;
-}
-
-// ---- a form that was open while something else changed the mod
-const even = (v: unknown): unknown => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim() : Array.isArray(v) ? (v.length ? [...v].sort() : '') : v ?? '');
-const address = (v: unknown): unknown => (typeof v === 'string' && URL.canParse(v) ? new URL(v).href : v);
-const mark = async (k: string, v: unknown): Promise<string> => hex(await sha256(JSON.stringify(even(k.endsWith('_url') ? address(v) : v)))).slice(0, 16);
-/** What a form was opened with. It goes with it, and comes back when it is saved. */
-export const marksOf = async (v: Record<string, unknown>): Promise<string> => JSON.stringify(Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await mark(k, x)]))));
-/** What was changed in the form, and for the rest what is there now. */
-export async function onlyChanged<T extends Record<string, unknown>>(sent: T, opened: unknown, now: T): Promise<T> {
-  let was: Record<string, unknown> = {}; try { was = JSON.parse(String(opened ?? '')) ?? {}; } catch { /* a page from before this */ }
-  const r = { ...sent }; for (const k of Object.keys(sent) as (keyof T & string)[]) if (was[k] === await mark(k, sent[k])) r[k] = now[k]; return r;
 }
 
 // ---- a new version has the answers of the one before it

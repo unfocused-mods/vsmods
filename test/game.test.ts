@@ -11,6 +11,8 @@ const OFFICIAL: Record<string, unknown> = {
   climber: { fileName: '..\\..\\Start Menu\\evil.zip', fileUrl: '/download/1/x.zip' },
   elsewhere: { fileName: 'a.zip', fileUrl: 'https://evil.example/a.zip' },
   program: { fileName: 'a.exe', fileUrl: '/download/1/a.exe' },
+  hidden: { fileName: 'hidden_2.0.0.zip', fileUrl: '/download/5/hidden_2.0.0.zip' },
+  linkonly: { fileName: 'linkonly_9.0.0.zip', fileUrl: '/download/6/linkonly_9.0.0.zip' },
 };
 let site: Site, up = true, mods: Record<string, Awaited<ReturnType<typeof addMod>>> = {};
 const ask = async (query: string) => { const r = await site.app.request(`/api/v2/mods/install-information?${query}`); return { status: r.status, ...await r.json() as { error?: string; data?: Record<string, any> } }; };
@@ -24,7 +26,7 @@ before(async () => {
     { v: '1.0.0', games: ['1.21.6'] }, { v: '1.1.0', games: ['1.22.7'] }, { v: '1.2.0', games: ['1.22.9'] }, { v: '1.3.0-rc.1', games: ['1.22.7'] },
     { v: '1.0.5', games: ['1.22.7'], state: 'retracted', why: 'Eats chests' }, { v: '1.0.6', games: ['1.22.7'], state: 'blocked', why: 'Malware' }] });
   mods.hidden = await addMod(site, 'hidden', { status: 'private' });
-  mods.link = await addMod(site, 'linkonly', { status: 'unlisted' });
+  mods.link = await addMod(site, 'linkonly'); mods.ours = await addMod(site, 'onlyhere', { status: 'private', official: null });
   await addMod(site, 'shut', { status: 'locked' });
 });
 after(() => site.close());
@@ -61,9 +63,10 @@ test('malformed requests get the official answers', async () => {
   assert.equal((await ask('gv=1.22.8&hosted-mode=1&ids=lanterns')).data!.lanterns.errorCode, 4031);
   assert.deepEqual(Object.keys((await ask('gv=1.22.8&ids=__proto__,linkonly')).data!), ['linkonly']);
 });
-test('a private mod does not exist, an unlisted one installs', async () => {
-  const { data } = await ask('gv=1.22.8&ids=hidden,linkonly');
-  assert.deepEqual(data!.hidden, { errorCode: 4041 }); assert.equal(data!.linkonly.fileName, 'linkonly_1.0.0.zip');
+test('what is not shown here is the Mod DB\'s to answer', async () => {
+  const { data } = await ask('gv=1.22.8&ids=hidden,linkonly,onlyhere');
+  assert.equal(data!.hidden.fileUrl, 'https://mods.vintagestory.at/download/5/hidden_2.0.0.zip'); assert.equal(data!.linkonly.fileUrl, `/download/${mods.link!.files['1.0.0']}/linkonly_1.0.0.zip`); assert.deepEqual(data!.onlyhere, { errorCode: 4041 }, 'it never had this one');
+  assert.equal((await ask('gv=1.22.8&ids=linkonly@9.0.0')).data!.linkonly.fileUrl, 'https://mods.vintagestory.at/download/6/linkonly_9.0.0.zip', 'a version whose author has not answered yet'); assert.equal((await site.app.request('/api/mod/hidden')).headers.get('location'), 'https://mods.vintagestory.at/api/mod/hidden');
 });
 test('mods that are not here come from the official site, checked', async () => {
   const { data } = await ask('gv=1.22.8&ids=lanterns,betterruins,nosuchmodxyz,commonlib@2.0.0,climber,elsewhere,program');
@@ -87,15 +90,15 @@ test('game versions as the game reads them', async () => {
 test('the in-game search', async () => {
   const find = async (q: string) => (await (await site.app.request(`/api/mods?${q}`)).json() as any).mods as any[], [m] = await find('text=lanter&limit=100');
   assert.deepEqual(m.modidstrs, ['lanterns']); assert.equal(m.type, 'mod'); assert.equal(m.modid, 1_000_000_000 + Number(mods.lanterns!.project), 'not to be taken for a number of the Mod DB'); assert.ok(m.modid < 2 ** 31); assert.equal(typeof m.author, 'string');
-  assert.deepEqual((await find('text=')).map((x) => x.urlalias), ['lanterns'], 'unlisted, private and locked mods are not listed');
+  assert.deepEqual((await find('text=')).map((x) => x.urlalias).sort(), ['lanterns', 'linkonly'], 'private and locked mods are not listed');
   const { gameversions } = await (await site.app.request('/api/gameversions')).json() as any, tag = (v: string) => gameversions.find((x: any) => x.name === v).tagid;
   assert.equal((await find(`gv[]=${tag('v1.21.6')}`)).length, 1); assert.equal((await find('gv[]=9999')).length, 0);
 });
 test('a download is counted once an hour for one address, and redirected', async () => {
   const b = site.browser(), url = `/download/${mods.lanterns!.files['1.1.0']}/lanterns_1.1.0.zip`, r = await b.go(url); await b.go(url);
-  assert.equal(r.status, 302); assert.equal(r.headers.get('location'), '/files/lanterns/1.1.0.zip');
+  assert.equal(r.status, 302); assert.match(r.headers.get('location')!, /^https:\/\/mods\.vintagestory\.at\/download\/\d+\/lanterns_1\.1\.0\.zip$/, 'where the Mod DB counts it');
   await site.counter.flush();
-  assert.equal((await site.db.one('select downloads from projects where project_id = $1', [mods.lanterns!.project]))!.downloads, 1);
+  assert.equal(Number((await site.db.one('select downloads from projects where project_id = $1', [mods.lanterns!.project]))!.downloads), 0, 'the number that is shown comes from the Mod DB');
   assert.deepEqual((await site.db.all('select source, downloads from download_daily')), [{ source: 'game', downloads: 1 }]);
   assert.equal((await b.go(`/download/${mods.lanterns!.files['1.0.6']}/x.zip`)).status, 404, 'a blocked file is not served');
   assert.equal((await b.go(`/download/${mods.hidden!.files['1.0.0']}/x.zip`)).status, 404, 'nor a private one');
@@ -114,7 +117,7 @@ test('one mod by id, and by redirect when it is not here', async () => {
 test('what versions up to 1.21 ask for, and how', async () => {
   const ask = (path: string) => site.app.request(path, { method: 'POST' }, { ip: '203.0.113.9' }), id = mods.lanterns!.files['1.1.0']!, m = await (await ask('/api/mod/lanterns')).json() as any; assert.equal(m.statuscode, 200); const r = m.mod.releases.find((x: any) => x.modversion === '1.1.0');
   assert.equal(((await (await ask('/api/gameversions')).json()) as any).statuscode, 200); assert.ok(((await (await ask('/api/mods?text=lantern&sortby=downloads&limit=5')).json()) as any).mods.length > 0); assert.equal((await ask('/api/mod/nosuchmod')).headers.get('location'), 'https://mods.vintagestory.at/api/mod/nosuchmod');
-  const own = await site.app.request(`/download?fileid=${r.fileid}`); assert.equal(own.headers.get('location'), `/download/${r.fileid}`); assert.match((await site.app.request(`/download/${r.fileid}`)).headers.get('location')!, /^\/files\/.*1\.1\.0\.zip$/); assert.equal((await site.app.request('/download?fileid=154555')).headers.get('location'), 'https://mods.vintagestory.at/download?fileid=154555'); for (const bad of ['x', '-1', '', '1.5']) assert.equal((await site.app.request(`/download?fileid=${bad}`)).status, 404); void id;
+  const own = await site.app.request(`/download?fileid=${r.fileid}`); assert.equal(own.headers.get('location'), `/download/${r.fileid}`); assert.match((await site.app.request(`/download/${r.fileid}`)).headers.get('location')!, /^https:\/\/mods\.vintagestory\.at\/download\/.*1\.1\.0\.zip$/); assert.equal((await site.app.request('/download?fileid=154555')).headers.get('location'), 'https://mods.vintagestory.at/download?fileid=154555'); for (const bad of ['x', '-1', '', '1.5']) assert.equal((await site.app.request(`/download?fileid=${bad}`)).status, 404); void id;
 });
 test('the guide, its banner until it is hidden, and a button only where the game would find the mod', async () => {
   const b = site.browser(), page = async (u: string) => (await b.go(u)).text(); assert.match(await page('/'), /href="\/setup">Set up</); const guide = await page('/setup'); for (const x of ['.clientconfig modDbUrl http://localhost:8787/', '&quot;ModDbUrl&quot;: &quot;http://localhost:8787/&quot;,', '.clientconfig modDbUrl https://mods.vintagestory.at/']) assert.ok(guide.includes(x), x);

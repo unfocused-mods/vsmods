@@ -58,7 +58,6 @@ export const disclosedAs = (d: { code: string; answers: Map<string, string[]>; p
 
 const maskOf = (g: Group) => RULES.filter((r) => r.group === g).reduce((m, r) => m | r.bit, 0n);
 export const MASK = { code: maskOf('code'), images: maskOf('images'), models: maskOf('models'), text: maskOf('text'), audio: maskOf('audio') };
-export const AI_MASK = Object.values(MASK).reduce((a, b) => a | b, 0n);
 
 /** Something to tick: its value, its words, and the label bit it stands for. "No AI" has none. */
 export type Option = readonly [string, string, bigint?];
