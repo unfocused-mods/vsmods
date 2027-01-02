@@ -5,6 +5,7 @@ import { strToU8 } from 'fflate';
 import { QUESTIONS } from '../src/catalogue/ai.ts';
 import { memoryCache } from '../src/run/memory.ts';
 import { regular } from '../src/regular.ts';
+import { removeFiles } from '../src/housekeeping.ts';
 import { CDN, DB, join as joinAs, mod, png, release, tick as tickOf, withModDB, work, zip, type Mod, type ModDB, type Release, type Someone } from './moddb.ts';
 import type { Site } from './site.ts';
 
@@ -80,6 +81,12 @@ test('a file that was replaced there is checked before it is offered', async () 
   // With no other version the mod stays, and the held one cannot be seen or downloaded until its author has answered.
   l.m.releases.pop(); await l.sync(); assert.deepEqual(await l.versions(), ['1.0.0 retracted', '1.1.0 held']); for (const u of ['/mods/replacer', '/mods/replacer/versions', '/api/v1/mods/replacer', '/api/mod/replacer', '/mods?q=replacer']) { const r = await guest().go(u), t = await r.text(); assert.ok(r.status < 500, `${u} ${r.status}`); assert.deepEqual([...t.matchAll(/replacer_1\.1|run\.exe/g)].map((x) => t.slice(x.index - 90, x.index + 40)), [], u); } l.m.releases.pop(); await l.sync(); assert.deepEqual(await l.versions(), ['1.0.0 retracted']);
   l.next('1.2.0'); await l.sync(); assert.deepEqual(await l.versions(), ['1.0.0 retracted', '1.2.0 public from 1.0.0']); assert.match(await text(guest().go('/mods/replacer')), /replacer_1\.2\.0\.zip/);
+});
+test('copies that were kept here until now give way to the files on the Mod DB', async () => {
+  const l = await listed('copied'), v = ['1.0.0', '1.1.0'], was = await Promise.all(v.map(l.release)), key = (x: string) => `files/copied/${x}.zip`; for (const x of was) { await site.s.files.put(key(x.version), there.files.get(x.at)!, 1e6); await site.db.one('update release_files set object_key = $2 where release_id = $1', [x.release_id, key(x.version)]); }
+  await site.db.one('update releases set official_id = null, official_file = null where project_id = $1', [l.project]); await site.db.one("update projects set moddb_mark = '', moddb_author = null, moddb_read_at = null where project_id = $1", [l.project]); const mails = site.sent.length; await tick();
+  for (const [i, x] of (await Promise.all(v.map(l.release))).entries()) { assert.deepEqual([x.at, x.sha, x.state, x.official_id, x.official_file, x.public_at], [was[i]!.at, was[i]!.sha, 'public', was[i]!.official_id, was[i]!.official_file, was[i]!.public_at]); assert.ok(await site.s.files.open(key(x.version)), 'not before the hourly work'); } assert.deepEqual(await bell(l.b), []); assert.equal(site.sent.length, mails);
+  await removeFiles(site.s); for (const x of v) assert.equal(await site.s.files.open(key(x)), null); const at = site.asked.length; await tick(); assert.ok(!site.asked.slice(at).some((u) => u.pathname.startsWith('/download/')), 'each file is read once');
 });
 test('images: the same ones in the same order, and the thumbnail stays until the new one is here', async () => {
   const at = (x: string) => `${CDN}/${x}.png`, shots = (...l: string[]) => l.map((x) => ({ mainfile: at(x) })); for (const x of ['a', 'b', 'c', 'd']) there.files.set(at(x), png); const l = await listed('painter', { logofiledb: at('a'), screenshots: shots('b', 'c') }), { m } = l; assert.deepEqual(await l.images(), ['card hidden a.png', 'gallery b.png', 'gallery c.png']);

@@ -38,5 +38,8 @@ alter table notifications drop constraint notifications_kind_check;
 alter table notifications add constraint notifications_kind_check check (kind in ('release', 'answers', 'comment', 'bug', 'reply'));
 alter table notification_settings add column answers text not null default 'site' check (answers in ('off', 'site', 'email'));
 
+-- A copy that was kept here goes once the version has its address on the Mod DB.
+create trigger file_changed after update of object_key on release_files for each row when (old.object_key <> new.object_key and old.object_key !~ '^https:') execute function file_unused();
+
 -- Files are not signed any more: they come from the Mod DB, and their checksum is shown.
 do $$ begin execute replace(replace(pg_get_functiondef('make_public(bigint,project_status)'::regprocedure), ' and f.signature is not null', ''), 'no signed file', 'no file'); end $$;
