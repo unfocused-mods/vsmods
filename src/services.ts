@@ -56,8 +56,8 @@ export interface Services {
   db: Db;
   files: Files;
   cache: Cache;
-  /** Counts a request, and says whether there were at most `max` in a minute. Missing where `cache` counts them. */
-  rate?(key: string, max: number): Promise<boolean>;
+  /** In this process only: who is over a limit, and until when. Somebody who goes on regardless then costs the database nothing. */
+  over?: Pick<Cache, 'get' | 'put'>;
   /** In this process only, and small: what everybody is shown and may be a minute old. See lib/kept.ts. */
   near: Pick<Cache, 'get' | 'put'>;
   mail: Mail;
