@@ -49,6 +49,12 @@ export const sameSite: MiddlewareHandler<App> = async (c, next) => {
   return next();
 };
 
+/** For one address, whoever is signed in there. It comes before everything that asks the database, so that a flood asks nothing more. What the cache near the reader answers does not get here. */
+export const notTooOften: MiddlewareHandler<App> = async (c, next) => {
+  c.set('prefs', prefsFromCookie(getCookie(c, 'prefs'))); c.set('following', new Set()); c.set('muted', new Set());  // for the page that says no
+  const of = /^\/(api|download|film)(\/|$)/.test(c.req.path) ? null : /^\/(images|files)\//.test(c.req.path) ? 'picture' : 'page'; if (of) await limit(c, of, PROGRAM[of], 60);
+  return next();
+};
 export const whoIsAsking: MiddlewareHandler<App> = async (c, next) => {
   const s = c.get('s'), token = getCookie(c, cookieName(s)), r = token ? await findReader(s, token) : null;
   c.set('me', r?.me ?? null); c.set('prefs', r?.prefs ?? prefsFromCookie(getCookie(c, 'prefs'))); c.set('following', r?.following ?? new Set()); c.set('muted', r?.muted ?? new Set());
@@ -105,5 +111,5 @@ async function count(s: Services, key: string, max: number, seconds: number): Pr
 export async function limit(c: Ctx, what: string, max: number, seconds: number, whom?: string | number): Promise<void> {
   await count(c.get('s'), `limit:${what}:${whom ?? c.get('me')?.user_id ?? await masked(c)}`, max, seconds);
 }
-/** How many requests a minute a program may send. */
-export const PROGRAM = { api: 300, mcp: 120, game: 300, file: 1200 } as const;
+/** How many requests a minute. The API page lists them. A page can have a hundred pictures. */
+export const PROGRAM = { api: 300, mcp: 120, game: 300, file: 1200, page: 600, picture: 6000 } as const;

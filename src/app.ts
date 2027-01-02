@@ -5,7 +5,7 @@ import { v1 } from './api/v1.ts';
 import { identity } from './auth/identity.ts';
 import { connecting, oauth } from './auth/oauth.ts';
 import { auth } from './auth/routes.ts';
-import { changed, headers, type Refused, sameSite, testSite, whoIsAsking, type App, type Ctx } from './http.ts';
+import { changed, headers, notTooOften, type Refused, sameSite, testSite, whoIsAsking, type App, type Ctx } from './http.ts';
 import { access } from './pages/access.ts';
 import { account } from './pages/account.ts';
 import { comments } from './pages/comments.ts';
@@ -38,7 +38,7 @@ export function createApp(s?: Services): Hono<App> {
   app.get('/s/:old/:file{[a-z]+\\.(?:js|css)}', (c) => { const { shelf } = c.get('s'), { old, file } = c.req.param(); return `/s/${old}` === shelf ? c.text('File not found.', 404) : c.redirect(`${shelf}/${file}`, 302); });
   // Up to 1.21 the game asks for these with POST. Nothing is changed by it, and nobody is asking but the game.
   app.on('POST', ['/api/mods', '/api/mod/:id', '/api/gameversions'], (c) => app.fetch(new Request(c.req.url, { headers: { accept: 'application/json' } }), c.env));
-  app.use(sameSite, changed, whoIsAsking);
+  app.use(notTooOften, sameSite, changed, whoIsAsking);
   app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /account\nDisallow: /sign-in\nDisallow: /search\nDisallow: /report\nDisallow: /emails\nDisallow: /oauth\n'));
   app.route('/', game);
   for (const part of [lists, mod, comments, reporting, moderation, importing, notifications, publishing, team, editing, account, access, connecting, identity, data, auth, reference, policies, setup, polls]) app.route('/', part);
