@@ -6,27 +6,26 @@ import { hourly } from './housekeeping.ts';
 import { copyOne } from './moddb.ts';
 import { cloudflareImages, type Images } from './run/cloudflare-images.ts';
 import { cloudflareMail, type Sender } from './run/cloudflare-mail.ts';
+import { cloudflareRate, type Rate } from './run/cloudflare-rate.ts';
 import { memoryCache } from './run/memory.ts';
 import { openPostgres } from './run/postgres.ts';
 import { bucketFiles, type Bucket } from './run/r2.ts';
 import { resend } from './run/resend.ts';
 import { sharedCache } from './run/shared-cache.ts';
-import type { Cache, Config, DownloadSource, Services } from './services.ts';
+import type { Config, DownloadSource, Services } from './services.ts';
 
 interface Context { waitUntil(p: Promise<unknown>): void }
 interface Download { release: number; source: DownloadSource }
 interface Copy { import: number }
 interface Settings {
-  HYPERDRIVE: { connectionString: string }; FILES: Bucket; DOWNLOADS: { send(m: Download): Promise<void> }; IMPORTS: { sendBatch(l: { body: Copy }[]): Promise<void> }; ASSETS: { fetch(url: string): Promise<Response> }; IMAGES?: Images;
+  HYPERDRIVE: { connectionString: string }; FILES: Bucket; DOWNLOADS: { send(m: Download): Promise<void> }; IMPORTS: { sendBatch(l: { body: Copy }[]): Promise<void> }; ASSETS: { fetch(url: string): Promise<Response> }; IMAGES?: Images; REQUESTS: Rate;
   ORIGIN: string; SEAL_KEY: string; SIGNING_KEY: string; OPERATOR?: string; OPERATOR_COUNTRY?: string; CONTACT_EMAIL?: string; OFFICIAL?: string; DEV?: string; TEST_SITE?: string; MAX_FILE_MB?: string; EMAIL?: Sender; MAIL_KEY?: string; MAIL_FROM?: string;
 }
 
 // Kept for as long as this copy of the Worker lives.
 let config: Promise<Config> | undefined, art: Promise<Set<string>> | undefined, shelf: Promise<string> | undefined;
-const counted = memoryCache(5000), near = memoryCache(300), app = createApp();
+const near = memoryCache(300), app = createApp();
 
-/** Counting requests to the open API and for pictures of videos need not be exact across the world. Sign-in codes do. */
-function cacheOf(far: Cache): Cache { const at = (k: string) => (/^limit:(api|mcp|film|game|file)(-token)?:/.test(k) ? counted : far); return { ...far, add: (k, seconds) => at(k).add(k, seconds), left: (k) => at(k).left(k) }; }
 async function services(env: Settings, ctx: Context): Promise<{ s: Services; close(): Promise<void> }> {
   const { db, close } = openPostgres(env.HYPERDRIVE.connectionString, 5);
   config ??= readConfig(env as unknown as Record<string, string>);
@@ -35,7 +34,7 @@ async function services(env: Settings, ctx: Context): Promise<{ s: Services; clo
   return {
     close,
     s: {
-      config: await config, art: await art, shelf: await shelf, near, db, files: bucketFiles(env.FILES), cache: cacheOf(sharedCache(db)), fetch: (...a) => fetch(...a),
+      config: await config, art: await art, shelf: await shelf, near, db, files: bucketFiles(env.FILES), cache: sharedCache(db), rate: cloudflareRate(env.REQUESTS), fetch: (...a) => fetch(...a),
       mail: env.EMAIL && env.MAIL_FROM && env.DEV !== '1' ? cloudflareMail(env.EMAIL, env.MAIL_FROM) : env.MAIL_KEY && env.MAIL_FROM ? resend(env.MAIL_KEY, env.MAIL_FROM) : { send: async (to, subject, text) => { if (env.DEV !== '1') throw new Error('There is no EMAIL binding, and MAIL_KEY and MAIL_FROM are not set.'); console.log(`Mail to ${to}: ${subject}\n${text}`); } },
       ...(env.IMAGES ? { shrink: cloudflareImages(env.IMAGES) } : {}),
       count: (release, source) => ctx.waitUntil(env.DOWNLOADS.send({ release, source })),
