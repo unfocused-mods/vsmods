@@ -26,6 +26,7 @@ export async function scanPackage(read: ReadAt, size: number): Promise<PackageIn
   const name = text('name', 80), spelled = text('modid', 80) || idFrom(name), id = spelled.toLowerCase(), version = text('version', 40), side = text('side', 20).toLowerCase(), wants = get('dependencies'), authors = get('authors');
   if (!name) throw new BadZip('modinfo.json has no name.');
   if (!MOD_ID.test(spelled)) throw new BadZip(`The mod ID in modinfo.json can have letters, digits, ".", "_" and "-", up to 64 of them, and starts with a letter or a digit: ${spelled || 'none'}`);
+  if (/^\d+$/.test(spelled)) throw new BadZip(`The mod ID in modinfo.json needs a letter: ${spelled}`);  // a number alone is the number of a mod, here and on the Mod DB
   if (CORE.includes(id)) throw new BadZip(`The mod ID ${spelled} is a part of the game.`);
   if (!parseVersion(version)) throw new BadZip(`The version in modinfo.json has to look like 1.2.3 or 1.2.3-rc.1: ${version || 'none'}`);
   const dependencies = wants && typeof wants === 'object' && !Array.isArray(wants) ? Object.entries(wants).slice(0, 100).map(([k, x]) => ({ id: k.trim().toLowerCase(), spelled: k.trim(), version: typeof x === 'string' && x !== '*' ? x.trim().slice(0, 40) : '' })) : [];

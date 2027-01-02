@@ -122,7 +122,7 @@ game.get('/api/mod/:id', async (c) => {
   const s = c.get('s'), id = c.req.param('id'), n = /^\d{1,10}$/.test(id) ? Number(id) : 0;
   const p = await s.db.one(`select ${MOD}, p.project_id, p.body, p.body_format, coalesce(p.website_url, '') as homepageurl, coalesce(p.source_url, '') as sourcecodeurl, coalesce(p.video_url, '') as trailervideourl, coalesce(p.issues_url, '') as issuetrackerurl, coalesce(p.wiki_url, '') as wikiurl,
       to_char(p.published_at ${TIME} as created, to_char(p.updated_at ${TIME} as lastmodified
-    from projects p join users u on u.user_id = p.owner_id where p.status in ('published', 'unlisted', 'archived') and (p.slug = $1 or p.project_id = $2::bigint - ${FIRST} or p.official_id = $2::bigint or exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = lower($1)))
+    from projects p join users u on u.user_id = p.owner_id where p.status in ('published', 'unlisted', 'archived') and (case when $1 ~ '^[0-9]+$' then p.project_id = $2::bigint - ${FIRST} or p.official_id = $2::bigint else p.slug = $1 or exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = lower($1)) end)
     order by exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = lower($1)) desc, p.slug = $1 desc limit 1`, [id, n]);
   if (!p && n >= FIRST) return c.json({ statuscode: 404 }, 404);
   if (!p) return c.redirect(`${s.config.official}/api/mod/${encodeURIComponent(id)}`);

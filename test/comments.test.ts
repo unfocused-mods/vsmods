@@ -112,7 +112,7 @@ test('only pages that say nothing about their reader are kept near readers', asy
   // What the browser fetched before a change varies by cookie, so the change has to bring one that outlasts it.
   const r = await b.go('/preferences/set', { form: { view: 'grid', next: '/mods' } }), c = r.headers.getSetCookie().find((x) => x.startsWith('changed='))!; assert.ok(Number(/Max-Age=(\d+)/.exec(c)![1]) > 8, c); assert.match(c, /HttpOnly/);
   for (const u of ['/', '/mods', '/account']) { const g = await b.go(u); assert.equal(g.headers.getSetCookie().length, 0, u); await g.text(); }
-  await site.s.files.put(`files/${'a'.repeat(64)}/x.zip`, new Uint8Array(5), 100); await site.s.files.put('images/avatars/abc.png', new Uint8Array(5), 100);
+  await site.s.files.put(`files/${'a'.repeat(64)}/x.zip`, new Uint8Array(5), 100); await site.db.one('update release_files set object_key = $1 where file_id = (select min(file_id) from release_files)', [`files/${'a'.repeat(64)}/x.zip`]); await site.s.files.put('images/avatars/abc.png', new Uint8Array(5), 100);
   for (const u of [`/files/${'a'.repeat(64)}/x.zip`, '/images/avatars/abc.png']) { const f = await guest.go(u); assert.equal(f.status, 200, u); assert.equal(kept(f), 'public, max-age=3600', 'a file that is removed is gone everywhere within the hour'); await f.arrayBuffer(); }
   site.s.config.dev = was;
 });

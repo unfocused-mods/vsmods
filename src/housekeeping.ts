@@ -21,7 +21,7 @@ export async function hourly(s: Services): Promise<void> {
   await s.db.one('delete from cache where until < now()');
   await forget(s);
   await idleAccounts(s);
-  await removeFiles(s);
+  await removeFiles(s).catch((e: unknown) => console.error('files', e));  // they stay in the list
   await copyRest(s);
   for (const part of [() => announceMissed(s.db), () => sendSummaries(s)]) await part().catch((e: unknown) => console.error('notify', e));
   for (const x of await s.db.all("select image_id from project_images where small is null and (width > 640 or object_key !~ '[.]gif$') and (small_tried_at is null or small_tried_at < now() - interval '7 days') order by image_id desc limit 40")) await smaller(s, x.image_id);
@@ -43,13 +43,13 @@ async function forget({ db }: Services): Promise<void> {
   await db.one(`delete from notifications where ${old('updated_at', KEEP.notification)}`);
 }
 
-/** Removes stored files that nothing mentions any more. The same file can belong to several mods, so each is looked up first. */
-export async function removeFiles(s: Services, most = 200): Promise<void> {
-  const l = await s.db.all<{ object_key: string; used: boolean }>(`select object_key, exists (select 1 from release_files f where f.object_key = r.object_key) or exists (select 1 from uploads u where u.object_key = r.object_key)
+/** Removes stored files that nothing mentions any more. The same file can belong to several mods, so each is looked up first. Their rows stay locked until the files are gone: whoever is
+ *  storing one of them again right now waits for that (taken, in publish.ts). */
+export async function removeFiles(s: Services, rounds = 20): Promise<void> { while (rounds-- && await someFiles(s) === MANY); }
+const MANY = 500, someFiles = (s: Services): Promise<number> => s.db.tx(async (t) => {
+  const l = await t.all<{ object_key: string; used: boolean }>(`select object_key, exists (select 1 from release_files f where f.object_key = r.object_key) or exists (select 1 from uploads u where u.object_key = r.object_key)
       or (r.object_key like 'images/avatars/%' and exists (select 1 from users u where u.avatar = substr(r.object_key, 8)))
-      or (r.object_key like 'images/%' and exists (select 1 from project_images i where i.object_key = substr(r.object_key, 8) or i.small = substr(r.object_key, 8))) as used from file_removals r order by since limit $1`, [most]);
-  for (const f of l) {
-    if (!f.used) await s.files.remove(f.object_key);
-    await s.db.one('delete from file_removals where object_key = $1', [f.object_key]);
-  }
-}
+      or (r.object_key like 'images/%' and exists (select 1 from project_images i where i.object_key = substr(r.object_key, 8) or i.small = substr(r.object_key, 8))) as used from file_removals r order by since limit $1 for update skip locked`, [MANY]), gone = l.filter((f) => !f.used).map((f) => f.object_key);
+  if (gone.length) await s.files.remove(...gone); if (l.length) await t.one('delete from file_removals where object_key = any ($1::text[])', [l.map((f) => f.object_key)]);
+  return l.length;
+});

@@ -6,7 +6,7 @@ interface Stored { size: number; body: ReadableStream<Uint8Array>; arrayBuffer()
 export interface Bucket {
   get(key: string, o?: { range: { offset: number; length: number } }): Promise<Stored | null>;
   put(key: string, body: ReadableStream | Uint8Array): Promise<unknown>;
-  delete(key: string): Promise<void>;
+  delete(keys: string[]): Promise<void>;
 }
 declare const FixedLengthStream: new (n: number) => TransformStream<Uint8Array, Uint8Array>;
 type Digest = WritableStream<Uint8Array> & { digest: Promise<ArrayBuffer> };
@@ -37,6 +37,6 @@ export function bucketFiles(bucket: Bucket): Files {
     },
     async open(key) { const got = await bucket.get(key); return got && { size: got.size, body: got.body }; },
     async copy(from, to) { const got = await bucket.get(from); if (!got) throw new Error(`no such file: ${from}`); await bucket.put(to, got.body); },
-    remove: (key) => bucket.delete(key),
+    remove: (...keys) => bucket.delete(keys),
   };
 }
