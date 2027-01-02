@@ -5,8 +5,10 @@ const ask = (url, body = {}) => send(url, { method: 'POST', headers: { 'content-
 
 async function signIn(next, how = {}) {
   const o = await ask('/sign-in/passkey/options'), got = await navigator.credentials.get({ publicKey: K.parseRequestOptionsFromJSON(o), ...how });
-  await ask('/sign-in/passkey', got.toJSON()); location.href = next || '/';
+  await ask('/sign-in/passkey', got.toJSON()); if (held) HTMLFormElement.prototype.submit.call(held); else location.href = next || '/';
 }
+// A form that was sent before it was confirmed waits on this page. The address becomes that of the page it was filled in on, so that "Back" and a reload go there.
+const held = document.querySelector('#held'); if (held) history.replaceState(null, '', held.dataset.from);
 
 // ---- a saved passkey, offered by the browser in the email field
 let offer, since = 0;

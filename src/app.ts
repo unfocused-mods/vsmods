@@ -4,7 +4,7 @@ import { mcp } from './api/mcp.ts';
 import { v1 } from './api/v1.ts';
 import { identity } from './auth/identity.ts';
 import { connecting, oauth } from './auth/oauth.ts';
-import { auth } from './auth/routes.ts';
+import { auth, confirmPage, heldForm } from './auth/routes.ts';
 import { changed, headers, notTooOften, type Refused, sameSite, testSite, whoIsAsking, type App, type Ctx } from './http.ts';
 import { access } from './pages/access.ts';
 import { account } from './pages/account.ts';
@@ -57,5 +57,7 @@ async function say(c: Ctx, words: string, status: Refused['status'] | 500): Prom
   // The page a form was sent from. With "again" it puts back what had been filled in (publish.js).
   const sent = c.req.header('referer'), from = c.req.method === 'POST' && sent?.startsWith(`${c.get('s').config.origin}/`) ? new URL(sent) : null, form = from && (from.pathname === c.req.path ? `${from.pathname}?again=1` : from.pathname + from.search), here = c.req.method === 'GET' ? c.req.path : form ?? '/';
   const back = status === 401 && !c.get('me') ? html`<a class="btn go" href="/sign-in?next=${encodeURIComponent(here)}">Sign in</a>` : status === 403 && words.startsWith('Confirm') ? html`<a class="btn go" href="/confirm?next=${encodeURIComponent(here)}">Confirm</a>` : form ? html`<a class="btn go" href="${form}">Back</a>` : html`<a href="/">Home</a>`;
+  // What was sent waits on the page that asks for the confirmation, and is sent again after it.
+  if (status === 403 && words.startsWith('Confirm') && form) { const held = await heldForm(c, form); if (held) return confirmPage(c, form, held, 403); }
   try { return await page(c, { title: words.replace(/\.$/, ''), index: false, status, main: html`${titled(words.replace(/\.$/, ''))}<div class="empty">${form?.endsWith('?again=1') && html`<p>Your answers are kept.</p>`}<p>${back}</p></div>` }); } catch (e) { console.error(e); return c.text(words, status); }
 }
