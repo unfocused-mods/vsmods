@@ -29,6 +29,14 @@ test('many copies of the site count together, and a flood asks the database noth
   await db.one("update cache set until = now() where key like 'limit:api:%'"); const fresh = createApp({ ...site.s, cache: far, over: memoryCache(50) }); assert.equal((await fresh.request('/api/v1/keys', {}, { ip: '198.51.100.20' })).status, 200, 'after the minute it begins again');
 });
 
+test('pages have a limit for each address, and a refusal is a page too', async () => {
+  const html = { accept: 'text/html', cookie: 'session=made-up; prefs=' }; assert.equal(await many(610, (i) => from('198.51.100.30', `/mods?q=word${i}`, { headers: html })), 10); const r = await from('198.51.100.30', '/', { headers: html }), t = await r.text(); assert.equal(r.status, 429); assert.match(t, /<h1[^>]*>Too many requests/); assert.ok(Number(r.headers.get('retry-after')) > 0); assert.doesNotMatch(r.headers.get('cache-control')!, /public/);
+  assert.equal((await from('198.51.100.30', '/sign-in/email', { method: 'POST', headers: { origin: ORIGIN } })).status, 429, 'forms are counted with them'); for (const p of ['/api/v1/keys', '/api/gameversions', '/images/0.png', '/download/999']) assert.notEqual((await from('198.51.100.30', p)).status, 429, `${p} is counted by itself`); assert.equal((await from('198.51.100.31', '/mods')).status, 200);
+  // Over the limit, nothing at all is asked of the database.
+  let asked = 0; const { one, all } = db, far = sharedCache(db), copy = createApp({ ...site.s, cache: far, over: memoryCache(50), db: { ...db, one: ((...a: Parameters<typeof one>) => { asked++; return one.apply(db, a); }) as typeof one, all: ((...a: Parameters<typeof all>) => { asked++; return all.apply(db, a); }) as typeof all } }), go = async (i: number) => copy.request(`/mods/nothere${i}`, { headers: { cookie: 'session=made-up' } }, { ip: '198.51.100.32' });
+  assert.equal(await many(620, go), 20); const before = asked; assert.ok(before > 600); assert.equal(await many(100, go), 100); assert.equal(asked, before);
+});
+
 test('the game asks as often as it needs to, and sends no flood to the Mod DB', async () => {
   const at = (ids: string[]) => `/api/v2/mods/install-information?gv=1.22.8&ids=${ids.join(',')}`, lot = (n: number) => Array.from({ length: 1000 }, (_, i) => `x${n}y${i}@1.0.0`), asked = () => site.asked.filter((u) => u.pathname === '/api/v2/mods/install-information').length;
   const first = asked(), l = await Promise.all(Array.from({ length: 20 }, (_, n) => from('198.51.100.3', at(lot(n))))); assert.ok(asked() - first <= 60, String(asked() - first)); assert.ok(l.every((r) => r.status === 200)); for (const r of l) await r.body?.cancel();
