@@ -112,7 +112,7 @@ Readers report mods, comments and users (`src/pages/reporting.ts`). Moderators a
 
 ## API and MCP
 
-`src/api/operations.ts` has each operation once: its address, its fields, the permissions it needs, and what it does. The REST API, the MCP tools, the page `/api` and the OpenAPI document are made from that list. What changes a mod goes through `src/publish/actions.ts`, and comments and follows through `src/talk.ts`, the same as the forms on the site.
+`src/api/operations.ts` has each operation once: its address, its fields, the permissions it needs, and what it does. The REST API, the MCP tools, the page `/api` and the OpenAPI document are made from that list. What each REST address answers is in `src/api/answers.ts`, and a test holds real answers against it. What changes a mod goes through `src/publish/actions.ts`, and comments and follows through `src/talk.ts`, the same as the forms on the site.
 
 - A token never has the powers of a moderator, and never counts as a confirmation with a passkey. Deleting a mod, its team and its ownership, and everything under Security exist only on the site.
 - Tokens are stored as hashes. Those of an app last an hour and are renewed with a second one that works once. If that is used again later, the app is disconnected.

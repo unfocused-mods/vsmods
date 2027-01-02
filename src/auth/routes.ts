@@ -2,7 +2,8 @@
 import { Hono } from 'hono';
 import { deleteCookie, setCookie } from 'hono/cookie';
 import { renderSVG } from 'uqr';
-import { confirmed, cookieName, limit, masked, Refused, signedIn, type App, type Ctx } from '../http.ts';
+import { clientIp, confirmed, cookieName, limit, masked, Refused, signedIn, type App, type Ctx } from '../http.ts';
+import { connection } from '../lib/address.ts';
 import { newSecret, sha256 } from '../lib/bytes.ts';
 import { bioCode, holdersOf, link, whoHas, type Person } from '../moddb.ts';
 import { BIO_NOTE, bioSteps } from '../pages/importing.ts';
@@ -41,7 +42,8 @@ auth.post('/sign-in/email', async (c) => {
   const s = c.get('s'), f = await c.req.formData(), email = field(f, 'email').toLowerCase(), next = nextPath(f.get('next'));
   if (!isEmail(email)) throw new Refused('That is not an email address.');
   await limit(c, 'email', 10, 3600, await masked(c));
-  const n = await s.db.one("select count(*)::int as n from email_links where email = $1 and created_at > now() - interval '1 hour'", [email]); if (n!.n >= 5) throw new Refused('Too many links sent. Try again in an hour.', 429);
+  // Somebody else who asks for links to this address does not use up those of the person who reads it.
+  await limit(c, 'email-one', 5, 3600, await masked(c, `${email}|${connection(clientIp(c))}`)); await limit(c, 'email-to', 20, 3600, await masked(c, email));
   const { secret, hash } = await newSecret(), url = `${s.config.origin}/sign-in/email/${secret}`;
   await s.db.one(`insert into email_links (token_hash, email, next_path, expires_at) values ($1, $2, $3, now() + make_interval(mins => ${KEEP.linkMinutes}))`, [hash, email, next]);
   await s.mail.send(email, 'Sign in to vsmods', `Sign in to vsmods:\n\n${url}\n\nThe link works once, for ${KEEP.linkMinutes} minutes. Requested from ${deviceName(c.req.header('user-agent') ?? '')}.\nIf that was not you, ignore this email.`);

@@ -5,6 +5,7 @@ import { bodyOf } from '../api/shape.ts';
 import { csp, limit, masked, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { fromBase64url, newSecret, sha256, toBase64url, utf8 } from '../lib/bytes.ts';
 import { plainLine, tell } from '../lib/tell.ts';
+import { seal, unseal } from './totp.ts';
 import { page } from '../pages/layout.ts';
 import { facts, html, section, titled } from '../pages/parts.ts';
 import { KEEP } from '../policy.ts';
@@ -89,12 +90,12 @@ oauth.post('/oauth/register', async (c) => {
   return c.json({ client_id: `app_${text}.${await signed(s, text)}`, client_id_issued_at: Math.floor(Date.now() / 1000), ...(x.name ? { client_name: x.name } : {}), redirect_uris: x.redirects, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], scope: ALL.join(' ') }, 201, { 'cache-control': 'no-store' });
 });
 
-interface Grant { grant_id: number; user_id: number; project_id: number | null; client_id: string; client_name: string; scopes: string[]; resource: string; redirect_uri: string | null; challenge: string | null; over: boolean; used: boolean; again: boolean }
+interface Grant { grant_id: number; user_id: number; project_id: number | null; client_id: string; client_name: string; scopes: string[]; resource: string; redirect_uri: string | null; challenge: string | null; over: boolean; used: boolean; again: boolean; answer: Uint8Array | null }
 /** People first, then the connection, then its secret: an account is closed, and an app disconnected, in this order too. */
 async function secretOf(t: Db, kind: 'code' | 'refresh', given: string): Promise<Grant | undefined> {
   const of = [await sha256(given), kind], g = await t.one('select g.grant_id, g.user_id from oauth_secrets x join oauth_grants g using (grant_id) where x.secret_hash = $1 and x.kind = $2', of);
   if (!g || !await t.one('select 1 from users where user_id = $1 and deleted_at is null for key share', [g.user_id]) || !await t.one('select 1 from oauth_grants where grant_id = $1 for update', [g.grant_id])) return undefined;
-  return t.one<Grant>(`select g.*, x.redirect_uri, x.challenge, x.expires_at < now() as over, x.used_at is not null as used, coalesce(x.used_at > now() - interval '${LAST.twice} seconds', false) as again
+  return t.one<Grant>(`select g.*, x.redirect_uri, x.challenge, x.expires_at < now() as over, x.answer, x.used_at is not null as used, coalesce(x.used_at > now() - interval '${LAST.twice} seconds', false) as again
     from oauth_secrets x join oauth_grants g using (grant_id) where x.secret_hash = $1 and x.kind = $2 for update of x`, of);
 }
 async function handOut(t: Db, g: Grant, scopes: Scope[]) {
@@ -105,7 +106,7 @@ async function handOut(t: Db, g: Grant, scopes: Scope[]) {
   return { access_token: access, token_type: 'Bearer', expires_in: LAST.access, refresh_token: secret, scope: scopes.join(' ') };
 }
 oauth.post('/oauth/token', async (c) => {
-  const s = c.get('s'), f = new URLSearchParams(await short(c.req.raw.body) ?? ''), k = (x: string) => f.get(x) ?? '', type = k('grant_type'); await limit(c, 'token', 600, 600, await masked(c));
+  const s = c.get('s'), f = new URLSearchParams(await short(c.req.raw.body) ?? ''), k = (x: string) => f.get(x) ?? '', type = k('grant_type'); await limit(c, 'token', 3000, 600, await masked(c));
   if (type !== 'authorization_code' && type !== 'refresh_token') throw new Wrong('unsupported_grant_type', 'grant_type has to be authorization_code or refresh_token');
   const kind = type === 'refresh_token' ? 'refresh' : 'code', given = k(kind === 'code' ? 'code' : 'refresh_token'), at = resourceOf(s, f.get('resource')); if (!given) throw new Wrong('invalid_request', `${kind === 'code' ? 'code' : 'refresh_token'} is missing`); if (!k('client_id')) throw new Wrong('invalid_client', 'client_id is missing', 401);
   if (at === null) throw new Wrong('invalid_target', 'resource is not an address of this site');
@@ -115,9 +116,11 @@ oauth.post('/oauth/token', async (c) => {
     if (g.used && !(kind === 'refresh' && g.again)) { await t.one('delete from oauth_grants where grant_id = $1', [g.grant_id]); return no('It was used before. The app has to be connected again'); }
     if (g.over) return no('It has expired'); if (f.get('resource') !== null && at !== g.resource) return new Wrong('invalid_target', 'resource is another one than the app was connected for');
     if (kind === 'code') { if (f.get('redirect_uri') !== null && k('redirect_uri') !== g.redirect_uri) return no('redirect_uri is another one'); if (!/^[\w.~-]{43,128}$/.test(k('code_verifier')) || !same(toBase64url(await sha256(k('code_verifier'))), g.challenge!)) return no('code_verifier does not fit'); }
+    // The same answer again, so that there is one line of tokens and never two: whoever uses an old one after that is noticed.
+    if (g.used && g.answer) return JSON.parse(new TextDecoder().decode(await unseal(s, g.answer, `again:${given}`))) as Awaited<ReturnType<typeof handOut>>;
     const had = readScopes(g.scopes), want = k('scope').split(' ').filter(Boolean); if (want.some((x) => !had.includes(x as Scope) && x !== 'offline_access')) return new Wrong('invalid_scope', 'scope has more than was allowed');
     await t.one("update oauth_secrets set used_at = coalesce(used_at, now()), expires_at = least(expires_at, now() + interval '7 days') where secret_hash = $1", [await sha256(given)]); const some = readScopes(want);
-    return handOut(t, g, some.length ? some : had);
+    const out = await handOut(t, g, some.length ? some : had); if (kind === 'refresh') await t.one('update oauth_secrets set answer = $2 where secret_hash = $1', [await sha256(given), await seal(s, utf8(JSON.stringify(out)), `again:${given}`)]); return out;
   });
   if (r instanceof Wrong) throw r; return c.json(r, 200, { 'cache-control': 'no-store' });
 });

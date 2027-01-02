@@ -21,7 +21,7 @@ export async function readZip(read: ReadAt, size: number): Promise<{ entries: En
   if (listAt + listSize !== tailAt + end) throw new BadZip('The zip has extra data in it. Pack it again.');
   if (count > MAX_ENTRIES || listSize > MAX_LIST) throw new BadZip(`The zip holds more than ${MAX_ENTRIES.toLocaleString('en-GB')} files.`);
 
-  const list = await read(listAt, listSize), l = view(list), utf8 = new TextDecoder('utf-8', { fatal: true }), entries: Entry[] = [], names = new Set<string>();
+  const list = await read(listAt, listSize), l = view(list), utf8 = new TextDecoder('utf-8', { fatal: true }), entries: Entry[] = [], names = new Set<string>(), raw = new Map<Entry, Uint8Array>();
   let p = 0, total = 0;
   for (let i = 0; i < count; i++) {
     if (p + 46 > list.length || l.getUint32(p, true) !== 0x02014b50) throw new BadZip('The zip is damaged.');
@@ -35,13 +35,20 @@ export async function readZip(read: ReadAt, size: number): Promise<{ entries: En
     if (e.method !== 0 && e.method !== 8) throw new BadZip(`${name} is packed in a way the game cannot read.`);
     if (names.has(plain)) throw new BadZip(`${name} is in the zip twice.`);
     if (e.size > 20 * 1024 ** 2 && e.size > e.packed * 500) throw new BadZip(`${name} unpacks to far more than its size.`);
-    names.add(plain); total += e.size; entries.push(e); p = next;
+    names.add(plain); total += e.size; entries.push(e); raw.set(e, list.subarray(p + 46, p + 46 + nameLength)); p = next;
   }
   if (p !== list.length) throw new BadZip('The zip is damaged.');
   if (total > MAX_TOTAL) throw new BadZip('The zip unpacks to more than 2 GB.');
   let from = 0;
   for (const e of [...entries].sort((a, b) => a.at - b.at)) { if (e.at < from) throw new BadZip('Files in the zip overlap.'); from = e.at + 30 + e.packed; }
   if (from > listAt) throw new BadZip('The zip is damaged.');
+  // A program that goes by the lines in front of the files has to find the same names as one that goes by the list. A megabyte at a time, six at once.
+  const pieces: { at: number; end: number; l: Entry[] }[] = [];
+  for (const e of [...entries].sort((a, b) => a.at - b.at)) { const end = e.at + 30 + raw.get(e)!.length, p = pieces.at(-1); if (p && end - p.at <= 1024 ** 2) { p.end = end; p.l.push(e); } else pieces.push({ at: e.at, end, l: [e] }); }
+  for (let i = 0; i < pieces.length; i += 6) await Promise.all(pieces.slice(i, i + 6).map(async (p) => {
+    const b = await read(p.at, p.end - p.at), v = view(b); if (b.length < p.end - p.at) throw new BadZip('The zip is damaged.');
+    for (const e of p.l) { const at = e.at - p.at, name = raw.get(e)!; if (v.getUint32(at, true) !== 0x04034b50 || v.getUint16(at + 8, true) !== e.method) throw new BadZip('The zip is damaged.'); if (v.getUint16(at + 26, true) !== name.length || name.some((x, k) => b[at + 30 + k] !== x)) throw new BadZip(`${e.name} has two names in the zip. Pack it again.`); }
+  }));
 
   return {
     entries,
@@ -50,7 +57,6 @@ export async function readZip(read: ReadAt, size: number): Promise<{ entries: En
       const head = await read(e.at, 30), h = view(head);
       if (head.length < 30 || h.getUint32(0, true) !== 0x04034b50) throw new BadZip('The zip is damaged.');
       const nameLength = h.getUint16(26, true), rest = await read(e.at + 30, nameLength + h.getUint16(28, true) + e.packed), packed = rest.subarray(rest.length - e.packed);
-      if (new TextDecoder().decode(rest.subarray(0, nameLength)) !== e.stored) throw new BadZip(`${e.name} has two names in the zip.`);
       let out: Uint8Array;
       try { out = e.method ? unpack(packed, e.size) : packed; } catch { throw new BadZip(`${e.name} is damaged.`); }
       if (out.length !== e.size || crc32(out) !== e.crc) throw new BadZip(`${e.name} is damaged.`);

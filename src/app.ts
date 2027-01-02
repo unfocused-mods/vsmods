@@ -5,7 +5,7 @@ import { v1 } from './api/v1.ts';
 import { identity } from './auth/identity.ts';
 import { connecting, oauth } from './auth/oauth.ts';
 import { auth } from './auth/routes.ts';
-import { changed, headers, Refused, sameSite, testSite, whoIsAsking, type App, type Ctx } from './http.ts';
+import { changed, headers, type Refused, sameSite, testSite, whoIsAsking, type App, type Ctx } from './http.ts';
 import { access } from './pages/access.ts';
 import { account } from './pages/account.ts';
 import { comments } from './pages/comments.ts';
@@ -25,6 +25,7 @@ import { polls } from './pages/polls.ts';
 import { reporting } from './pages/reporting.ts';
 import { setup } from './pages/setup.ts';
 import { team } from './pages/team.ts';
+import { refusalOf } from './lib/refused.ts';
 import type { Services } from './services.ts';
 
 /** Without services here, each request brings its own: on Cloudflare the database connection belongs to the request. */
@@ -44,7 +45,7 @@ export function createApp(s?: Services): Hono<App> {
   app.notFound((c) => say(c, 'Page not found.', 404));
   app.onError((e, c) => {
     if (e instanceof Moved) return c.redirect(e.to, 301);
-    if (e instanceof Refused) return say(c, e.message, e.status);
+    const no = refusalOf(e); if (no?.after) c.header('retry-after', String(no.after)); if (no) return say(c, no.message, no.status);
     console.error(e);
     return say(c, 'Something went wrong.', 500);
   });

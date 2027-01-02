@@ -1,4 +1,4 @@
-// What programs can do besides searching. Each is written down once: it is an address of the REST API, a tool of the MCP server, and a part of the page /api.
+// What programs can do besides searching. Each is written down once: it is an address of the REST API, a tool of the MCP server, and a part of the page /api. What it answers is in answers.ts. Its words name other operations by their tool: for REST each becomes its address (reference.ts).
 import { allowed, type Scope } from '../auth/access.ts';
 import { forRun } from '../auth/github.ts';
 import type { Me } from '../auth/session.ts';
@@ -13,7 +13,7 @@ import { createMod, editMod, editVersion, openedWith, publishVersion, removePict
 import { addPicture, receivePackage } from '../publish/publish.ts';
 import { marksOf } from '../resync.ts';
 import type { Db, Services } from '../services.ts';
-import { editComment, follow, LONGEST, readTalk, removeComment, ring, writeComment, type Said } from '../talk.ts';
+import { editComment, follow, LONGEST, readTalk, removeComment, ring, threadsOf, writeComment, type Said } from '../talk.ts';
 import { stillMay } from '../team.ts';
 import { absolute, at, findMod, findVersion, getMod, getVersion, summary, versionNow, visibilityOf } from './public.ts';
 import { ANSWERED, type Asking, type Field, type Fields } from './shape.ts';
@@ -88,7 +88,7 @@ const gone = { done: true };
 const said = (s: Services, p: Project, c: Said) => ({
   id: Number(c.id), text: c.hidden ? null : c.body, removed: c.hidden, author: c.hidden ? null : { username: c.handle, name: c.name, role: c.user === p.owner_id ? 'owner' : c.staff ? 'team' : null }, bug_report: c.kind === 'bug', about: c.hidden ? null : c.about || null, from_mod_db: c.original !== null, created_at: at(c.at), edited_at: at(c.edited), url: `${s.config.origin}/mods/${p.slug}/comments?at=${c.id}#c${c.id}`,
 });
-async function thread(a: Asking, p: Project, id: number) { const t = await readTalk(a.s.db, p.slug, { n: 1, one: id }), c = t.said.find((x) => Number(x.id) === id); if (!c) throw new Refused('Comment not found', 404); return said(a.s, p, c); }
+async function thread(a: Asking, p: Project, id: number) { const t = await readTalk(a.s.db, p.slug, { n: 1, one: id, kids: 0 }), c = t.said.find((x) => Number(x.id) === id); if (!c) throw new Refused('Comment not found', 404); return said(a.s, p, c); }
 
 // ---- files that are sent by somebody who cannot send a token with them
 interface Ticket { me: Me; mod: string | null; name: string }
@@ -113,15 +113,18 @@ async function fromGitHub(a: Asking & { me: Me }, url: string): Promise<object> 
   return received(a, decodeURIComponent(m[1]!), { body: r.body, size: Number(r.headers.get('content-length')) || undefined } as File);
 }
 
+/** Of each thread in a list of them. */
+const REPLIES = 50;
 const PAGED: Fields = { limit: whole('1 to 100. Default 20.', { maximum: 100 }), page: whole('Default 1.', { maximum: 10_000 }) };
 export const OPERATIONS: Operation[] = [
   // ---- open to everybody
   { name: 'get_version', title: 'Get a version', about: 'One version, with its AI disclosure.', method: 'GET', path: '/mods/{mod}/versions/{version}', fields: { mod: MOD, version: VERSION, mod_id: WHICH }, required: ['mod', 'version'], example: '/api/v1/mods/{mod}/versions/{version}', errors: '404 if there is no such version.', run: (a, x) => getVersion(a, x.mod, x.version, x.mod_id) },
   {
-    name: 'get_comments', title: 'Get comments', about: 'Comments on a mod, in threads.', method: 'GET', path: '/mods/{mod}/comments', fields: { mod: MOD, bug_reports: yes('Only bug reports.'), order: text('Default: newest.', { enum: ['newest', 'oldest'] }), ...PAGED }, required: ['mod'], example: '/api/v1/mods/{mod}/comments?limit=5', errors: '404 if there is no such mod.',
+    name: 'get_comments', title: 'Get comments', about: 'Comments on a mod, in threads.', method: 'GET', path: '/mods/{mod}/comments', fields: { mod: MOD, bug_reports: yes('Only bug reports.'), order: text('Default: newest.', { enum: ['newest', 'oldest'] }), thread: whole('Number of a comment that begins a thread. Only that thread: page, limit and total count its replies.'), ...PAGED }, required: ['mod'], example: '/api/v1/mods/{mod}/comments?limit=5', errors: '404 if there is no such mod or thread.',
     run: async (a, x) => {
-      const p = await findMod(a, x.mod), limit = x.limit ?? 20, page = x.page ?? 1, t = await readTalk(a.s.db, p.slug, { show: x.bug_reports ? 'bug' : '', oldest: x.order === 'oldest', n: limit, from: (page - 1) * limit }), roots = t.said.filter((c) => c.parent === null); if (x.order !== 'oldest') roots.reverse();
-      return { slug: p.slug, total: t.total, page, limit, open: p.comments_open, threads: roots.map((c) => ({ ...said(a.s, p, c), replies: t.said.filter((k) => k.parent === c.id && !k.hidden).map((k) => said(a.s, p, k)) })) };
+      const p = await findMod(a, x.mod), limit = x.limit ?? 20, page = x.page ?? 1, from = (page - 1) * limit, one = x.thread as number | undefined, t = await readTalk(a.s.db, p.slug, one ? { n: 1, one, kids: limit, after: from } : { show: x.bug_reports ? 'bug' : '', oldest: x.order === 'oldest', n: limit, from, kids: REPLIES }), l = threadsOf(t);
+      if (one !== undefined && Number(l[0]?.root.id) !== one) throw new Refused('Thread not found', 404);
+      return { slug: p.slug, total: one ? l[0]!.root.replies ?? 0 : t.total, page, limit, open: p.comments_open, threads: l.map((r) => ({ ...said(a.s, p, r.root), replies: r.kids.map((k) => said(a.s, p, k)), more_replies: r.more })) };
     },
   },
   {
@@ -147,7 +150,7 @@ export const OPERATIONS: Operation[] = [
       return { notifications: all.filter((n) => !open || open.has(n.slug)).map((n) => ({ id: Number(n.id), kind: n.kind, title: titleOf(n), unread: n.fresh, at: at(n.at), mod: { slug: n.slug, name: n.name }, versions: n.versions, comments: n.said.map((c) => ({ id: Number(c.id), author: c.name, text: c.body })), url: s.config.origin + urlOf(n) })) };
     },
   },
-  { name: 'mark_notifications_read', title: 'Mark notifications as read', about: 'Marks notifications as read.', method: 'POST', path: '/me/notifications/read', scopes: ['follows:write'], fields: { ids: list('Leave out for all of them.', { items: { type: 'integer' }, maxItems: 200 }) }, run: async ({ s, me }, x) => { const now = (Date.now() + 1000) * 1000; return { unread: await markRead(s.db, me.user_id, x.ids ? x.ids.map((id: number) => ({ id, until: now })) : null, now) }; } },
+  { name: 'mark_notifications_read', title: 'Mark notifications as read', about: 'Marks notifications as read.', method: 'POST', path: '/me/notifications/read', scopes: ['follows:write'], fields: { ids: list('Leave out for all of them.', { items: { type: 'integer' }, maxItems: 200 }) }, run: async ({ s, me }, x) => { const now = (Date.now() + 1000) * 1000; return { unread: await markRead(s.db, me.user_id, x.ids ? x.ids.map((id: number) => ({ id, until: now })) : null, now, me.access!.project) }; } },
   { name: 'follow_mod', title: 'Follow a mod', about: 'Follows a mod.', method: 'PUT', path: '/me/following/{mod}', scopes: ['follows:write'], fields: { mod: MOD, notify: yes('Be told about new versions. Default: true for a mod that was not followed.') }, required: ['mod'], run: async (a, x) => { const p = await findMod(a, x.mod); await follow(a.s, a.me, p.id, true); if (x.notify !== undefined) await ring(a.s, a.me, p.id, x.notify); return { slug: p.slug, following: true }; } },
   { name: 'unfollow_mod', title: 'Unfollow a mod', about: 'Stops following a mod.', method: 'DELETE', path: '/me/following/{mod}', scopes: ['follows:write'], fields: { mod: MOD }, required: ['mod'], run: async (a, x) => { const p = await findMod(a, x.mod); await follow(a.s, a.me, p.id, false); return { slug: p.slug, following: false }; } },
   // ---- comments

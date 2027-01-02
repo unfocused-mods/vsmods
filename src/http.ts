@@ -4,6 +4,7 @@ import { getCookie, setCookie } from 'hono/cookie';
 import { prefsFromCookie, type Prefs } from './prefs.ts';
 import type { Services } from './services.ts';
 import { findReader, isStrong, type Me } from './auth/session.ts';
+import { connection } from './lib/address.ts';
 import { hex, utf8 } from './lib/bytes.ts';
 import { Refused } from './lib/refused.ts';
 
@@ -86,17 +87,18 @@ export function confirmed(c: Ctx, minutes = 10): Me {
 }
 
 /** Stands in for an IP or email address in anything that is stored: a hash that needs this site's key, and is another one tomorrow. */
-export async function masked(c: Ctx, address = clientIp(c)): Promise<string> {
+export async function masked(c: Ctx, address = connection(clientIp(c))): Promise<string> {
   return hex(new Uint8Array(await crypto.subtle.sign('HMAC', c.get('s').config.addressKey, utf8(`${new Date().toISOString().slice(0, 10)}|${address}`)))).slice(0, 24);
 }
-/** How often one account may do these, on the site or through the API: both count together. */
 /** How often one person may: [times, seconds]. The API page lists them. */
 export const OFTEN = { upload: [40, 3600], publish: [30, 3600], image: [120, 3600], edit: [300, 3600], comment: [20, 600], follow: [200, 3600] } as const;
 export async function atMost(s: Services, me: { user_id: number }, what: keyof typeof OFTEN): Promise<void> {
-  const [max, seconds] = OFTEN[what]; if (await s.cache.add(`limit:${what}:${me.user_id}`, seconds) > max) throw new Refused('Too many requests. Try again later.', 429);
+  const [max, seconds] = OFTEN[what]; await count(s, `limit:${what}:${me.user_id}`, max, seconds);
 }
+async function count(s: Services, key: string, max: number, seconds: number): Promise<void> { if (await s.cache.add(key, seconds) > max) throw new Refused('Too many requests. Try again later.', 429, await s.cache.left(key) || seconds); }
 /** At most `max` in `seconds` for one person or address. */
 export async function limit(c: Ctx, what: string, max: number, seconds: number, whom?: string | number): Promise<void> {
-  const who = whom ?? c.get('me')?.user_id ?? await masked(c);
-  if (await c.get('s').cache.add(`limit:${what}:${who}`, seconds) > max) throw new Refused('Too many requests. Try again later.', 429);
+  await count(c.get('s'), `limit:${what}:${whom ?? c.get('me')?.user_id ?? await masked(c)}`, max, seconds);
 }
+/** How many requests a minute a program may send. */
+export const PROGRAM = { api: 300, mcp: 120, game: 300, file: 1200 } as const;

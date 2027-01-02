@@ -88,8 +88,8 @@ export async function shownHere(db: Db, user: number, project: number, shown: nu
 }
 const unreadOf = async (db: Db, user: number): Promise<number> => (await db.one(`select ${unreadCount('$1::bigint')} as n`, [user]))!.n;
 /** Read as they were when they were shown. One that has grown since stays unread. Without a list, all of them. */
-export async function markRead(db: Db, user: number, rows: { id: number; until: number }[] | null, until = 0): Promise<number> {
-  await db.one(rows ? `update notifications n set read_at = now() from unnest($2::bigint[], $3::bigint[]) x(id, until) where n.user_id = $1 and n.read_at is null and n.notification_id = x.id and n.updated_at <= ${time('x.until')}` : `update notifications set read_at = now() where user_id = $1 and read_at is null and updated_at <= ${time('$2::bigint')}`, rows ? [user, rows.map((r) => r.id), rows.map((r) => r.until)] : [user, until]);
+export async function markRead(db: Db, user: number, rows: { id: number; until: number }[] | null, until = 0, /** Only about this mod. */ project: number | null = null): Promise<number> {
+  await db.one(rows ? `update notifications n set read_at = now() from unnest($2::bigint[], $3::bigint[]) x(id, until) where n.user_id = $1 and n.read_at is null and n.notification_id = x.id and n.updated_at <= ${time('x.until')} and ($4::bigint is null or n.project_id = $4)` : `update notifications set read_at = now() where user_id = $1 and read_at is null and updated_at <= ${time('$2::bigint')} and ($3::bigint is null or project_id = $3)`, rows ? [user, rows.map((r) => r.id), rows.map((r) => r.until), project] : [user, until, project]);
   return unreadOf(db, user);
 }
 /** These comments were on the screen. A row with others in it keeps those. */

@@ -11,7 +11,7 @@ export interface PackageInfo {
 export const MOD_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const CORE = ['game', 'survival', 'creative'];
 /** What a computer runs by itself. A mod may hold it, with a label and its author's reason. The first kind is compiled code as well. */
-const BINARY = /\.(exe|com|scr|pif|cpl|msi|jar|appimage)$/i, SCRIPT = /\.(bat|cmd|ps1|psm1|vbs|vbe|wsf|wsh|hta|lnk|reg|sh|command)$/i, NATIVE = /\.(so|dylib)(\.\d+)*$/i;
+const BINARY = /\.(exe|com|scr|pif|cpl|msi|msp|msix|msixbundle|appx|appxbundle|jar|appimage|dmg|pkg|deb|rpm)$/i, SCRIPT = /\.(bat|cmd|ps1|psm1|vbs|vbe|js|jse|ws|wsf|wsc|wsh|sct|hta|py|pyw|pyz|lnk|url|scf|msc|chm|reg|gadget|application|appref-ms|settingcontent-ms|library-ms|desktop|sh|command)$/i, NATIVE = /\.(so|dylib)(\.\d+)*$/i;
 
 export async function scanPackage(read: ReadAt, size: number): Promise<PackageInfo> {
   const zip = await readZip(read, size), files = zip.entries.filter((e) => !e.folder), info = files.find((e) => e.name.toLowerCase() === 'modinfo.json');

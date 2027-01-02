@@ -8,6 +8,7 @@ import { disclosureOf, findProject, pickRelease, releasesOf, type Project, type 
 import { every, MANY, ONE, readQuery, TICK_KEYS, type Query } from '../catalogue/query.ts';
 import { Refused } from '../http.ts';
 import { hex, toBase64url } from '../lib/bytes.ts';
+import { fitting } from '../lib/fit.ts';
 import { DEFAULTS } from '../prefs.ts';
 import type { Services } from '../services.ts';
 import type { Asking } from './shape.ts';
@@ -86,7 +87,7 @@ export async function getMod(a: Asking, id: string, game = '') {
 }
 export async function getVersions(a: Asking, id: string) {
   const { s } = a, p = await findMod(a, id), all = await releasesOf(s.db, p.id, !!p.role), n = await needs(s, all.map((r) => r.release_id));
-  return { slug: p.slug, versions: all.map((r) => versionOut(s, r, n, !!p.role)) };
+  const told = fitting(all, (r) => r.changelog_md, 1_000_000); return { slug: p.slug, versions: all.map((r) => ({ ...versionOut(s, r, n, !!p.role), ...(told.has(r) ? {} : { changelog: null }) })) };
 }
 /** One version, as it is written in the list of them. */
 export async function findVersion(a: Asking, id: string, version: string, modId = ''): Promise<{ p: Project; r: Release }> {

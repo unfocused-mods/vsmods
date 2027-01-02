@@ -28,4 +28,4 @@ export const ELSEWHERE = {
 } as const;
 
 /** The day each policy took effect. */
-export const IN_FORCE = { privacy: '2027-01-01', terms: '2026-12-31', content: '2026-12-31', copyright: '2026-12-31', cookies: '2026-12-31', ai: '2026-12-31' } as const;
+export const IN_FORCE = { privacy: '2027-01-02', terms: '2026-12-31', content: '2026-12-31', copyright: '2026-12-31', cookies: '2026-12-31', monetisation: '2027-01-02', ai: '2026-12-31' } as const;

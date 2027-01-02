@@ -2,23 +2,16 @@
 import type { Cache } from '../services.ts';
 
 export function memoryCache(max = 20_000): Cache {
-  const kept = new Map<string, { value: unknown; until: number }>();
+  // What the official site said is kept apart: anybody can ask for a lot of it, and that must not push out a count.
+  const kept = new Map<string, { value: unknown; until: number }>(), said: typeof kept = new Map(), of = (key: string) => (key.startsWith('official:') ? said : kept);
+  const read = (key: string) => { const hit = of(key).get(key); if (hit && hit.until <= Date.now()) { of(key).delete(key); return undefined; } return hit; };
+  const write = (key: string, value: unknown, seconds: number) => { const m = of(key); m.delete(key); m.set(key, { value, until: Date.now() + seconds * 1000 }); if (m.size > max) m.delete(m.keys().next().value!); };
   return {
-    async get<T>(key: string) {
-      const hit = kept.get(key);
-      if (!hit) return undefined;
-      if (hit.until < Date.now()) { kept.delete(key); return undefined; }
-      return hit.value as T;
-    },
-    async add(key, seconds) {
-      const hit = kept.get(key), now = Date.now(), n = hit && hit.until > now ? (hit.value as number) + 1 : 1;
-      if (hit && n > 1) hit.value = n; else { kept.set(key, { value: n, until: now + seconds * 1000 }); if (kept.size > max) kept.delete(kept.keys().next().value!); }
-      return n;
-    },
-    async put(key, value, seconds) {
-      kept.delete(key);
-      kept.set(key, { value, until: Date.now() + seconds * 1000 });
-      if (kept.size > max) kept.delete(kept.keys().next().value!);
-    },
+    async get<T>(key: string) { return read(key)?.value as T | undefined; },
+    async put(key, value, seconds) { write(key, value, seconds); },
+    async all<T>(keys: string[]) { return new Map(keys.flatMap((k) => { const hit = read(k); return hit ? [[k, hit.value as T] as const] : []; })); },
+    async putAll(rows, seconds) { for (const [k, v] of rows) write(k, v, seconds); },
+    async add(key, seconds) { const hit = read(key); if (hit) return hit.value = (hit.value as number) + 1; write(key, 1, seconds); return 1; },
+    async left(key) { return Math.max(Math.ceil(((read(key)?.until ?? 0) - Date.now()) / 1000), 0); },
   };
 }

@@ -5,7 +5,8 @@ import type { Me } from '../src/auth/session.ts';
 import { codeAt, stepNow } from '../src/auth/totp.ts';
 import { newKeys, readConfig } from '../src/config.ts';
 import { hourly, removeFiles } from '../src/housekeeping.ts';
-import { connection, POLLS } from '../src/polls.ts';
+import { connection } from '../src/lib/address.ts';
+import { POLLS } from '../src/polls.ts';
 import { ownershipOf } from '../src/publish/publish.ts';
 import { memoryCache } from '../src/run/memory.ts';
 import { sharedCache } from '../src/run/shared-cache.ts';
@@ -39,9 +40,12 @@ test('a live site names who runs it, or does not start', async () => {
   const plain = await text(site.browser().go('/policies/privacy')); assert.match(plain, /Not set/); assert.match(plain, /Draft for the test site/); assert.doesNotMatch(plain, /Privacy Act 2020|2026/);
   const told = await text(await named.request('/policies/privacy', {}, { ip: '203.0.113.7' })); assert.doesNotMatch(told, /Not set|Draft/); assert.match(told, /A\. Person/); assert.match(told, /mailto:post@example\.org/); assert.match(told, /Privacy Act 2020/);
 });
+test('what pays for the site is written down', async () => {
+  const t = await text(site.browser().go('/policies/monetisation')); for (const x of [/will never publish ads/, /will never be sold/, /paid memberships on Patreon/, /It will be shut down/]) assert.match(t, x); assert.match(await text(site.browser().go('/')), /href="\/policies\/monetisation"/);
+});
 test('every link in the footer and the policies leads somewhere', async () => {
   const { b } = await join('reader'), guest = site.browser(), seen = new Set<string>();
-  for (const [who, l] of [[guest, ['/policies', '/policies/privacy', '/policies/terms', '/policies/content', '/policies/copyright', '/policies/cookies', '/policies/ai']], [b, ['/account/data']]] as const) for (const p of l) for (const [, u] of (await text(who.go(p))).matchAll(/href="(\/[^"]*)"/g)) seen.add(u!);
+  for (const [who, l] of [[guest, ['/policies', '/policies/privacy', '/policies/terms', '/policies/content', '/policies/copyright', '/policies/cookies', '/policies/monetisation', '/policies/ai']], [b, ['/account/data']]] as const) for (const p of l) for (const [, u] of (await text(who.go(p))).matchAll(/href="(\/[^"]*)"/g)) seen.add(u!);
   for (const u of seen) {
     if (/\.(css|js|woff2|txt|svg|png|webmanifest|ico)(\?|$)/.test(u)) continue;  // files in public/, which the machine serves
     const r = await b.go(u); assert.ok([200, 302, 303].includes(r.status), `${u} ${r.status}`); const id = u.split('#')[1]; if (id && r.status === 200) assert.match(await r.text(), new RegExp(`id="${id}"`), u);

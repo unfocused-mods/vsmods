@@ -9,29 +9,22 @@ export interface InstallInfo {
   retractionReason?: string;
 }
 
-const FRESH = 10 * 60_000;      // asked again after ten minutes
+const FRESH = 10 * 60;          // asked again after ten minutes
 const KEEP = 24 * 3600;         // but kept a day, for when the official site is down
 const AT_ONCE = 100;
 
-/** One answer for each spec it could get. A spec with no answer means the official site was not reached. */
-export async function askOfficial(s: Services, specs: string[], gv: string, ignoreRetractions: boolean): Promise<Map<string, InstallInfo>> {
-  const known = new Map<string, InstallInfo>(), stale = new Map<string, InstallInfo>();
-  const key = (spec: string) => `official:${gv}:${ignoreRetractions ? 1 : 0}:${spec}`;
-  await Promise.all(specs.map(async (spec) => {
-    const hit = await s.cache.get<{ at: number; info: InstallInfo }>(key(spec));
-    if (hit) (Date.now() - hit.at < FRESH ? known : stale).set(spec, hit.info);
-  }));
-  const ask = specs.filter((spec) => !known.has(spec)), parts: string[][] = [];
+/** One answer for each spec it could get. A spec with no answer means the official site was not reached. `may`: whether whoever asks may have another question sent there. */
+export async function askOfficial(s: Services, specs: string[], gv: string, ignoreRetractions: boolean, may: () => Promise<boolean>): Promise<Map<string, InstallInfo>> {
+  const key = (spec: string) => `official:${gv}:${ignoreRetractions ? 1 : 0}:${spec}`, had = await s.cache.all<{ at: number; info: InstallInfo }>(specs.map(key)), known = new Map<string, InstallInfo>(), ask: string[] = [], parts: string[][] = [];
+  for (const spec of specs) { const hit = had.get(key(spec)); if (hit && Date.now() - hit.at < FRESH * 1000) known.set(spec, hit.info); else ask.push(spec); }
   while (ask.length) parts.push(ask.splice(0, AT_ONCE));
   await Promise.all(parts.map(async (part) => {
-    const data = await fetchPart(s, part, gv, ignoreRetractions);
+    const data = await may() ? await fetchPart(s, part, gv, ignoreRetractions) : null, there: [string, unknown][] = [], missing: [string, unknown][] = [];
     for (const spec of part) {
-      const old = stale.get(spec);
-      if (!data) { if (old) known.set(spec, old); continue; }
-      const info = clean(data[spec.split('@')[0]!], s.config.official);
-      known.set(spec, info);
-      await s.cache.put(key(spec), { at: Date.now(), info }, KEEP);
+      const old = had.get(key(spec)); if (!data) { if (old) known.set(spec, old.info); continue; }
+      const info = clean(data[spec.split('@')[0]!], s.config.official); known.set(spec, info); (info.fileUrl ? there : missing).push([key(spec), { at: Date.now(), info }]);
     }
+    await s.cache.putAll(there, KEEP); await s.cache.putAll(missing, FRESH);
   }));
   return known;
 }

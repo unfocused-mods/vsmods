@@ -9,6 +9,7 @@ import { follow, ring } from '../talk.ts';
 import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { hex, toBase64url } from '../lib/bytes.ts';
 import type { Built } from '../auth/access.ts';
+import { fitting } from '../lib/fit.ts';
 import { descriptionHtml, safeMarkdown } from '../lib/markdown.ts';
 import { isFinished, parseVersion } from '../lib/version.ts';
 import { commentsPart, newsOf, talkOf } from './comments.ts';
@@ -120,7 +121,8 @@ function description(p: Project, v: View): Part {
 export const written = (text: string): Html => html`<div class="copy"><div>${raw(safeMarkdown(text))}</div></div>`;
 function changelog(up: Release[]): Part {
   const l = up.filter((r) => r.changelog_md.trim()); if (!l.length) return html`<p class="quiet">No changelog.</p>`;
-  return l.map((r) => html`<section class="log"><p><b>${r.version}</b>${ago(r.public_at)}<br>For ${madeFor(r)}</p>${written(r.changelog_md)}</section>`);
+  const told = fitting(l, (r) => r.changelog_md, 300_000);
+  return l.map((r) => html`<section class="log"><p><b>${r.version}</b>${ago(r.public_at)}<br>For ${madeFor(r)}</p>${told.has(r) ? written(r.changelog_md) : html`<p class="quiet">Too long to show here.</p>`}</section>`);
 }
 const fromGitHub = (b: Built): Html => { const at = `https://github.com/${b.repository}`; return html`Published from GitHub: <a href="${at}" rel="noopener nofollow">${b.repository}</a>, <a href="${at}/commit/${b.commit}" rel="noopener nofollow">commit ${b.commit.slice(0, 7)}</a>${b.run && html`, <a href="${b.run}" rel="noopener nofollow">log</a>`}`; };
 function versionList(p: Project, all: Release[], now: Release | undefined): Part {
