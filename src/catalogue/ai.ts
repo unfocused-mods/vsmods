@@ -70,13 +70,15 @@ export const AI_TICKS = Object.fromEntries(AI_PARTS.map((k) => {
   return [k, { title: k === 'code' ? 'Code' : rules[0]!.title, options: [['none', 'No AI'], ...(k === 'code' ? CODE.slice(1).map(([v, t], i) => [v, t, rules[i]!.bit]) : rules.map((r) => [r.method, METHODS.find(([m]) => m === r.method)![1], r.bit]))] }];
 })) as unknown as Record<AiPart, { title: string; options: readonly Option[] }>;
 
-type AiGroup = 'code' | 'images' | 'models' | 'text' | 'audio';
-const AI_GROUPS: readonly AiGroup[] = ['code', 'images', 'models', 'text', 'audio'];
-const small = (k: AiGroup) => (k === 'models' ? '3D models' : k);
-/** What was made with AI and how, in short lines: "Code: Majority AI", "AI-generated: images, text", "LLM with tools: 3D models". */
+/** Parts that have one word between them, for when all of them were ticked. UI, textures and mod page images have none: each is named. */
+const ALL_OF: readonly (readonly [Group, string])[] = [['text', 'text'], ['audio', 'audio']];
+/** As in a sentence: "textures", "UI", "3D models". */
+const small = (title: string) => (/^[A-Z][a-z]/.test(title) ? title[0]!.toLowerCase() + title.slice(1) : title);
+/** What was made with AI and how, in short lines: "Code: Majority AI", "AI-generated: UI, text", "LLM with tools: 3D models". */
 export function usesOf(labels: bigint): string[] {
-  const code = CODE_RULES.find((r) => labels & r.bit), by = (m: Method) => AI_GROUPS.filter((k) => PLACE_RULES.some((r) => r.group === k && r.method === m && labels & r.bit)).map(small);
-  return [...(code ? [`Code: ${code.title}`] : []), ...METHODS.slice(1).flatMap(([m, t]) => { const l = by(m as Method); return l.length ? [`${t}: ${l.join(', ')}`] : []; })];
+  const code = CODE_RULES.find((r) => labels & r.bit);
+  const by = (m: string) => { const on = PLACE_RULES.filter((r) => r.method === m && labels & r.bit); return [...new Set(on.map((r) => { const all = ALL_OF.find(([g]) => g === r.group); return all && PLACE_RULES.every((x) => x.group !== r.group || x.method !== m || labels & x.bit) ? all[1] : small(r.title); }))]; };
+  return [...(code ? [`Code: ${code.title}`] : []), ...METHODS.slice(1).flatMap(([m, t]) => { const l = by(m); return l.length ? [`${t}: ${l.join(', ')}`] : []; })];
 }
 /** Always shown, whatever the reader's preferences. */
 export const contentOf = (labels: bigint): string[] => SEXUAL_RULES.filter((r) => labels & r.bit).map((r) => (r.place === 'sexual' ? 'Sexual content' : r.title));

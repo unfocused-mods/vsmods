@@ -63,6 +63,13 @@ test('the labels here are the labels in the database', async () => {
     assert.equal(await find('', { hide: rule.bit }), 'lanterns storm'); assert.equal(await find(`${part}=${every(part).join()}`, { hide: rule.bit }), 'lanterns stew storm', 'ticking what the preferences hide shows it'); assert.equal(await find('ai=any', { hide: rule.bit }), 'lanterns stew storm');
   }
 });
+test('a tag names what was ticked, and nothing else', () => {
+  const says = (...l: string[]) => usesOf(l.reduce((m, k) => m | [...CODE_RULES, ...PLACE_RULES].find((r) => r.key === k)!.bit, 0n)), made = (...l: string[]) => says(...l.map((x) => `${x}-generated`))[0];
+  assert.equal(made('ui'), 'AI-generated: UI'); assert.equal(made('textures'), 'AI-generated: textures'); assert.equal(made('page_images', 'models', 'translations'), 'AI-generated: mod page images, 3D models, translations'); assert.equal(made('textures', 'ui', 'page_images'), 'AI-generated: textures, UI, mod page images');
+  // One word for all of them, and only then.
+  assert.equal(made('ui', 'in_game_text', 'page_text', 'translations'), 'AI-generated: UI, text'); assert.equal(made('in_game_text', 'page_text', 'music'), 'AI-generated: in-game text, mod page text, music'); assert.equal(made('music', 'sound_effects'), 'AI-generated: audio');
+  assert.deepEqual(says('code_full', 'ui-llm_tools', 'music-generated', 'sound_effects-llm_tools'), ['Code: Entirely AI', 'AI-generated: music', 'LLM with tools: UI, sound effects']); assert.deepEqual(says(), []);
+});
 test('every page answers, for a guest and in a grid', async () => {
   const b = site.browser(); for (const view of ['list', 'grid']) { await b.go('/preferences/set', { form: { view, next: '/' } }); for (const p of ['/', '/mods', '/mods?sort=trending', '/mods?sort=new', '/mods?sort=updated', '/mods?sort=rate&min=400&max=12000&updated=200', '/categories/food', '/categories/food-cooking', '/search', '/search?tag=Food&by=x', '/compare', '/compare?m=stew&m=storm', '/mods?q=lantern&items', '/mods?page=2', '/mods?q=lanturns', '/mods/stew', '/mods/stew/changelog', '/mods/stew/versions', '/mods/stew/comments', '/mods/stew/ai', '/account/preferences', '/sign-in', '/users/author1', '/policies', '/policies/privacy', '/policies/terms', '/policies/content', '/policies/copyright', '/policies/cookies', '/policies/ai']) { const r = await b.go(p); assert.equal(r.status, 200, p); const t = await r.text(); assert.doesNotMatch(t, /\[object |undefined|NaN|>null<|aria-(pressed|current|expanded)=""/, p); } }
   for (const p of ['/nope', '/mods/nope', '/mods/stew/nope', '/categories/nope', '/users/nope']) { const r = await b.go(p, { headers: { accept: 'text/html' } }); assert.equal(r.status, 404); assert.match(await r.text(), /<h1/); }
