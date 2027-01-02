@@ -6,7 +6,7 @@ import { beside } from '../catalogue/list.ts';
 import { disclosureOf, findProject, pickRelease, releasesOf, type Disclosure, type Project, type Release } from '../catalogue/project.ts';
 import { SIDES, title } from '../catalogue/query.ts';
 import { follow, ring } from '../talk.ts';
-import { limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
+import { FILMS, limit, Refused, signedIn, type App, type Ctx } from '../http.ts';
 import { hex, toBase64url } from '../lib/bytes.ts';
 import type { Built } from '../auth/access.ts';
 import { fitting } from '../lib/fit.ts';
@@ -75,7 +75,7 @@ function aboutMod(v: View, p: Project, picture: Record<string, any> | undefined)
 
 /** The picture of a video comes from YouTube by way of this site, so that YouTube hears of nobody before they press play. */
 mod.get('/film/:id{[A-Za-z0-9_-]{6,20}\\.jpg}', async (c) => {
-  const id = c.req.param('id').slice(0, -4); await limit(c, 'film', 300, 600);
+  const id = c.req.param('id').slice(0, -4); await limit(c, 'film', FILMS, 60);
   for (const size of ['hq720', 'hqdefault']) {
     const r = await c.get('s').fetch(`https://i.ytimg.com/vi/${id}/${size}.jpg`, { signal: AbortSignal.timeout(8000) }).catch(() => null);
     if (r?.ok && r.body && r.headers.get('content-type') === 'image/jpeg') return c.body(r.body, 200, { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=604800' });

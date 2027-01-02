@@ -1,8 +1,11 @@
 // How much one person, one address and one token can do, and that none of it is at the cost of somebody else.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { after, beforeEach, test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
+import { FILMS, PROGRAM } from '../src/http.ts';
 import { scanPackage } from '../src/publish/scan.ts';
+import { cloudflareRate, WHOLE } from '../src/run/cloudflare-rate.ts';
 import { memoryCache } from '../src/run/memory.ts';
 import { sharedCache } from '../src/run/shared-cache.ts';
 import { ALL, pngOf, start } from './programs.ts';
@@ -20,6 +23,18 @@ test('requests are counted for a connection, and for an account where there is a
   await many(310, () => from('198.51.100.1', '/api/v1/keys')); assert.equal(await many(310, () => as(a)), 10); assert.deepEqual([(await from('198.51.100.1', '/api/v1/keys')).status, (await as(a)).status, (await as(b)).status], [429, 429, 200], 'neither takes from the other');
   await many(3000, () => as('wrong')); assert.equal((await as(b)).status, 429, 'an address has an end as well');
   const ask = (t: string) => from('198.51.100.2', '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${t}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) }); assert.equal(await many(125, () => ask(a)), 5); assert.equal((await ask(b)).status, 200); assert.ok(Number((await ask(a)).headers.get('retry-after')) > 0);
+});
+
+test('on Cloudflare what is counted by the minute is counted there, for all copies of the Worker together', async () => {
+  const text = (await readFile('wrangler.jsonc', 'utf8')).replace(/^\s*\/\/.*$|\s\/\/ .*$/gm, ''), { env: { test: other }, ...live } = JSON.parse(text), [a, b] = [live.ratelimits[0], other.ratelimits[0]]; for (const r of [a, b]) assert.deepEqual([r.name, r.simple], ['REQUESTS', { limit: WHOLE, period: 60 }]); assert.notEqual(a.namespace_id, b.namespace_id);
+  for (const n of [...Object.values(PROGRAM), PROGRAM.api * 10, PROGRAM.mcp * 10, FILMS]) assert.ok(Number.isInteger(WHOLE / n), `${n} divides ${WHOLE}`);
+  const held = new Map<string, number>(), rate = cloudflareRate({ limit: async ({ key, delta }) => { const n = held.get(key) ?? 0; if (n >= WHOLE) return { success: false }; held.set(key, n + delta); return { success: true }; } }); site.s.rate = rate;
+  try {
+    assert.equal(await many(310, () => from('198.51.100.20', '/api/v1/keys')), 10); const r = await from('198.51.100.20', '/api/v1/keys'); assert.deepEqual([r.status, r.headers.get('retry-after')], [429, '60']); assert.equal(await many(125, () => from('198.51.100.20', '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) })), 5);
+    assert.equal(await many(1210, () => from('198.51.100.20', '/download/999')), 10); assert.equal((await from('198.51.100.21', '/api/v1/keys')).status, 200); assert.ok([...held.keys()].every((k) => !k.includes('198.51')), 'no address is sent');
+    const ask = () => from('198.51.100.20', '/sign-in/email', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' }, body: 'email=counted%40example.org' }); assert.equal(await many(7, ask), 2, 'what counts for longer is counted exactly, in the database');
+    const said = console.error; console.error = () => {}; try { site.s.rate = cloudflareRate({ limit: async () => { throw new Error('away'); } }); assert.equal((await from('198.51.100.20', '/api/v1/keys')).status, 200, 'without the counter the site goes on'); } finally { console.error = said; }
+  } finally { delete site.s.rate; }
 });
 
 test('the game asks as often as it needs to, and sends no flood to the Mod DB', async () => {

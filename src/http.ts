@@ -95,10 +95,15 @@ export const OFTEN = { upload: [40, 3600], publish: [30, 3600], image: [120, 360
 export async function atMost(s: Services, me: { user_id: number }, what: keyof typeof OFTEN): Promise<void> {
   const [max, seconds] = OFTEN[what]; await count(s, `limit:${what}:${me.user_id}`, max, seconds);
 }
-async function count(s: Services, key: string, max: number, seconds: number): Promise<void> { if (await s.cache.add(key, seconds) > max) throw new Refused('Too many requests. Try again later.', 429, await s.cache.left(key) || seconds); }
+/** What is counted by the minute comes with every request, and is counted beside the database where that is possible. */
+async function count(s: Services, key: string, max: number, seconds: number): Promise<void> {
+  const quick = seconds === 60 && s.rate; if (quick ? !await quick(key, max) : await s.cache.add(key, seconds) > max) throw new Refused('Too many requests. Try again later.', 429, quick ? seconds : await s.cache.left(key) || seconds);
+}
 /** At most `max` in `seconds` for one person or address. */
 export async function limit(c: Ctx, what: string, max: number, seconds: number, whom?: string | number): Promise<void> {
   await count(c.get('s'), `limit:${what}:${whom ?? c.get('me')?.user_id ?? await masked(c)}`, max, seconds);
 }
 /** How many requests a minute a program may send. */
 export const PROGRAM = { api: 300, mcp: 120, game: 300, file: 1200 } as const;
+/** And how many pictures of videos a reader gets. */
+export const FILMS = 120;
