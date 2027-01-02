@@ -176,7 +176,7 @@ export async function startMany(s: Services, me: Me, mods: TheirMod[]): Promise<
         await dropDraft(t, was.project_id);
       } else await stillThere(t, me);
       const name = shortName(m), slug = await freeSlug(t, name, m.ids[0] || 'mod'), project = await newProject(t, me, { name, summary: shortSummary(m), category: null, source: null, sourceUrl: null, licence: null, tags: [], body: '', format: 'html', links: { issues_url: null, wiki_url: null, website_url: null, donate_url: null, video_url: null } }, null, slug, { id: m.id, page: m.asset });
-      await t.one('update projects set files_there = true, moddb_author = $2, downloads = $3, follows = $4, trend = $5 where project_id = $1', [project, m.author, m.downloads, m.follows, m.trending]);
+      await t.one('update projects set moddb_author = $2, downloads = $3, follows = $4, trend = $5 where project_id = $1', [project, m.author, m.downloads, m.follows, m.trending]);
       ids.push(...await later(t, project, me.user_id, [{ kind: 'mod', position: 0, url: `${s.config.official}/show/mod/${m.asset}`, file: name, detail: m }])); slugs.push(slug);
       await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, 'session', 'project.import', 'project', $2, $3::text::jsonb)", [me.user_id, project, JSON.stringify({ moddb: m.id })]);
     });
