@@ -120,10 +120,10 @@ export async function syncMod(s: Services, job: number, project: number, user: n
   if (d.talk) await copyTalk(s, project, { id: d.mod.id, page: d.mod.asset, ...(d.comments === undefined ? {} : { count: d.comments }) }); return report;
 }
 
-/** Not shown any more, because the Mod DB does not have it or says that it is somebody else's. Nothing of it is removed. */
+/** Not shown any more, because the Mod DB does not have it or says that it is somebody else's. Nothing of it is removed. One that was private or locked already is left as it is, so that it is not made public when it comes back. */
 export async function hide(s: Services, project: number, why: 'gone' | 'owner', by: number | null = null): Promise<boolean> {
   return s.db.tx(async (t) => {
-    const p = await t.one("select status::text from projects where project_id = $1 and away is distinct from $2 and status <> 'draft' for update", [project, why]); if (!p) return false;
+    const p = await t.one("select status::text from projects where project_id = $1 and (status = 'published' or away <> $2) for update", [project, why]); if (!p) return false;
     await t.one("update projects set away = $2, status = case when status = 'published' then 'private' else status end where project_id = $1", [project, why]);
     await t.one("insert into audit_log (actor_id, via, action, subject, subject_id, detail) values ($1, $2, 'project.away', 'project', $3, $4::text::jsonb)", [by, by ? 'session' : 'system', project, JSON.stringify({ why })]); return true;
   });
