@@ -8,7 +8,7 @@ import { unfinishedOf } from '../moddb.ts';
 import { currentOf, editMod, editVersion, openedWith, restoreVersion, retractVersion } from '../publish/actions.ts';
 import { marksOf, startSync, told } from '../resync.ts';
 import type { Db } from '../services.ts';
-import { categoryBox, changelogBox, declaration, FILES_NOTE, filesPick, finish, gamesBox, isConfirmed, mine, nameBox, needsKey, optionalBoxes, programsBox, readFiles, sourceBox, visibilityBox } from './forms.ts';
+import { categoryBox, changelogBox, changes, declaration, FILES_NOTE, filesPick, gamesBox, isConfirmed, mine, nameBox, needsKey, optionalBoxes, programsBox, readFiles, sourceBox, visibilityBox } from './forms.ts';
 import { accountNav, page, viewOf } from './layout.ts';
 import { ago, attr, chip, day, html, imageUrl, many, section, things, titled, type Html } from './parts.ts';
 
@@ -34,7 +34,7 @@ ${section('Images', html`${pictures.length > 0 && html`<ul class="pictures">${pi
 ${now && html`${await answersOf(db, now)}${programsBox(now.programs, now.program_reason)}${out.length > 1 && section('Apply to', html`<div class="chips" role="radiogroup" aria-label="Apply to">${chip('apply', 'current', `Version ${now.version}`, true, 'radio')}${chip('apply', 'all', `All ${out.length} versions`, false, 'radio')}</div>`, `AI usage, sexual content and executable files. The mod has the labels of ${now.version}. Each version can be edited under Versions.`)}`}
 ${p.status === 'locked' ? section('Visibility', html`<p><span class="hl">Locked by a moderator${p.lock_reason && `: ${p.lock_reason}`}</span></p>`, 'Only its team can open it.') : visibilityBox(p.status, true)}${await optionalBoxes(db, p)}
 ${section('Obsolete', html`<label class="tick"><input type="checkbox" name="obsolete" value="1" ${attr('checked', p.obsolete)}><span>Obsolete</span></label><label class="line"><span>Reason</span><input name="obsolete_note" maxlength="120" value="${p.obsolete_note}"></label>`)}
-${section('Comments', html`<label class="tick"><input type="checkbox" name="comments_open" value="1" ${attr('checked', p.comments_open)}><span>Allow comments</span></label>`)}${finish('Save')}</form>
+${section('Comments', html`<label class="tick"><input type="checkbox" name="comments_open" value="1" ${attr('checked', p.comments_open)}><span>Allow comments</span></label>`)}${changes()}</form>
 ${section('Versions', html`${things(out.slice(0, 8).map(version))}${out.length > 8 && html`<details class="older"><summary>Older</summary>${things(out.slice(8).map(version))}</details>`}`, 'Changelog, game versions, AI usage and retraction.')}
 ${section('Team', html`<p>${[p.author, ...p.team.map((m) => m.author)].join(', ')}</p><p><a class="btn" href="${here}/team">Team${p.role === 'owner' && ' and ownership'}</a></p>`)}
 ${p.status !== 'locked' && section('GitHub', html`<p><a class="btn" href="${here}/github">Publish from GitHub</a></p>`)}
@@ -53,7 +53,7 @@ editing.get('/account/mods/:slug/versions/:id{[0-9]+}', async (c) => {
   if (!c.get('me')) return signIn(c);
   const p = await mine(c), r = await versionAt(c, p), here = `/account/mods/${p.slug}`, { db } = c.get('s'), v = await viewOf(c); if (r.state === 'held') return c.redirect(`${here}/finish`);
   return page(c, { v, title: `${p.name} ${r.version}`, index: false, side: accountNav(c, v), scripts: ['/publish.js'], main: html`<p class="crumb"><a href="${here}">${p.name}</a></p><h1>Version ${r.version}</h1>${r.state === 'retracted' && html`<p class="intro"><span class="hl">Retracted.</span> ${r.retraction}</p>`}
-<form id="declare" method="post" data-kind="version"><input type="hidden" name="was" value="${await marksOf({ games: r.games, log: r.changelog_md })}">${await gamesBox(db, r.games)}${changelogBox(r.changelog_md)}${await answersOf(db, r)}${programsBox(r.programs, r.program_reason)}${finish('Save')}</form>
+<form id="declare" method="post" data-kind="version"><input type="hidden" name="was" value="${await marksOf({ games: r.games, log: r.changelog_md })}">${await gamesBox(db, r.games)}${changelogBox(r.changelog_md)}${await answersOf(db, r)}${programsBox(r.programs, r.program_reason)}${changes()}</form>
 ${r.state === 'retracted' ? section('Retracted', html`<form method="post" action="${here}/versions/${r.release_id}/restore"><button class="btn">Undo retraction</button></form>`, 'Players who have this version are warned.')
     : section('Retract', html`<form class="add" method="post" action="${here}/versions/${r.release_id}/retract"><input name="reason" required maxlength="300" placeholder="Reason" aria-label="Reason"><button class="btn">Retract</button></form>`, 'A retracted version stays downloadable. Players who have it are warned.')}` });
 });
