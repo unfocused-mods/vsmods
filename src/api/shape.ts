@@ -16,13 +16,14 @@ export interface Asking { s: Services; me: Me | null }
 const a = (t: string) => `${/^[aio]/.test(t) ? 'an' : 'a'} ${t}`;
 function value(k: string, p: Field, v: unknown): string | null {
   if (p.type === 'array') {
-    const most = p.maxItems ?? 20, of = p.items ?? { type: 'string' }; if (!Array.isArray(v) || v.length > most || v.some((x) => (of.type === 'integer' ? !Number.isSafeInteger(x) : typeof x !== 'string' || x.length > 200))) return `${k} has to be a list of up to ${most} ${of.type === 'integer' ? 'numbers' : 'texts'}`;
+    const most = p.maxItems ?? 20, of = p.items ?? { type: 'string' }; if (!Array.isArray(v) || v.length > most || v.some((x) => (of.type === 'integer' ? !Number.isSafeInteger(x) : typeof x !== 'string' || x.length > 200 || x.includes('\0')))) return `${k} has to be a list of up to ${most} ${of.type === 'integer' ? 'numbers' : 'texts'}`;
     const no = of.enum && v.find((x) => !of.enum!.includes(x)); return no !== undefined ? `${k} takes ${of.enum!.join(', ')}` : null;
   }
   if (p.type === 'object') return p.properties ? wrong(p.properties, p.required, v, `${k}.`, p[ANSWERED]) : null;
   if (p.type === 'integer' ? !Number.isSafeInteger(v) : typeof v !== p.type) return `${k} has to be ${a(p.type)}`;
   if (p.enum && !p.enum.includes(v as string)) return `${k} has to be one of: ${p.enum.join(', ')}`;
   if (typeof v === 'number' && (v < (p.minimum ?? 0) || v > (p.maximum ?? Number.MAX_SAFE_INTEGER))) return p.maximum === undefined ? `${k} has to be ${p.minimum ?? 0} or more` : `${k} has to be from ${p.minimum ?? 0} to ${p.maximum}`;
+  if (typeof v === 'string' && v.includes('\0')) return `${k} has a character that cannot be stored`;
   return typeof v === 'string' && v.length > (p.maxLength ?? 200) ? `${k} is too long: ${p.maxLength ?? 200} characters at most` : null;
 }
 /** What is wrong, in words that a program's author, or an assistant, can act on. */

@@ -1,4 +1,5 @@
 // Questions to everybody, with or without an account. A poll is closed by setting open to false: its result stays on its page.
+import { connection } from './lib/address.ts';
 import { utf8 } from './lib/bytes.ts';
 import { Refused } from './lib/refused.ts';
 import type { Db, Services } from './services.ts';
@@ -12,12 +13,6 @@ export const POLLS: Poll[] = [{
 /** The one that the main page asks about. */
 export const asking = (): Poll | undefined => POLLS.find((p) => p.open);
 
-/** What one connection has. An IPv6 connection has more addresses than anybody can count, and changes them by itself: the first half is what stays. */
-export function connection(address: string): string {
-  const a = address.trim().toLowerCase().replace(/%.*$/, ''), v4 = /^(?:::ffff:)?(\d+\.\d+\.\d+\.\d+)$/.exec(a)?.[1]; if (v4) return v4; if (!a.includes(':')) return a;
-  const [front = '', back] = a.split('::'), f = front.split(':').filter(Boolean), b = (back ?? '').split(':').filter(Boolean), all = back === undefined ? f : [...f, ...Array<string>(Math.max(8 - f.length - b.length, 0)).fill('0'), ...b];
-  return `${all.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':')}::/64`;
-}
 /** Who answers: a hash of the IP address. It stays the same for as long as the poll is open, or nobody could be kept to one answer. */
 export const voter = async (s: Services, poll: Poll, address: string): Promise<Uint8Array> => new Uint8Array(await crypto.subtle.sign('HMAC', s.config.addressKey, utf8(`poll|${poll.id}|${connection(address)}`)));
 export const voteOf = async (db: Db, poll: Poll, who: Uint8Array): Promise<string | null> => (await db.one('select choice from poll_votes where poll = $1 and voter = $2', [poll.id, who]))?.choice as string ?? null;

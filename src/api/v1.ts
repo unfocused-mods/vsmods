@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
-import { allowed, bearer, challenge, NoAccess } from '../auth/access.ts';
+import { allowed, asked, challenge, NoAccess } from '../auth/access.ts';
 import type { Me } from '../auth/session.ts';
-import { limit, Refused, type App, type Ctx } from '../http.ts';
+import { Refused, type App, type Ctx } from '../http.ts';
+import { refusalOf } from '../lib/refused.ts';
 import { OPERATIONS, sentTo, type File, type Operation } from './operations.ts';
 import { getMod, getVersions, searchMods, vocabulary } from './public.ts';
 import { ENDPOINTS, openApi } from './reference.ts';
@@ -13,9 +14,9 @@ const asking = (c: Ctx): Asking => ({ s: c.get('s'), me: c.get('me') });
 
 // It looks at the token that came with the request and never at a cookie, so a page anywhere may use it: a page has no token unless somebody gave it one.
 v1.use('/api/v1/*', async (c, next) => {
-  c.header('access-control-allow-origin', '*'); c.header('access-control-expose-headers', 'www-authenticate'); c.header('vary', 'Authorization');
+  c.header('access-control-allow-origin', '*'); c.header('access-control-expose-headers', 'www-authenticate, retry-after'); c.header('vary', 'Authorization');
   if (c.req.method === 'OPTIONS') return c.body(null, 204, { 'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE', 'access-control-allow-headers': 'authorization, content-type', 'access-control-max-age': '86400' });
-  await limit(c, 'api', 300, 60); c.set('me', await bearer(c, ''));
+  await asked(c, '', 'api');
   return next();
 });
 v1.get('/api/v1/mods', async (c) => answer(c, await searchMods(c.get('s'), new URL(c.req.url).searchParams)));
@@ -54,6 +55,6 @@ const KNOWN = ENDPOINTS.map((e) => [new RegExp(`^${e.path.replace(/\{\w+\}/g, '[
 v1.all('/api/v1/*', (c) => { const l = [...new Set(KNOWN.filter(([at]) => at.test(c.req.path)).map(([, m]) => m))].join(', '); return l ? c.json({ error: `This address takes ${l}` }, 405, { allow: l }) : c.json({ error: 'No such endpoint' }, 404); });
 v1.onError((e, c) => {
   c.header('access-control-allow-origin', '*'); if (e instanceof NoAccess) c.header('www-authenticate', challenge(c.get('s'), e));
-  if (e instanceof Refused) return c.json({ error: e.message.replace(/\.$/, '') }, e.status);
+  const no = refusalOf(e); if (no?.after) c.header('retry-after', String(no.after)); if (no) return c.json({ error: no.message.replace(/\.$/, '') }, no.status);
   console.error(e); return c.json({ error: 'Something went wrong' }, 500);
 });

@@ -44,7 +44,7 @@ export async function makeSite(official: (url: URL) => Response | Promise<Respon
   const s: Services = {
     config: await readConfig({ ORIGIN, DEV: '1', MAX_FILE_MB: '5', ...await newKeys() }),
     db, files: diskFiles(folder), cache: memoryCache(), shelf: '',
-    near: { get: async () => undefined, put: async () => {}, add: async () => 1 },  // a test changes something and looks at once
+    near: { get: async () => undefined, put: async () => {} },  // a test changes something and looks at once
     mail: { send: async (to, subject, text, headers) => { sent.push({ to, subject, text, ...(headers ? { headers } : {}) }); } },
     fetch: (async (url: string) => { asked.push(new URL(url)); return official(new URL(url)); }) as typeof fetch,
     count: (r, source) => counter.add(r, source),

@@ -1,9 +1,10 @@
 // vsmods for assistants, over the Model Context Protocol. Searching and reading is open to everybody. What belongs to an account needs a token, which an assistant gets by connecting (src/auth/oauth.ts). There is no session: every request stands alone.
 // Since 2026-07-28 a client says its version with every request. Older ones open with "initialize"; both are answered at the same address.
 import { Hono } from 'hono';
-import { allowed, bearer, challenge, NoAccess, type Scope } from '../auth/access.ts';
+import { allowed, asked as asks, challenge, NoAccess, type Scope } from '../auth/access.ts';
 import type { Me } from '../auth/session.ts';
-import { limit, Refused, type App } from '../http.ts';
+import { Refused, type App } from '../http.ts';
+import { refusalOf } from '../lib/refused.ts';
 import { AI_PLACES, CODE } from '../catalogue/ai.ts';
 import { LICENCE_GROUPS, SORTS } from '../catalogue/query.ts';
 import { OPERATIONS } from './operations.ts';
@@ -26,7 +27,7 @@ export const TOOLS: Tool[] = [
     name: 'search_mods', title: 'Search mods', description: 'Search Vintage Story mods. Returns names, summaries, authors, game versions, downloads and declared AI usage. Use list_categories for category, tag and game version values.',
     properties: {
       query: text('Words to search for. Leave out to browse.'), game_version: text('Game version line, for example "1.22".'), category: text('Category ID.'), tags: { type: 'array', items: { type: 'string' }, description: 'Tags. All have to match.' }, author: text('Author name.'),
-      side: text('Where the mod runs.', { enum: ['client', 'server', 'both'] }), no_ai: { type: 'boolean', description: 'Only mods declared to have no AI anywhere.' }, code: { type: 'array', items: { type: 'string' }, description: `Only mods whose code is one of these: ${keys(CODE).join(', ')}.` }, no_ai_in: { type: 'array', items: { type: 'string' }, description: `Only mods without AI in these parts: ${AI_PLACES.join(', ')}.` },
+      side: text('Where the mod runs.', { enum: ['client', 'server', 'both'] }), no_ai: { type: 'boolean', description: 'Only mods declared to have no AI anywhere.' }, code: { type: 'array', items: { type: 'string', enum: keys(CODE) }, description: 'Only mods whose code is one of these.' }, no_ai_in: { type: 'array', items: { type: 'string', enum: AI_PLACES }, description: 'Only mods without AI in these parts.' },
       source: text('Source access.', { enum: ['available', 'closed'] }), licence: text('Licence group.', { enum: keys(LICENCE_GROUPS) }), sexual_content: text('Left out unless set. Set, it finds only mods with it.', { enum: ['sexual', 'kink'] }),
       sort: text('Default: relevance with a query, otherwise downloads.', { enum: keys(SORTS) }), limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Default 10.' }, page: { type: 'integer', minimum: 1, maximum: 10_000, description: 'Default 1.' },
     },
@@ -35,7 +36,7 @@ export const TOOLS: Tool[] = [
       for (const [from, to] of [['query', 'q'], ['game_version', 'v'], ['category', 'cat'], ['author', 'by'], ['side', 'side'], ['source', 'source'], ['licence', 'licence'], ['sexual_content', 'sexual'], ['sort', 'sort']] as const) if (a[from]) p.set(to, a[from]);
       for (const t of a.tags ?? []) p.append('tag', t);
       for (const c of a.code ?? []) p.append('code', c);
-      for (const k of a.no_ai_in ?? []) { if (!AI_PLACES.includes(k)) throw new Refused(`no_ai_in takes ${AI_PLACES.join(', ')}`); p.set(k, 'none'); }
+      for (const k of a.no_ai_in ?? []) p.set(k, 'none');
       if (a.no_ai) p.set('noai', '1');
       return searchMods(s, p);
     },
@@ -46,7 +47,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'get_versions', title: 'Get versions', description: 'Versions of a mod, newest first: game versions, dependencies, changelog, download address and checksum.', properties: { mod: MOD, limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Default 10.' } }, required: ['mod'],
-    run: async (who, a) => { const { slug, versions } = await getVersions(who, a.mod); return { slug, total: versions.length, versions: versions.slice(0, a.limit ?? 10).map((v) => ({ ...v, changelog: shorten(v.changelog, 2000) })) }; },
+    run: async (who, a) => { const { slug, versions } = await getVersions(who, a.mod); return { slug, total: versions.length, versions: versions.slice(0, a.limit ?? 10).map((v) => ({ ...v, changelog: v.changelog && shorten(v.changelog, 2000) })) }; },
   },
   { name: 'list_categories', title: 'List categories', description: 'Categories, tags and game version lines to search with.', properties: {}, run: async ({ s }) => { const { categories, tags, lines } = await vocabulary(s); return { categories, tags, game_versions: lines }; } },
   { name: 'list_game_versions', title: 'List game versions', description: 'Every game version, newest first, to publish a version for.', properties: {}, run: async ({ s }) => ({ game_versions: (await vocabulary(s)).games.map((g) => g.version) }) },
@@ -63,7 +64,7 @@ const described = TOOLS.map((t) => {
 const no = (words: string, more: object = {}) => ({ content: [{ type: 'text', text: words }], isError: true, ...more });
 async function call(a: Asking, t: Tool, x: unknown): Promise<object> {
   const bad = wrong(t.properties, t.required, x); if (bad) return no(bad);
-  try { const data = await t.run(a as Asking & { me: Me }, given(x as Record<string, unknown>)); return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data, isError: false }; } catch (e) { if (e instanceof Refused && !(e instanceof NoAccess)) return no(e.message); throw e; }
+  try { const data = await t.run(a as Asking & { me: Me }, given(x as Record<string, unknown>)); return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data, isError: false }; } catch (e) { const r = refusalOf(e); if (r && !(r instanceof NoAccess)) return no(r.message); throw e; }
 }
 
 export const mcp = new Hono<App>();
@@ -72,10 +73,9 @@ mcp.post('/mcp', async (c) => {
   let id: string | number | null = null;
   const fail = (status: 400 | 401 | 403 | 404 | 413 | 429 | 500 | 200, code: number, message: string, data?: object) => c.json({ jsonrpc: '2.0', id, error: { code, message, ...(data ? { data } : {}) } }, status);
   if (origin && origin !== s.config.origin) return fail(403, -32600, 'Origin not allowed');
-  try { await limit(c, 'mcp', 120, 60); } catch { return fail(429, -32000, 'Too many requests'); }
   // A token that does not work is said at once, so that the assistant gets a new one.
   const refused = (e: NoAccess, result?: object) => { c.header('www-authenticate', challenge(s, e, '/mcp')); return result ? c.json({ jsonrpc: '2.0', id, result }, e.status as 401) : fail(e.status as 401, -32001, e.message); };
-  let me: Me | null; try { me = await bearer(c, '/mcp'); } catch (e) { if (e instanceof NoAccess) return refused(e); throw e; }
+  try { await asks(c, '/mcp', 'mcp'); } catch (e) { if (e instanceof NoAccess) return refused(e); if (!(e instanceof Refused)) throw e; c.header('retry-after', String(e.after)); return fail(429, -32000, 'Too many requests'); } const me = c.get('me');
   const raw = await bodyOf(c.req.raw, 600_000); if (raw === null) return fail(413, -32600, 'Request too large');
   let m: any; try { m = JSON.parse(raw); } catch { return fail(400, -32700, 'Not JSON'); }
   if (typeof m !== 'object' || m === null || Array.isArray(m) || m.jsonrpc !== '2.0' || typeof m.method !== 'string') return fail(400, -32600, 'Not a JSON-RPC request');

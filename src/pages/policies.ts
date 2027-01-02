@@ -8,7 +8,7 @@ import { page } from './layout.ts';
 import { attr, day, facts, html, link, many, type Html, type Part } from './parts.ts';
 
 export const policies = new Hono<App>();
-export const POLICIES = [['privacy', 'Privacy'], ['terms', 'Terms of use'], ['content', 'Content rules'], ['copyright', 'Copyright'], ['cookies', 'Cookies'], ['ai', 'AI usage']] as const;
+export const POLICIES = [['privacy', 'Privacy'], ['terms', 'Terms of use'], ['content', 'Content rules'], ['copyright', 'Copyright'], ['cookies', 'Cookies'], ['monetisation', 'Monetisation'], ['ai', 'AI usage']] as const;
 type Id = (typeof POLICIES)[number][0];
 export const SOURCE = 'https://github.com/unfocused-mods/vsmods';
 
@@ -58,7 +58,7 @@ part('data', 'Data', html`<h3>Without an account</h3>${table(['Data', 'Purpose',
     ['IP address, browser, address requested', 'Sending the page, security', INTEREST, 'Not stored by vsmods. Cloudflare handles them to deliver the page'],
     ['Error messages of the site', 'Finding faults', INTEREST, `${days(ELSEWHERE.errorLog)}, in Cloudflare’s log`],
     ['Comments imported from the official Mod DB with a mod: text, date, username and profile address there', 'Keeping what was written about a mod with the mod', INTEREST, 'Until removed there or here. The writer can object at any time'],
-    ['Hash of the IP address, made with a secret key and different each day', 'Rate limits, counting a download once', INTEREST, 'Up to 2 hours'],
+    ['Hash of the IP address, made with a secret key and different each day. For IPv6, a hash of the network (/64) instead of the address', 'Rate limits, counting a download once', INTEREST, 'Up to 2 hours'],
     ['Your answer to a poll and its time, with a hash of the IP address, made with a secret key and different in each poll. For IPv6, a hash of the network (/64) instead of the address', 'Counting one vote for each address or network', INTEREST, 'The hash until the poll is closed, then removed within an hour. The answer and its time, without the hash, for as long as the result is shown'],
     ['Preferences', 'Showing the site as chosen', INTEREST, html`In your browser only: ${link('/policies/cookies', 'Cookies')}`]])}
 <h3>With an account</h3>${table(['Data', 'Purpose', 'Legal basis', 'Kept'], [
@@ -85,7 +85,7 @@ part('data', 'Data', html`<h3>Without an account</h3>${table(['Data', 'Purpose',
     ['Log: publishing, edits, teams and ownership, security changes, moderation', 'Investigating misuse', INTEREST, days(KEEP.log)],
     ['Reports, notices and other email to the contact address', 'Handling them', INTEREST, `${days(KEEP.closedReport)} after the matter is closed`]])}
 <p>Legal basis: GDPR Article 6(1)(b) for contract, Article 6(1)(f) for legitimate interests. Nothing rests on consent.</p><p>Legitimate interests: keeping the site available and secure, correct download counts, asking what people want from vsmods and counting each vote once, tracing misuse of accounts and files, answering complaints.</p>
-<p>An account needs an email address and a username. Everything else is optional. Browsing and downloading need no account.</p><p>No automated decisions about people. No profiling, analytics or advertising.</p>`),
+<p>An account needs an email address and a username. Everything else is optional. Browsing and downloading need no account.</p><p>No automated decisions about people. No profiling, analytics or advertising. Data about you is never sold: ${link('/policies/monetisation', 'Monetisation')}.</p>`),
 part('public', 'Public data', html`<p>Username, name, avatar, About, website, mods, the teams of mods you are on, and comments. A comment imported from the official Mod DB shows the username it has there, and links to the original and to the writer’s profile. Mods, with their authors and teams, are also in the ${link('/api', 'API and MCP server')}. So are comments, and the page of a user. A version published from a public repository on GitHub names the repository. Email addresses are not public.</p><p>An app that you connect gets what you allow it, under ${link('/account/access', 'Tokens and apps')}. What it does with that is between you and whoever runs it.</p><p>Download counts are kept for each version. Who downloaded is not recorded, apart from the hash that changes each day and is kept for up to 2 hours.</p>`),
 part('recipients', 'Recipients', html`${table(['Recipient', 'Data', 'Place'], [
     [out('https://www.cloudflare.com/cloudflare-customer-dpa/', 'Cloudflare, Inc.'), 'Hosting, file storage, email delivery, request log: everything sent to and from the site, uploaded files, email addresses of those who are sent an email', 'Worldwide, company in the USA'],
@@ -169,6 +169,13 @@ const OURS: Record<string, [method: string, about: string]> = {
   'audio:music': ['none', 'There is none'], 'audio:sound_effects': ['none', 'There are none'],
 };
 const answer = (t: string): Part => (t === METHODS[0][1] ? t : html`<b>${t}</b>`);
+policies.get('/policies/monetisation', (c) => policy(c, 'monetisation', operator(c), [
+part('ads', 'Ads', html`<p>vsmods will never publish ads.</p><p>A YouTube video on a mod page is played by YouTube, which can show its own.</p>`),
+part('data', 'User data', html`<p>User data will never be sold. Who receives data to run the site: ${link('/policies/privacy', 'Privacy')}.</p>`),
+part('costs', 'Operating costs', html`<p>May be recovered through paid memberships on Patreon.</p>`),
+part('end', 'If the site cannot be sustained', html`<p>It will be shut down.</p>`),
+changes]));
+
 policies.get('/policies/ai', (c) => policy(c, 'ai', [['AI provider', title(PROVIDERS, 'anthropic')], ['Model', 'Claude'], ['Directed and reviewed by', 'A person']], [
 part('declaration', 'Declaration', html`${table(['Part of vsmods', 'AI usage', 'Covers'], [['Code', answer(title(CODE, 'entirely_ai')), html`All of it: ${out(SOURCE, 'source')}`], ...QUESTIONS.map((q) => { const [m, about] = OURS[`${q.category}:${q.place}`]!; return [q.title, answer(title(METHODS, m)), about]; })])}`, 'The questions every mod author answers.'),
 part('not', 'Made without AI', html`<p>The typefaces, ${link('/fonts/OFL.txt', 'Archivo')} and ${link('/fonts/OFL-title.txt', 'Jersey 10')}, except the letters t, r and f of the second. The 3D models in the drawings, which are the game’s.</p>`),

@@ -1,5 +1,5 @@
 // What a program may do for somebody: with a token they made, as an app they connected, or as the CI of a repository they trust. One check for all three.
-import type { Ctx } from '../http.ts';
+import { limit, PROGRAM, type Ctx } from '../http.ts';
 import { newSecret, sha256 } from '../lib/bytes.ts';
 import { Refused } from '../lib/refused.ts';
 import { plainLine } from '../lib/tell.ts';
@@ -54,11 +54,18 @@ export async function bearer(c: Ctx, at: string): Promise<Me | null> {
     access: { token: Number(r.token_id), kind: r.kind, scopes: readScopes(r.scopes), project: r.project_id === null ? null : Number(r.project_id), expires_at: r.expires_at }, ...(r.built ? { built: r.built } : {}),
   };
 }
+/** The same, and counts the request: for the account whose token it has, or for the address where it has none. Many people can share one address, above all those who use the same assistant. */
+export async function asked(c: Ctx, at: string, what: keyof typeof PROGRAM): Promise<void> {
+  const token = /^Bearer\b/i.test(c.req.header('authorization') ?? ''), most = PROGRAM[what]; await limit(c, token ? `${what}-token` : what, token ? most * 10 : most, 60);
+  c.set('me', await bearer(c, at)); if (token) await limit(c, what, most, 60);
+}
 const GONE = 'The token is wrong, has expired or was removed';
 /** At the start of whatever changes something: the token was looked at when the request began, and can have been removed while its body was on the way. Held until the change is done. */
 export async function stillWorks(t: Db, me: { access?: Access }): Promise<void> { if (me.access && !await t.one('select 1 from api_tokens where token_id = $1 and expires_at > now() for key share', [me.access.token])) throw new NoAccess(GONE, 'invalid_token'); }
 /** The same for something that belongs to no mod yet: the account is open, and stays open until this is done. */
 export async function stillThere(t: Db, me: { user_id: number; access?: Access }): Promise<void> { if (!await t.one('select 1 from users where user_id = $1 and deleted_at is null for key share', [me.user_id])) throw new Refused('This account is closed.', 403); await stillWorks(t, me); }
+/** A token for one mod writes nothing about another. */
+export const onlyThere = (me: { access?: Access }, project: number): void => { if (me.access && me.access.project !== null && me.access.project !== Number(project)) throw new Refused('The token is for another mod.', 403); };
 /** Somebody whose token allows this. */
 export function allowed(me: Me | null, ...scopes: Scope[]): Me {
   if (!me?.access) throw new NoAccess('This needs a token', '', scopes.join(' '));
@@ -107,6 +114,6 @@ export async function removeApp(db: Db, me: Me, id: number): Promise<void> {
 /** Every hour. An expired token of one's own stays in the list for a month, so that it can be seen why something stopped working. */
 export async function forgetAccess(db: Db): Promise<void> {
   await db.one("delete from api_tokens where expires_at < now() - case when kind = 'personal' then interval '30 days' else interval '0' end");
-  await db.one('delete from oauth_secrets where expires_at < now()');
+  await db.one('delete from oauth_secrets where expires_at < now()'); await db.one("update oauth_secrets set answer = null where answer is not null and used_at < now() - interval '1 minute'");
   await db.one(`delete from oauth_grants g where g.created_at < now() - interval '1 hour' and not ${ALIVE}`);
 }

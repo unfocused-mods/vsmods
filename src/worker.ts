@@ -26,9 +26,7 @@ let config: Promise<Config> | undefined, art: Promise<Set<string>> | undefined, 
 const counted = memoryCache(5000), near = memoryCache(300), app = createApp();
 
 /** Counting requests to the open API and for pictures of videos need not be exact across the world. Sign-in codes do. */
-function cacheOf(far: Cache): Cache {
-  return { get: (k) => far.get(k), put: (k, v, seconds) => far.put(k, v, seconds), add: (k, seconds) => (/^limit:(api|mcp|film):/.test(k) ? counted : far).add(k, seconds) };
-}
+function cacheOf(far: Cache): Cache { const at = (k: string) => (/^limit:(api|mcp|film|game|file)(-token)?:/.test(k) ? counted : far); return { ...far, add: (k, seconds) => at(k).add(k, seconds), left: (k) => at(k).left(k) }; }
 async function services(env: Settings, ctx: Context): Promise<{ s: Services; close(): Promise<void> }> {
   const { db, close } = openPostgres(env.HYPERDRIVE.connectionString, 5);
   config ??= readConfig(env as unknown as Record<string, string>);

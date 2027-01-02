@@ -24,8 +24,13 @@ export class TooLarge extends Error {}
 export interface Cache {
   get<T>(key: string): Promise<T | undefined>;
   put(key: string, value: unknown, seconds: number): Promise<void>;
+  /** Many at once: those that are there. */
+  all<T>(keys: string[]): Promise<Map<string, T>>;
+  putAll(rows: [key: string, value: unknown][], seconds: number): Promise<void>;
   /** Adds one, and says how many that makes since the first. One step, so requests sent at the same moment are all counted. */
   add(key: string, seconds: number): Promise<number>;
+  /** In how many seconds that begins again. */
+  left(key: string): Promise<number>;
 }
 
 export interface Mail { send(to: string, subject: string, text: string, headers?: Record<string, string>): Promise<void> }
@@ -52,7 +57,7 @@ export interface Services {
   files: Files;
   cache: Cache;
   /** In this process only, and small: what everybody is shown and may be a minute old. See lib/kept.ts. */
-  near: Cache;
+  near: Pick<Cache, 'get' | 'put'>;
   mail: Mail;
   fetch: typeof fetch;
   /** The drawings in public/art, by name. Empty where there are none. */

@@ -72,7 +72,7 @@ ${section('New address', html`<label class="line"><span>Now</span><input value="
 identity.post(EMAIL, async (c) => {
   const me = await ready(c, EMAIL); if (me instanceof Response) return me;
   const s = c.get('s'), email = field(await c.req.formData(), 'email', 200).toLowerCase(); if (!isEmail(email)) throw new Refused('That is not an email address.'); if (email === me.email?.toLowerCase()) throw new Refused('That is the address of this account now.');
-  await limit(c, 'email-new', 10, 3600); await limit(c, 'email-to', 5, 3600, await masked(c, email));
+  await limit(c, 'email-new', 10, 3600); await limit(c, 'email-one', 5, 3600, await masked(c, `${email}|${me.user_id}`)); await limit(c, 'email-to', 20, 3600, await masked(c, email));
   const { secret, hash } = await newSecret(), url = `${s.config.origin}${EMAIL}/${secret}`, from = deviceName(c.req.header('user-agent') ?? '');
   // Whether an address has an account is told to whoever reads it, and to nobody else.
   if (await s.db.one('select 1 from users where email = $1', [email])) await s.mail.send(email, 'This address already has a vsmods account', `Somebody asked to use this address for another vsmods account. It has one already, so it cannot be.\n\nTo sign in to that account: ${s.config.origin}/sign-in\n\nRequested from ${from}. If that was not you, ignore this email.`);

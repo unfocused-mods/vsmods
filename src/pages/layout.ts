@@ -22,7 +22,7 @@ const foot = (signedIn: boolean): Html => html`<nav aria-label="Footer">${([
   ['Browse', [...LISTED.map(([u, t]) => [u, t]), ['/search', 'Advanced search'], ['/setup', 'Set up the game']]],
   ['Account', [...(signedIn ? [] : [['/sign-in', 'Sign in']]), ['/account/upload', 'Upload mod'], ['/account/mods', 'My mods'], ['/account/preferences', 'Preferences'], ...(signedIn ? [['/account/security', 'Security'], ['/account/data', 'Your data']] : [])]],
   ['Developers', [['/api', 'API'], ['/api#mcp', 'MCP server'], [REPOSITORY, 'Source code'], [`${REPOSITORY}/issues`, 'Issues'], [`${REPOSITORY}/security/policy`, 'Report a vulnerability']]],
-  ['Policies', [['/policies/privacy', 'Privacy'], ['/policies/terms', 'Terms of use'], ['/policies/content', 'Content rules'], ['/policies/copyright', 'Copyright'], ['/policies/cookies', 'Cookies'], ['/policies/ai', 'AI usage'], ['/policies#contact', 'Contact']]],
+  ['Policies', [['/policies/privacy', 'Privacy'], ['/policies/terms', 'Terms of use'], ['/policies/content', 'Content rules'], ['/policies/copyright', 'Copyright'], ['/policies/cookies', 'Cookies'], ['/policies/monetisation', 'Monetisation'], ['/policies/ai', 'AI usage'], ['/policies#contact', 'Contact']]],
 ] as [string, [string, string][]][]).map(([t, l]) => html`<div><h2>${t}</h2><ul>${l.map(([u, x]) => html`<li><a href="${u}">${x}</a></li>`)}</ul></div>`)}</nav>`;
 
 export interface Page { title?: string; cls?: string; main: Part; side?: Part; scripts?: string[]; /** Scripts that those import, so that they are not found out one after another. */ needs?: string[]; q?: string; status?: 200 | 400 | 401 | 403 | 404 | 409 | 413 | 429 | 500; v?: View; index?: boolean; about?: About }
