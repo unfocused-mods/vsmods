@@ -7,6 +7,7 @@ import { copyOne } from './moddb.ts';
 import { regular } from './regular.ts';
 import { cloudflareImages, type Images } from './run/cloudflare-images.ts';
 import { cloudflareMail, type Sender } from './run/cloudflare-mail.ts';
+import { Counts } from './lib/counts.ts';
 import { memoryCache } from './run/memory.ts';
 import { openPostgres } from './run/postgres.ts';
 import { bucketFiles, type Bucket } from './run/r2.ts';
@@ -24,7 +25,7 @@ interface Settings {
 
 // Kept for as long as this copy of the Worker lives.
 let config: Promise<Config> | undefined, art: Promise<Set<string>> | undefined, shelf: Promise<string> | undefined;
-const near = memoryCache(300), over = memoryCache(5000), app = createApp();
+const near = memoryCache(300), counts = new Counts(), app = createApp();
 
 async function services(env: Settings, ctx: Context): Promise<{ s: Services; close(): Promise<void> }> {
   const { db, close } = openPostgres(env.HYPERDRIVE.connectionString, 5);
@@ -34,7 +35,7 @@ async function services(env: Settings, ctx: Context): Promise<{ s: Services; clo
   return {
     close,
     s: {
-      config: await config, art: await art, shelf: await shelf, near, db, files: bucketFiles(env.FILES), cache: sharedCache(db), over, fetch: (...a) => fetch(...a),
+      config: await config, art: await art, shelf: await shelf, near, db, files: bucketFiles(env.FILES), cache: sharedCache(db), counts, fetch: (...a) => fetch(...a),
       mail: env.EMAIL && env.MAIL_FROM && env.DEV !== '1' ? cloudflareMail(env.EMAIL, env.MAIL_FROM) : env.MAIL_KEY && env.MAIL_FROM ? resend(env.MAIL_KEY, env.MAIL_FROM) : { send: async (to, subject, text) => { if (env.DEV !== '1') throw new Error('There is no EMAIL binding, and MAIL_KEY and MAIL_FROM are not set.'); console.log(`Mail to ${to}: ${subject}\n${text}`); } },
       ...(env.IMAGES ? { shrink: cloudflareImages(env.IMAGES) } : {}),
       count: (release, source) => ctx.waitUntil(env.DOWNLOADS.send({ release, source })),

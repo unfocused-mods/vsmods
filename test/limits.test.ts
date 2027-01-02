@@ -5,6 +5,7 @@ import { strToU8, zipSync } from 'fflate';
 import { createApp } from '../src/app.ts';
 import { addPicture } from '../src/publish/publish.ts';
 import { scanPackage } from '../src/publish/scan.ts';
+import { Counts } from '../src/lib/counts.ts';
 import { memoryCache } from '../src/run/memory.ts';
 import { sharedCache } from '../src/run/shared-cache.ts';
 import { ALL, pngOf, start } from './programs.ts';
@@ -25,17 +26,29 @@ test('requests are counted for a connection, and for an account where there is a
 });
 
 test('many copies of the site count together, and a flood asks the database nothing', async () => {
-  const all = sharedCache(db); let asked = 0; const far = { ...all, add: (k: string, n: number) => { asked++; return all.add(k, n); } }, copies = Array.from({ length: 5 }, () => createApp({ ...site.s, cache: far, over: memoryCache(50) })), ask = async (i: number, ip = '198.51.100.20') => copies[i % 5]!.request('/api/v1/openapi.json', {}, { ip });
-  assert.equal(await many(400, (i) => ask(i)), 100); const before = asked; assert.equal(await many(200, (i) => ask(i)), 200); assert.equal(asked, before); const wait = Number((await ask(0)).headers.get('retry-after')); assert.ok(wait > 0 && wait <= 60, String(wait)); assert.equal((await ask(0, '198.51.100.21')).status, 200);
-  await db.one("update cache set until = now() where key like 'limit:api:%'"); const fresh = createApp({ ...site.s, cache: far, over: memoryCache(50) }); assert.equal((await fresh.request('/api/v1/openapi.json', {}, { ip: '198.51.100.20' })).status, 200, 'after the minute it begins again');
+  const all = sharedCache(db); let asked = 0; const far = { ...all, add: (k: string, n: number, by?: number) => { asked++; return all.add(k, n, by); } }, copies = Array.from({ length: 5 }, () => createApp({ ...site.s, cache: far, counts: new Counts(50) })), ask = async (i: number, ip = '198.51.100.20') => copies[i % 5]!.request('/api/v1/openapi.json', {}, { ip });
+  let no = 0; for (let i = 0; i < 20; i++) no += await many(20, (x) => ask(x)); assert.ok(no >= 60 && no <= 100, `${no} of the 100 over the limit`); assert.ok(asked < 100, `${asked} questions for 400 requests`); await many(50, (i) => ask(i)); const before = asked; assert.equal(await many(200, (i) => ask(i)), 200); assert.equal(asked, before); const wait = Number((await ask(0)).headers.get('retry-after')); assert.ok(wait > 0 && wait <= 60, String(wait)); assert.equal((await ask(0, '198.51.100.21')).status, 200);
+  await db.one("update cache set until = now() where key like 'limit:api:%'"); const fresh = createApp({ ...site.s, cache: far, counts: new Counts(50) }); assert.equal((await fresh.request('/api/v1/openapi.json', {}, { ip: '198.51.100.20' })).status, 200, 'after the minute it begins again');
 });
 
 test('pages have a limit for each address, and a refusal is a page too', async () => {
-  const html = { accept: 'text/html', cookie: 'session=made-up; prefs=' }; assert.equal(await many(610, (i) => from('198.51.100.30', `/mods?q=word${i}`, { headers: html })), 10); const r = await from('198.51.100.30', '/', { headers: html }), t = await r.text(); assert.equal(r.status, 429); assert.match(t, /<h1[^>]*>Too many requests/); assert.ok(Number(r.headers.get('retry-after')) > 0); assert.doesNotMatch(r.headers.get('cache-control')!, /public/);
+  const html = { accept: 'text/html', cookie: 'session=made-up; prefs=' }; assert.equal(await many(610, (i) => from('198.51.100.30', `/mods/word${i}`, { headers: html })), 10); const r = await from('198.51.100.30', '/', { headers: html }), t = await r.text(); assert.equal(r.status, 429); assert.match(t, /<h1[^>]*>Too many requests/); assert.ok(Number(r.headers.get('retry-after')) > 0); assert.doesNotMatch(r.headers.get('cache-control')!, /public/);
   assert.equal((await from('198.51.100.30', '/sign-in/email', { method: 'POST', headers: { origin: ORIGIN } })).status, 429, 'forms are counted with them'); for (const p of ['/api/v1/openapi.json', '/api/gameversions', '/images/0.png', '/download/999']) assert.notEqual((await from('198.51.100.30', p)).status, 429, `${p} is counted by itself`); assert.equal((await from('198.51.100.31', '/mods')).status, 200);
   // Over the limit, nothing at all is asked of the database.
-  let asked = 0; const { one, all } = db, far = sharedCache(db), copy = createApp({ ...site.s, cache: far, over: memoryCache(50), db: { ...db, one: ((...a: Parameters<typeof one>) => { asked++; return one.apply(db, a); }) as typeof one, all: ((...a: Parameters<typeof all>) => { asked++; return all.apply(db, a); }) as typeof all } }), go = async (i: number) => copy.request(`/mods/nothere${i}`, { headers: { cookie: 'session=made-up' } }, { ip: '198.51.100.32' });
-  assert.equal(await many(620, go), 20); const before = asked; assert.ok(before > 600); assert.equal(await many(100, go), 100); assert.equal(asked, before);
+  let asked = 0; const { one, all } = db, far = sharedCache(db), copy = createApp({ ...site.s, cache: far, counts: new Counts(50), db: { ...db, one: ((...a: Parameters<typeof one>) => { asked++; return one.apply(db, a); }) as typeof one, all: ((...a: Parameters<typeof all>) => { asked++; return all.apply(db, a); }) as typeof all } }), go = async (i: number) => copy.request(`/mods/nothere${i}`, { headers: { cookie: 'session=made-up' } }, { ip: '198.51.100.32' });
+  // First up to the limit and then over it: of those that come at the same moment, a server answers a few out of turn.
+  assert.equal(await many(600, go), 0); assert.equal(await many(20, go), 20); const before = asked; assert.ok(before > 600); assert.equal(await many(100, go), 100); assert.equal(asked, before);
+});
+
+test('searches have a limit of their own, and pages go on', async () => {
+  const at = (p: string) => from('198.51.100.40', p), lists = ['/mods?q=a', '/search?q=b', '/categories/other?sort=new', '/users/nobody?q=c']; assert.equal(await many(125, (i) => at(`${lists[i % 4]}&page=${i}`)), 5); assert.equal((await at('/mods?q=d')).status, 429);
+  for (const p of ['/mods', '/', '/search']) assert.equal((await at(p)).status, 200, p); assert.equal((await from('198.51.100.41', '/mods?q=a')).status, 200);
+});
+
+test('a copy of the site counts by itself and tells the database now and then', async () => {
+  const c = new Counts(2), told = (n: number, key = 'a') => Array.from({ length: n }, () => c.one(key, 30, 60, 10)); assert.deepEqual(told(20), [...Array(9).fill(0), 10, ...Array(9).fill(0), 10]);
+  c.total('a', 28); assert.deepEqual(told(3), [0, 0, 3], 'near the limit it asks at once'); assert.equal(c.shut('a'), 0); c.shutFor('a', 30); assert.equal(c.shut('a'), 30); assert.equal(c.shut('b'), 0);
+  told(1, 'b'); told(1, 'c'); assert.equal(c.shut('a'), 0, 'the oldest goes first'); const short = new Counts(); short.one('x', 30, 0, 10); assert.equal(short.one('x', 0, 0, 10), 1, 'a new minute begins at nothing');
 });
 
 test('the game asks as often as it needs to, and sends no flood to the Mod DB', async () => {

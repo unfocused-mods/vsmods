@@ -1,5 +1,7 @@
 // What the site needs from the machine it runs on. Node and Cloudflare Workers each supply these; nothing else differs.
 
+import type { Counts } from './lib/counts.ts';
+
 export type Row = Record<string, any>;
 
 export interface Db {
@@ -28,7 +30,7 @@ export interface Cache {
   all<T>(keys: string[]): Promise<Map<string, T>>;
   putAll(rows: [key: string, value: unknown][], seconds: number): Promise<void>;
   /** Adds one, and says how many that makes since the first. One step, so requests sent at the same moment are all counted. */
-  add(key: string, seconds: number): Promise<number>;
+  add(key: string, seconds: number, by?: number): Promise<number>;
   /** In how many seconds that begins again. */
   left(key: string): Promise<number>;
 }
@@ -55,8 +57,8 @@ export interface Services {
   db: Db;
   files: Files;
   cache: Cache;
-  /** In this process only: who is over a limit, and until when. Somebody who goes on regardless then costs the database nothing. */
-  over?: Pick<Cache, 'get' | 'put'>;
+  /** In this process only. Without it every request is counted in `cache` at once. See lib/counts.ts. */
+  counts?: Counts;
   /** In this process only, and small: what everybody is shown and may be a minute old. See lib/kept.ts. */
   near: Pick<Cache, 'get' | 'put'>;
   mail: Mail;

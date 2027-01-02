@@ -29,7 +29,7 @@ const index = (l: Endpoint[]): Html => html`<ul class="ends">${l.map((e) => html
 const anchor = (e: Endpoint): string => `${e.method === 'GET' ? '' : `${e.method.toLowerCase()}-`}${e.path.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
 
 const LIMITED: Record<keyof typeof OFTEN, string> = { publish: 'Finishing imported mods', edit: 'Edits of mods and versions', follow: 'Follow and unfollow' };
-const REQUESTS: Record<keyof typeof PROGRAM, string> = { api: 'REST API', mcp: 'MCP', game: 'Endpoints of the game, for an IP address', file: 'Downloads, for an IP address', page: 'Pages of the site, for an IP address', picture: 'Images, for an IP address' };
+const REQUESTS: Record<keyof typeof PROGRAM, string> = { api: 'REST API', mcp: 'MCP', game: 'Endpoints of the game, for an IP address', file: 'Downloads, for an IP address', page: 'Pages of the site, for an IP address', search: 'Searches and filtered lists on the site, for an IP address', picture: 'Images, for an IP address' };
 const often = (k: keyof typeof OFTEN): string => { const [n, s] = OFTEN[k]; return `${n} ${s === 3600 ? 'an hour' : `in ${s / 60} minutes`}`; };
 reference.get('/api', async (c) => {
   const s = c.get('s'), at = s.config.origin, top = await s.db.one("select coalesce(m.spelled, m.identifier) as mod, u.handle::text as user, r.version from mod_ids m join projects p using (project_id) join users u on u.user_id = p.owner_id join releases r on r.release_id = p.current_release where p.status = 'published' and p.labels & (3::bigint << 44) = 0 order by p.downloads desc limit 1"), fill = (t: string) => t.replace('{mod}', top?.mod ?? 'examplemod').replace('{version}', top?.version ?? '1.0.0').replace('{user}', top?.user ?? 'example');

@@ -11,7 +11,7 @@ export function memoryCache(max = 20_000): Cache {
     async put(key, value, seconds) { write(key, value, seconds); },
     async all<T>(keys: string[]) { return new Map(keys.flatMap((k) => { const hit = read(k); return hit ? [[k, hit.value as T] as const] : []; })); },
     async putAll(rows, seconds) { for (const [k, v] of rows) write(k, v, seconds); },
-    async add(key, seconds) { const hit = read(key); if (hit) return hit.value = (hit.value as number) + 1; write(key, 1, seconds); return 1; },
+    async add(key, seconds, by = 1) { const hit = read(key); if (hit) return hit.value = (hit.value as number) + by; write(key, by, seconds); return by; },
     async left(key) { return Math.max(Math.ceil(((read(key)?.until ?? 0) - Date.now()) / 1000), 0); },
   };
 }
