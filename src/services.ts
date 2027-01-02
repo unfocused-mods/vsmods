@@ -16,7 +16,8 @@ export interface Files {
   read(key: string, start: number, length: number): Promise<Uint8Array>;
   open(key: string): Promise<{ size: number; body: ReadableStream<Uint8Array> } | null>;
   copy(from: string, to: string): Promise<void>;
-  remove(key: string): Promise<void>;
+  /** At most 1,000 at a time. */
+  remove(...keys: string[]): Promise<void>;
 }
 export class TooLarge extends Error {}
 

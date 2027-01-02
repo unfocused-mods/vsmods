@@ -24,22 +24,20 @@ export async function createMod(s: Services, me: Me, f: FormData): Promise<strin
   if (own.state === 'yours') throw new Refused(`${u.info.id} is already here. Add a new version to it instead.`, 409);
   if (own.state === 'unknown') throw new Refused(`The official Mod DB did not answer, so it is not known whether ${u.info.id} is in use there. Try again later.`, 409);
   if (own.state === 'official' && !own.proved) throw new Refused(`${u.info.id} is on the official Mod DB. Link your Mod DB account under Import, or add ${own.code} to its description there.`, 409);
-  await placeFile(s, u);
-  const { slug, project } = await s.db.tx(async (t) => {
+  const { slug, project } = await placeFile(s, u, () => s.db.tx(async (t) => {
     await stillThere(t, me);
     const slug = await freeSlug(t, details.name, u.info.id), project = await newProject(t, me, details, u.info.side, slug, own.state === 'official' ? own.official : null);
     if (!await t.one("insert into mod_ids (identifier, state, project_id, claimed_at, spelled) values ($1, 'claimed', $2, now(), nullif($3, $1)) on conflict (identifier) do update set state = 'claimed', project_id = excluded.project_id, claimed_at = now(), spelled = excluded.spelled where mod_ids.state = 'reserved' and mod_ids.project_id is null returning 1", [u.info.id, project, u.info.spelled ?? u.info.id])) throw new Refused(`The mod ID ${u.info.id} belongs to somebody else.`, 409);
     await addRelease(s, t, me, project, u, games, String(f.get('changelog') ?? ''), d, visibility, undefined, readReason(f));
     return { slug, project };
-  });
+  }));
   await s.files.remove(u.object_key); await announceNow(s, project);  // to nobody: whoever follows it later is not told of this one
   return slug;
 }
 export async function publishVersion(s: Services, me: Me, p: Project, f: FormData): Promise<number> {
   const u = await findUpload(s.db, me, String(f.get('upload'))), d = f.has('code') ? readDeclaration(f) : await correctedOf(s.db, p.id) ?? readDeclaration(f), games = await readVersions(s.db, f); await atMost(s, me, 'publish');
   finished(p); if (!p.ids.some((x) => x.toLowerCase() === u.info.id)) throw new Refused(`This file is ${u.info.spelled ?? u.info.id}. ${p.name} is ${p.ids.join(', ') || 'not a mod'}.`, 409);
-  await placeFile(s, u);
-  const id = await s.db.tx(async (t) => { await stillMay(t, me, p.id); const id = await addRelease(s, t, me, p.id, u, games, String(f.get('changelog') ?? ''), d, 'published', undefined, readReason(f)); await t.one('update projects set side = $2::text::mod_side where project_id = $1', [p.id, u.info.side]); return id; });
+  const id = await placeFile(s, u, () => s.db.tx(async (t) => { await stillMay(t, me, p.id); const id = await addRelease(s, t, me, p.id, u, games, String(f.get('changelog') ?? ''), d, 'published', undefined, readReason(f)); await t.one('update projects set side = $2::text::mod_side where project_id = $1', [p.id, u.info.side]); return id; }));
   await s.files.remove(u.object_key); await announceNow(s, p.id); return id;
 }
 

@@ -115,20 +115,21 @@ const IMAGES = 30;
 export async function smaller(s: Services, image: number): Promise<void> {
   if (!s.shrink) return; const p = await s.db.one('update project_images set small_tried_at = now() where image_id = $1 returning object_key', [image]), f = p && await s.files.open(`images/${p.object_key}`).catch(() => null); if (!f) return;
   const made = await s.shrink(f.body); if (!made || made.length >= f.size) return;
-  const key = `small/${String(p.object_key).split('.')[0]}.webp`; await s.files.put(`images/${key}`, made, s.config.maxImage); await s.db.one('update project_images set small = $2 where image_id = $1', [image, key]);
+  const key = `small/${String(p.object_key).split('.')[0]}.webp`; await taken(s, `images/${key}`); await s.files.put(`images/${key}`, made, s.config.maxImage); if (!await s.db.one('update project_images set small = $2 where image_id = $1 returning 1', [image, key])) await unused(s, `images/${key}`);
 }
 export async function addPicture(s: Services, project: number, body: ReadableStream<Uint8Array>, size?: number, o: { position?: number; /** Its address on the Mod DB. */ from?: string; /** So many go away when it comes. */ more?: number; /** As a thumbnail it is not among the pictures on the page of the mod. */ hidden?: boolean; /** True: it becomes the thumbnail. */ allow?: (t: Db) => Promise<unknown> } = {}): Promise<string> {
-  const n = await s.db.one('select count(*)::int as n from project_images where project_id = $1', [project]); if (n!.n >= IMAGES + (o.more ?? 0)) throw new Refused(`${IMAGES} images at most.`);
+  const room = async (db: Db) => { if ((await db.one('select count(*)::int as n from project_images where project_id = $1', [project]))!.n >= IMAGES + (o.more ?? 0)) throw new Refused(`${IMAGES} images at most.`); }; await room(s.db);
   const part = `uploads/${crypto.randomUUID()}`; let got: { size: number; sha256: Uint8Array };
   try { got = await s.files.put(part, body, s.config.maxImage, size); } catch (e) { if (e instanceof TooLarge) throw new Refused('The image is larger than 5 MB.', 413); throw e; }
   try {
     const k = readPicture(await s.files.read(part, 0, Math.min(got.size, 256 * 1024))); if (!k) throw new Refused('That is not a PNG, JPEG, WebP or GIF of a usable size.');
-    const key = `${hex(got.sha256)}.${k.type}`; await s.files.copy(part, `images/${key}`);
+    const key = `${hex(got.sha256)}.${k.type}`; await taken(s, `images/${key}`); await s.files.copy(part, `images/${key}`);
     const id = await s.db.tx(async (t) => {
-      const card = await (o.allow?.(t) ?? t.one('select 1 from projects where project_id = $1 for update', [project]).then(() => false));  // and locks the mod, so that two sent at once do not both become the thumbnail
+      const card = await (o.allow?.(t) ?? t.one('select 1 from projects where project_id = $1 for update', [project]).then(() => false));  // and locks the mod, so that two sent at once do not both become the thumbnail, or go over the limit
+      await room(t);
       if (card === true) await t.one("update project_images set role = 'gallery', hidden = false where project_id = $1 and role = 'card'", [project]);
       return (await t.one("insert into project_images (project_id, object_key, role, position, width, height, moddb_url, hidden) select $1, $2, case when x.had then 'gallery' else 'card' end, x.place, $3, $4, $6, $7 and not x.had from (select count(*) filter (where role = 'card') > 0 as had, coalesce($5::int, max(position) + 1, 1) as place from project_images where project_id = $1) x returning image_id", [project, key, k.width, k.height, o.position ?? null, o.from ?? null, !!o.hidden]))!.image_id as number;
-    });
+    }).catch(async (e: unknown) => { await unused(s, `images/${key}`); throw e; });
     if (k.width > 640 || k.type !== 'gif') await smaller(s, id).catch((e: unknown) => console.error('image', e));  // the hour's work tries again
     return key;
   } finally { await s.files.remove(part); }
@@ -230,12 +231,17 @@ export async function changeFile(s: Services, t: Db, me: Me, project: number, re
 }
 const sentence = (t: string) => `${t[0]!.toUpperCase()}${t.slice(1)}.`;
 
-/** Puts the file at the address it keeps for ever. Before the release exists, so a public release always has its file. */
-export async function placeFile(s: Services, u: Upload): Promise<void> { await s.files.copy(u.object_key, placeOf(u)); }
+/** Puts the file at the address it keeps for ever. Before the release exists, so a public release always has its file. If nothing comes of it, the hour's work takes it away again. */
+export async function placeFile<T>(s: Services, u: Upload, then: () => Promise<T>): Promise<T> {
+  await taken(s, placeOf(u)); await s.files.copy(u.object_key, placeOf(u)); try { return await then(); } catch (e) { await unused(s, placeOf(u)); throw e; }
+}
+/** Something is stored at this address again, so it is not waiting to be removed any more. */
+const taken = (s: Services, key: string): Promise<unknown> => s.db.one('delete from file_removals where object_key = $1', [key]);
+const unused = (s: Services, key: string): Promise<unknown> => s.db.one('insert into file_removals (object_key) values ($1) on conflict do nothing', [key]).catch((e: unknown) => console.error('file', e));
 
 /** Never the mod ID of another mod, here or on the official Mod DB: programs find mods by either. */
 export async function freeSlug(db: Db, name: string, id: string): Promise<string> {
-  const base = (name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50).replace(/-+$/, '') || id).padEnd(2, '0');
-  for (const slug of [base, id.length > 1 ? id : `${id}-mod`, ...Array.from({ length: 50 }, (_, i) => `${base}-${i + 2}`)]) if (!await db.one('select 1 from projects where slug = $1 union all select 1 from project_slugs where slug = $1 union all select 1 from mod_ids where identifier = $1 and identifier <> $2', [slug, id])) return slug;
+  const base = (name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50).replace(/-+$/, '') || id).padEnd(2, '0').replace(/^\d+$/, 'mod-$&');  // a number alone is the number of a mod
+  for (const slug of [base, id.length > 1 && !/^\d+$/.test(id) ? id : `${id}-mod`, ...Array.from({ length: 50 }, (_, i) => `${base}-${i + 2}`)]) if (!await db.one('select 1 from projects where slug = $1 union all select 1 from project_slugs where slug = $1 union all select 1 from mod_ids where identifier = $1 and identifier <> $2', [slug, id])) return slug;
   return `${base}-${crypto.randomUUID().slice(0, 8)}`;
 }

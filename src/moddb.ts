@@ -230,8 +230,7 @@ export async function copyOne(s: Services, id: number): Promise<void> {
 async function copyFile(s: Services, job: number, project: number, user: number, name: string, url: string, body: ReadableStream<Uint8Array>, size: number | undefined): Promise<void> {
   const me = { user_id: user } as Me, stays = async (db: Db): Promise<boolean> => !!(await db.one('select files_there from projects where project_id = $1', [project]))?.files_there, there = await stays(s.db), u = await receivePackage(s, me, name, body, size);
   try {
-    if (!there) await placeFile(s, u);
-    await s.db.tx(async (t) => {
+    const put = () => s.db.tx(async (t) => {
       await stillMay(t, me, project);  // the files of one mod go in one after another
       const d = (await t.one('select detail from imports where import_id = $1', [job]))?.detail as FileDetail | undefined; if (!d) throw new Refused('This import was removed.');  // read only now: the author may have answered while the file came in
       if (await stays(t) !== there) throw new Error('Where the files go was changed meanwhile.');
@@ -246,7 +245,7 @@ async function copyFile(s: Services, job: number, project: number, user: number,
       await t.one('update releases set moddb_seen = $2::text::jsonb where release_id = $1', [release, JSON.stringify(await releaseSeen(d))]); if (d.n) await arrived(t, project, 'versions', d.n);
       if (d.downloads) await t.one('update releases set downloads = downloads + $2, moddb_downloads = $2 where release_id = $1', [release, d.downloads]);
     });
-    await announceNow(s, project);
+    await (there ? put() : placeFile(s, u, put)); await announceNow(s, project);
   } finally { await s.files.remove(u.object_key); await s.db.one('delete from uploads where upload_id = $1', [u.upload_id]); }
 }
 

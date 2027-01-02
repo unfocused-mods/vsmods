@@ -51,6 +51,6 @@ export function diskFiles(folder: string): Files {
       await mkdir(path.dirname(at(to)), { recursive: true });
       await copyFile(at(from), at(to));
     },
-    remove: (key) => rm(at(key), { force: true }),
+    async remove(...keys) { for (const key of keys) await rm(at(key), { force: true }); },
   };
 }

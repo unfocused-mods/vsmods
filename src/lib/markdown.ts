@@ -1,26 +1,41 @@
-import { Marked, type Tokens } from 'marked';
+import { Marked, Tokenizer, type MarkedExtension, type Tokens } from 'marked';
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const webUrl = (href: string): string | null => { if (!URL.canParse(href)) return null; const u = new URL(href); return /^https?:$/.test(u.protocol) ? u.href : null; };
 
+/** marked reads what is inside a quote, a list or a link by calling itself, so a line of a few thousand ">" would use up the stack. Deeper than this, it is text. */
+const DEEP = 20; let depth = 0;
+const nested = Object.fromEntries((['blockquote', 'list', 'emStrong', 'link', 'reflink', 'del'] as const).map((k) => [k, function (this: Tokenizer, ...a: unknown[]) {
+  if (depth >= DEEP) return undefined; depth++; try { return (Tokenizer.prototype[k] as (...a: unknown[]) => unknown).apply(this, a); } finally { depth--; }
+}])) as unknown as MarkedExtension['tokenizer'];
+/** Whatever a parser cannot read is shown as it was written. */
+const read = (m: Marked, text: string): string => { depth = 0; try { return m.parse(text, { async: false }); } catch { return `<p>${escape(text).replace(/\n/g, '<br>')}</p>`; } };
+
 // Comments and changelogs: no HTML of the writer's own, links only to the web, pictures as links.
-const strict = new Marked({ gfm: true, breaks: true, renderer: {
-  html: ({ text }: Tokens.HTML | Tokens.Tag) => escape(text),
+const strict = new Marked({ gfm: true, breaks: true, tokenizer: nested }, { tokenizer: { html: () => undefined, tag: () => undefined }, renderer: {  // a tag is read as text, and text is always escaped
   link({ href, tokens }: Tokens.Link) { const u = webUrl(href), inner = this.parser.parseInline(tokens); return u ? `<a href="${escape(u)}" target="_blank" rel="noopener noreferrer nofollow ugc">${inner}</a>` : inner; },
   image({ href, text }: Tokens.Image) { const u = webUrl(href); return u ? `<a href="${escape(u)}" target="_blank" rel="noopener noreferrer nofollow ugc">${escape(text || u)}</a>` : escape(text); },
   heading({ tokens }: Tokens.Heading) { return `<h4>${this.parser.parseInline(tokens)}</h4>`; },
 } });
-export const safeMarkdown = (text: string): string => strict.parse(text, { async: false });
+/** The tags that the lines above can write, and nothing else gets through, whatever the parser makes of a text. */
+const OURS = /^<(?:\/?(?:p|h4|em|strong|del|ul|ol|li|blockquote|pre|code|table|thead|tbody|tr|th|td)|br|hr|\/a|ol start="\d+"|t[hd] align="(?:left|right|center)"|code class="language-[^"<>]*"|a href="https?:[^"<>]*" target="_blank" rel="noopener noreferrer nofollow ugc"|input (?:checked="" )?disabled="" type="checkbox")>$/;
+export const safeMarkdown = (text: string): string => read(strict, text).replace(/<[^>]*>?/g, (t) => (OURS.test(t) ? t : escape(t)));
 
 // A description may hold HTML. It is never put into a page as it is: public/clean.js rebuilds it from a list of what is allowed.
-const loose = new Marked({ gfm: true });
-export const descriptionHtml = (body: string, format: string): string => (format === 'markdown' ? loose.parse(body, { async: false }) : body);
+const loose = new Marked({ gfm: true, tokenizer: nested });
+export const descriptionHtml = (body: string, format: string): string => (format === 'markdown' ? read(loose, body) : body);
 
 const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 /** The words alone, for search and for a reader with no scripts. */
 export function plainText(html: string): string {
-  const text = html.replace(/<(script|style|template)\b[\s\S]*?<\/\1\s*>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr|summary|blockquote|pre)>/gi, '\n').replace(/<[^>]*>/g, ' ');
-  return entities(text).replace(/[^\S\n]+/g, ' ').replace(/ ?\n[\s]*/g, '\n').trim();
+  // One pass, and what was looked for in vain is not looked for again: a pattern would read to the end once for every "<".
+  const out: string[] = [], none = new Set<string>(), after = (what: string, from: number): number => { if (none.has(what)) return -1; const r = new RegExp(what, 'gi'); r.lastIndex = from; if (r.exec(html)) return r.lastIndex; none.add(what); return -1; };
+  for (let i = 0; i < html.length;) {
+    const at = html.indexOf('<', i); if (at < 0) { out.push(html.slice(i)); break; } out.push(html.slice(i, at));
+    const [, end, name] = /^<(\/?)([a-z][a-z\d]*)/i.exec(html.slice(at, at + 20)) ?? [], tag = name?.toLowerCase() ?? '', whole = html.startsWith('<!--', at) ? after('-->', at + 4) : !end && /^(script|style|template)$/.test(tag) ? after(`</${tag}\\s*>`, at) : -1, to = whole < 0 ? after('>', at) : whole;
+    if (to < 0) { out.push(html.slice(at)); break; } out.push(whole < 0 && (end ? /^(p|div|li|h\d|tr|summary|blockquote|pre)$/ : /^br$/).test(tag) ? '\n' : ' '); i = to;
+  }
+  return entities(out.join('')).replace(/[^\S\n]+/g, ' ').replace(/ ?\n[\s]*/g, '\n').trim();
 }
 const entities = (t: string): string => t.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (all, e: string) => (e[0] === '#' ? safeChar(e[1]!.toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : NAMED[e.toLowerCase()] ?? all));
 

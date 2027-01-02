@@ -1,6 +1,6 @@
 // Reads a zip's list of contents, and single files from it, a piece at a time. The zip itself is never held in memory.
 // Anything a careful reader and a careless one could disagree about is refused, because the game's reader is another program.
-import { inflateSync } from 'fflate';
+import { Inflate } from 'fflate';
 
 export class BadZip extends Error {}
 export type ReadAt = (start: number, length: number) => Promise<Uint8Array>;
@@ -52,11 +52,19 @@ export async function readZip(read: ReadAt, size: number): Promise<{ entries: En
       const nameLength = h.getUint16(26, true), rest = await read(e.at + 30, nameLength + h.getUint16(28, true) + e.packed), packed = rest.subarray(rest.length - e.packed);
       if (new TextDecoder().decode(rest.subarray(0, nameLength)) !== e.stored) throw new BadZip(`${e.name} has two names in the zip.`);
       let out: Uint8Array;
-      try { out = e.method ? inflateSync(packed, { out: new Uint8Array(e.size) }) : packed; } catch { throw new BadZip(`${e.name} is damaged.`); }
+      try { out = e.method ? unpack(packed, e.size) : packed; } catch { throw new BadZip(`${e.name} is damaged.`); }
       if (out.length !== e.size || crc32(out) !== e.crc) throw new BadZip(`${e.name} is damaged.`);
       return out;
     },
   };
+}
+
+/** Unpacks a piece at a time and stops at the size that the zip gave. A zip can say 200 bytes and hold a stream that goes on for gigabytes. */
+function unpack(packed: Uint8Array, size: number): Uint8Array {
+  const out = new Uint8Array(size), STEP = 4096; let n = 0, done = false;
+  const i = new Inflate((part, last) => { if (n + part.length > size) throw new BadZip('too long'); out.set(part, n); n += part.length; done = last; });
+  for (let at = 0; at < packed.length; at += STEP) i.push(packed.subarray(at, at + STEP), at + STEP >= packed.length);
+  if (!done || n !== size) throw new BadZip('too short'); return out;
 }
 
 /** Refuses a name that could be written outside the folder it is unpacked into. Returns the form that counts as "the same file" on Windows. */
