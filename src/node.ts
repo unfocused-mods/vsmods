@@ -10,6 +10,7 @@ import { createApp } from './app.ts';
 import { newKeys, readConfig, type Env } from './config.ts';
 import { Counter } from './downloads.ts';
 import { hourly } from './housekeeping.ts';
+import { regular } from './regular.ts';
 import { copyOne } from './moddb.ts';
 import { diskFiles } from './run/disk.ts';
 import { memoryCache } from './run/memory.ts';
@@ -22,9 +23,9 @@ const env: Env = { ...process.env }, PORT = Number(env.PORT ?? 8787), HOST = env
 mkdirSync(DATA, { recursive: true });
 setDefaultAutoSelectFamilyAttemptTimeout(5000);  // Node gives an address 250 ms to answer, and the Mod DB's file server can be on the other side of the world
 if (!env.ORIGIN) { env.ORIGIN = `http://localhost:${PORT}`; env.DEV ??= '1'; }
-if (env.DEV === '1' && !env.SIGNING_KEY) {  // keys made up for this machine
+if (env.DEV === '1' && !env.SEAL_KEY) {  // a key made up for this machine
   const file = path.join(DATA, 'keys.json');
-  if (!existsSync(file)) writeFileSync(file, JSON.stringify(await newKeys()), { mode: 0o600 });
+  if (!existsSync(file)) writeFileSync(file, JSON.stringify(newKeys()), { mode: 0o600 });
   Object.assign(env, JSON.parse(readFileSync(file, 'utf8')));
 }
 if (existsSync(path.join(DATA, 'sample'))) env.SAMPLE ??= '1';
@@ -47,7 +48,7 @@ const s: Services = {
 const app = createApp(s);
 const every = (ms: number, what: string, work: () => Promise<unknown>) => setInterval(() => void work().catch((e: unknown) => console.error(what, e)), ms).unref();
 every(10_000, 'downloads', () => counter.flush());
-every(3600_000, 'hourly', () => hourly(s));
+every(3600_000, 'hourly', () => hourly(s)); every(600_000, 'regular', () => regular(s));
 
 const TYPES: Record<string, string> = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
 /** A file from public/, if that is what was asked for. */

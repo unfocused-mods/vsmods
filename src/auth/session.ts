@@ -1,7 +1,7 @@
 import { newSecret, sha256 } from '../lib/bytes.ts';
 import { unreadCount } from '../notify.ts';
 import { KEEP } from '../policy.ts';
-import type { Access, Built } from './access.ts';
+import type { Access } from './access.ts';
 import { prefsFrom, type Prefs } from '../prefs.ts';
 import type { Services } from '../services.ts';
 
@@ -10,7 +10,7 @@ export interface Me {
   email: string | null; session_id: number; strong_until: Date | null;
   /** Notifications and invitations. */ unread: number;
   /** How they are here, for the log. Missing: in a browser. */ via?: string;
-  /** With a token: what it may do. */ access?: Access; built?: Built;
+  /** With a token: what it may do. */ access?: Access;
 }
 
 /** For the log: in a browser, or with which token. */

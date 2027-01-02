@@ -97,7 +97,7 @@ export async function masked(c: Ctx, address = connection(clientIp(c))): Promise
   return hex(new Uint8Array(await crypto.subtle.sign('HMAC', c.get('s').config.addressKey, utf8(`${new Date().toISOString().slice(0, 10)}|${address}`)))).slice(0, 24);
 }
 /** How often one person may: [times, seconds]. The API page lists them. */
-export const OFTEN = { upload: [40, 3600], publish: [30, 3600], image: [120, 3600], edit: [300, 3600], comment: [20, 600], follow: [200, 3600] } as const;
+export const OFTEN = { publish: [300, 3600], edit: [300, 3600], follow: [200, 3600] } as const;
 export async function atMost(s: Services, me: { user_id: number }, what: keyof typeof OFTEN): Promise<void> {
   const [max, seconds] = OFTEN[what]; await count(s, `limit:${what}:${me.user_id}`, max, seconds);
 }

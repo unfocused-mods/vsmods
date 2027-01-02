@@ -15,7 +15,7 @@ import { accountNav, page, viewOf } from './layout.ts';
 import { askedOf, roleName } from '../team.ts';
 import { settingsPart } from './notifications.ts';
 import { askedPart } from './team.ts';
-import { attr, byline, chip, face, heading, html, imageUrl, many, modUrl, num, option, outLink, rows, section, tick, tile, titled, uploaded, userUrl, viewSwitch, type Html, type Own, type Part } from './parts.ts';
+import { attr, byline, chip, face, heading, html, imageUrl, many, modUrl, num, option, outLink, rows, section, stateName, tick, tile, titled, uploaded, userUrl, viewSwitch, type Html, type Own, type Part } from './parts.ts';
 
 export const account = new Hono<App>();
 const field = (f: FormData, k: string, max: number) => String(f.get(k) ?? '').trim().slice(0, max);
@@ -101,11 +101,11 @@ account.get('/account/mods', async (c) => {
   const [v, l, unfinished, asked] = await Promise.all([viewOf(c), ownCards(db, me.user_id, sort), unfinishedOf(db, me.user_id), askedOf(db, me.user_id)]), left = new Map(unfinished.map((p) => [p.slug, p])), grid = v.prefs.view === 'grid';
   const own = (m: OwnCard): Own => {
     const todo = left.get(m.slug), at = `/account/mods/${m.slug}`, chip = (t: string, cls = 'is') => html`<span class="${cls}">${t}</span>`;
-    return { chips: ([m.status === 'draft' ? chip('Unfinished', 'warn') : m.status !== 'published' ? chip(m.status[0]!.toUpperCase() + m.status.slice(1), m.status === 'locked' ? 'warn' : 'is') : false, m.role ? chip(roleName(m.role)) : false] as Part[]).filter((x) => x !== false),
+    return { chips: ([stateName(m) ? chip(stateName(m), m.status === 'private' && !m.away ? 'is' : 'warn') : false, m.carried > 0 && m.role !== 'contributor' ? chip('AI usage to confirm', 'warn') : false, m.role ? chip(roleName(m.role)) : false] as Part[]).filter((x) => x !== false),
       by: html`${m.role && byline(v, m)}${m.version && html`<span class="st">${m.version}</span>`}${m.status !== 'draft' && html`<a class="st" href="${modUrl(m, 'comments')}">${many(m.comments, 'comment')}</a>`}`,
-      acts: html`${todo ? doNext(todo) : m.status === 'draft' ? html`<a class="btn" href="${at}/import">Details</a>` : ''}${m.role === 'contributor' ? html`<a class="btn" href="${at}/team">Team</a>` : m.status !== 'draft' && html`<a class="btn" href="${at}">Edit</a>${!todo && html`<a class="btn" href="${at}/release">New version</a>`}`}` };
+      acts: html`${todo ? doNext(todo) : m.status === 'draft' ? html`<a class="btn" href="${at}/import">Details</a>` : ''}${m.role === 'contributor' ? html`<a class="btn" href="${at}/team">Team</a>` : m.status !== 'draft' && html`<a class="btn" href="${at}">${m.carried > 0 ? 'Confirm' : 'Edit'}</a>`}` };
   };
-  return page(c, { v, title: 'My mods', index: false, side: accountNav(c, v), main: html`${titled('My mods', html`${unfinishedLink(unfinished)}<a class="btn" href="/account/import">Import</a><a class="btn go" href="/account/upload">Upload mod</a>`)}${askedPart(asked)}${!l.length ? html`<div class="empty"><p>No mods.</p></div>` : html`<form class="tools" id="sort-mine" action="/account/mods"><label>Sort <select name="sort" aria-label="Sort">${MINE.map(([k, x]) => option(k, x, sort))}</select></label><noscript><button class="btn">Sort</button></noscript>${viewSwitch(v)}<span class="count">${many(l.length, 'mod')}</span></form>
+  return page(c, { v, title: 'My mods', index: false, side: accountNav(c, v), main: html`${titled('My mods', html`${unfinishedLink(unfinished)}<a class="btn go" href="/account/import">Import</a>`)}${askedPart(asked)}${!l.length ? html`<div class="empty"><p>No mods.</p></div>` : html`<form class="tools" id="sort-mine" action="/account/mods"><label>Sort <select name="sort" aria-label="Sort">${MINE.map(([k, x]) => option(k, x, sort))}</select></label><noscript><button class="btn">Sort</button></noscript>${viewSwitch(v)}<span class="count">${many(l.length, 'mod')}</span></form>
 ${grid ? html`<div class="tiles" id="items">${l.map((m) => { const o = own(m); return html`<div class="held">${tile(v, m, undefined, o.chips)}<p>${o.acts}</p></div>`; })}</div>` : rows(v, l, { sort, sortUrl: (k) => `/account/mods?sort=${k}`, own: (m) => own(m as OwnCard) })}`}` });
 });
 // ---- preferences

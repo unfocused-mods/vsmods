@@ -66,28 +66,22 @@ function describe() {
 if (source) { describe(); matchMedia('(prefers-color-scheme: dark)').addEventListener('change', describe); }
 document.addEventListener('error', (e) => { const t = e.target; if (t.localName !== 'img') return; if (t.closest('.copy')) t.replaceWith(lost(t)); else if (t.closest('.film, .vid')) t.remove(); }, true);
 
-// ---- comments: only the list is fetched again when it is sorted, filtered or added to
+// ---- comments: only the list is fetched again when it is sorted or more of it is asked for
 const talk = $('comments'); let asked = location.pathname.endsWith('/comments') ? location.pathname + location.search : pathOf(links.find((a) => a.dataset.tab === 'comments'));
 function fold() { for (const x of talk.querySelectorAll('.say .copy:not(.cut, .whole)')) if (x.scrollHeight > 620) { x.classList.add('cut'); x.after(el('button', { type: 'button', className: 'link unfold', onclick: (e) => { x.classList.replace('cut', 'whole'); e.target.remove(); } }, 'Show all')); } }
-async function list(url, to) {
+async function list(url) {
   const u = new URL(url, location.href); u.searchParams.set('part', 'comments'); talk.setAttribute('aria-busy', 'true');
   const r = await fetch(u, { headers: { accept: 'text/html' } }).catch(() => null), next = r?.ok && new DOMParser().parseFromString(await r.text(), 'text/html').getElementById('comments'); if (!next) { location.href = url; return; }
   talk.replaceChildren(...next.childNodes); talk.removeAttribute('aria-busy'); $('talked').textContent = Number(next.dataset.n).toLocaleString('en-GB'); u.searchParams.delete('part'); u.hash = ''; asked = u.pathname + u.search;
-  if (body.dataset.tab === 'comments') history.replaceState(null, '', asked); fold(); look(); const c = to && $(`c${to}`); if (c) { c.classList.add('lit'); c.scrollIntoView({ block: 'center' }); }
+  if (body.dataset.tab === 'comments') history.replaceState(null, '', asked); fold();
 }
 talk.addEventListener('click', async (e) => {
   const a = e.target.closest('a'); if (!a || !plain(e)) return;
   if ('part' in a.dataset) { e.preventDefault(); list(a.href); }
   else if ('permalink' in a.dataset) { e.preventDefault(); for (const x of talk.querySelectorAll('.lit')) x.classList.remove('lit'); a.closest('.say').classList.add('lit'); try { await navigator.clipboard.writeText(a.href); toast('Link copied.'); } catch { location.href = a.href; } }
 });
-talk.addEventListener('submit', async (e) => {
-  const f = e.target; if (f.id || !f.getAttribute('action')) return; e.preventDefault(); const b = f.querySelector('.btn.go, .link'); b.disabled = true;
-  try { const r = await send(f.action, { method: 'POST', body: new FormData(f) }); await list(f.elements.parent || /\/(edit|remove)$/.test(f.action) ? asked : asked.split('?')[0], r?.id); } catch (x) { toast(x.message); } b.disabled = false;
-});
 fold(); document.fonts?.ready.then(fold);
-// What is new here counts as seen once it was on the screen: comments with the first of them, a new version with the page. One after the other, so that the last number is the right one.
-let telling = Promise.resolve();
-const tell = async (f) => { if (!f?.classList.contains('seen')) return; f.classList.remove('seen'); try { ring((await send(f.getAttribute('action'), { method: 'POST', body: new FormData(f) })).unread); } catch { f.classList.add('seen'); } };
-const eyes = new IntersectionObserver((l) => { if (document.visibilityState === 'visible') for (const { isIntersecting, target } of l) if (isIntersecting) { eyes.unobserve(target); const f = target.closest('.seen') ?? talk.querySelector('.seen'); telling = telling.then(() => tell(f)); } });
-function look() { for (const f of document.querySelectorAll('.at-once.seen, .say .new')) { eyes.unobserve(f); eyes.observe(f); } }
-look(); document.addEventListener('visibilitychange', look);
+// A new version that somebody was told of counts as seen once its page was on the screen.
+const news = document.querySelector('form.seen');
+async function look() { if (document.visibilityState !== 'visible') return; document.removeEventListener('visibilitychange', look); try { ring((await send(news.getAttribute('action'), { method: 'POST', body: new FormData(news) })).unread); } catch { /* it stays new */ } }
+if (news) { document.addEventListener('visibilitychange', look); look(); }

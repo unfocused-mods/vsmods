@@ -60,8 +60,8 @@ game.get('/api/v2/mods/install-information', async (c) => {
 });
 
 async function answerOurs(s: Services, wanted: Map<string, VersionKey | null>, gv: VersionKey | null, ignore: boolean): Promise<Map<string, InstallInfo>> {
-  const rows = await s.db.all<{ identifier: string; status: string | null; version: string | null; version_key: VersionKey; state: string; retraction: string | null; file_id: number; file_name: string; fits: boolean }>(`
-    select m.identifier, p.status::text, r.version, r.version_key, r.state::text, r.retraction, f.file_id, f.file_name,
+  const rows = await s.db.all<{ identifier: string; there: boolean; status: string | null; version: string | null; version_key: VersionKey; state: string; retraction: string | null; file_id: number; file_name: string; fits: boolean }>(`
+    select m.identifier, p.official_id is not null as there, p.status::text, r.version, r.version_key, r.state::text, r.retraction, f.file_id, f.file_name,
       exists (select 1 from release_game_versions g join game_versions v on v.version = g.game_version
               where g.release_id = r.release_id and v.version_key[1:2] = $2::int[] and v.version_key <= $3::int[]) as fits
     from mod_ids m left join projects p using (project_id)
@@ -76,11 +76,12 @@ async function answerOurs(s: Services, wanted: Map<string, VersionKey | null>, g
     // Deleted here, and never on the official site. Whoever uses the id there now is somebody else.
     if (!status) { out.set(id, { errorCode: Code.notFound }); continue; }
     if (status === 'locked') { out.set(id, { errorCode: Code.retractedForced, retractionReason: 'This mod is locked by a moderator.' }); continue; }
-    const releases = status === 'draft' || status === 'private' ? [] : all.filter((r) => r.version && r.file_id);
+    // What is not shown here, a mod or only this version of it, is the Mod DB's to answer.
+    const shown = status === 'published', releases = !shown ? [] : all.filter((r) => r.version && r.file_id);
     // The newest finished release that supports this game version, or an earlier patch of the same one.
     const best = releases.filter((r) => r.fits && r.state === 'public' && isFinished(r.version_key)).sort((a, b) => compareVersions(b.version_key, a.version_key))[0];
     const pick = key ? releases.find((r) => compareVersions(r.version_key, key) === 0) : best;
-    if (!pick) { out.set(id, { errorCode: Code.notFound }); continue; }
+    if (!pick) { if (!all[0]!.there || (shown && !key)) out.set(id, { errorCode: Code.notFound }); continue; }
     const info: InstallInfo = {};
     if (best && (!key || compareVersions(best.version_key, key) > 0)) info.recommendedUpgrade = best.version!;
     if (pick.state !== 'public') {
@@ -128,7 +129,7 @@ game.get('/api/mod/:id', async (c) => {
   const s = c.get('s'), id = c.req.param('id'), n = /^\d{1,10}$/.test(id) ? Number(id) : 0;
   const p = await s.db.one(`select ${MOD}, p.project_id, p.body, p.body_format, coalesce(p.website_url, '') as homepageurl, coalesce(p.source_url, '') as sourcecodeurl, coalesce(p.video_url, '') as trailervideourl, coalesce(p.issues_url, '') as issuetrackerurl, coalesce(p.wiki_url, '') as wikiurl,
       to_char(p.published_at ${TIME} as created, to_char(p.updated_at ${TIME} as lastmodified
-    from projects p join users u on u.user_id = p.owner_id where p.status in ('published', 'unlisted', 'archived') and (case when $1 ~ '^[0-9]+$' then p.project_id = $2::bigint - ${FIRST} or p.official_id = $2::bigint else p.slug = $1 or exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = lower($1)) end)
+    from projects p join users u on u.user_id = p.owner_id where p.status = 'published' and (case when $1 ~ '^[0-9]+$' then p.project_id = $2::bigint - ${FIRST} or p.official_id = $2::bigint else p.slug = $1 or exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = lower($1)) end)
     order by exists (select 1 from mod_ids m where m.project_id = p.project_id and m.identifier = lower($1)) desc, p.slug = $1 desc limit 1`, [id, n]);
   if (!p && n >= FIRST) return c.json({ statuscode: 404 }, 404);
   if (!p) return c.redirect(`${s.config.official}/api/mod/${encodeURIComponent(id)}`);
@@ -145,7 +146,7 @@ game.get('/api/mod/:id', async (c) => {
 // Up to 1.21 the game asks with the number alone. The numbers below ours are of files on the Mod DB.
 game.get('/download', (c) => { const n = Number(c.req.query('fileid')); return Number.isSafeInteger(n) && n > 0 ? c.redirect(n > FIRST ? `/download/${n}` : `${c.get('s').config.official}/download?fileid=${n}`) : c.text('File not found.', 404); });
 
-// Counts the download, then sends the reader to the file itself, whose address never changes and can be cached for ever. Some files are on the Mod DB, because their author left them there.
+// Sends the reader on to the file on the Mod DB, which counts the download. How many were sent on is counted here.
 game.get('/download/:file/:name?', async (c) => {
   await limit(c, 'file', OFTEN.file, 60);
   const s = c.get('s'), n = Number(c.req.param('file')), id = n > FIRST ? n - FIRST : n;
@@ -153,7 +154,7 @@ game.get('/download/:file/:name?', async (c) => {
   // A program gets what its token lets it see.
   const own = f && (f.status === 'private' || f.status === 'draft'), me = own && (c.get('me') ?? readerOf(await bearer(c, '').catch(() => null), Number(f.project_id)));
   const team = own && me && await s.db.one(`select 1 from projects p where p.project_id = $1 and (p.owner_id = $2 or exists (select 1 from project_members m where m.project_id = $1 and m.user_id = $2 and m.accepted_at is not null))`, [f.project_id, me.user_id]);
-  if (!f || !(['public', 'retracted'].includes(f.state) || (f.state === 'held' && team)) || !(['published', 'unlisted', 'archived'].includes(f.status) || team)) return c.text('File not found.', 404);
+  if (!f || !(['public', 'retracted'].includes(f.state) || (f.state === 'held' && team)) || !(f.status === 'published' || team)) return c.text('File not found.', 404);
   const seen = `download:${id}:${await masked(c)}`;
   if (!team && await s.cache.add(seen, 3600) === 1) { s.count(f.release_id, c.req.header('sec-fetch-mode') ? 'web' : 'game'); }
   c.header('cache-control', 'no-store');
